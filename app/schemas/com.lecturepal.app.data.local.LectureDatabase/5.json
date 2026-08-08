@@ -1,0 +1,469 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 5,
+    "identityHash": "290ccf94d5cbf5afafd4a6e0e91b19d0",
+    "entities": [
+      {
+        "tableName": "lecture_sessions",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`lectureId` TEXT NOT NULL, `title` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `startTime` INTEGER NOT NULL, `endTime` INTEGER NOT NULL, `audioPath` TEXT NOT NULL, `videoPath` TEXT, `imageCount` INTEGER NOT NULL, `summaryText` TEXT, `isCompleted` INTEGER NOT NULL, `isVideoGenerated` INTEGER NOT NULL, `processingStatus` TEXT NOT NULL, `processingProgress` INTEGER NOT NULL, `processingStage` TEXT NOT NULL, `processingStageDetail` TEXT NOT NULL, `lastError` TEXT NOT NULL, `errorCode` INTEGER NOT NULL, `createTime` INTEGER NOT NULL, PRIMARY KEY(`lectureId`))",
+        "fields": [
+          {
+            "fieldPath": "lectureId",
+            "columnName": "lectureId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "durationMs",
+            "columnName": "durationMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "startTime",
+            "columnName": "startTime",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "endTime",
+            "columnName": "endTime",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "audioPath",
+            "columnName": "audioPath",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "videoPath",
+            "columnName": "videoPath",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "imageCount",
+            "columnName": "imageCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "summaryText",
+            "columnName": "summaryText",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "isCompleted",
+            "columnName": "isCompleted",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isVideoGenerated",
+            "columnName": "isVideoGenerated",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "processingStatus",
+            "columnName": "processingStatus",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "processingProgress",
+            "columnName": "processingProgress",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "processingStage",
+            "columnName": "processingStage",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "processingStageDetail",
+            "columnName": "processingStageDetail",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastError",
+            "columnName": "lastError",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "errorCode",
+            "columnName": "errorCode",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createTime",
+            "columnName": "createTime",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "lectureId"
+          ]
+        }
+      },
+      {
+        "tableName": "capture_images",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`captureId` TEXT NOT NULL, `lectureId` TEXT NOT NULL, `imagePath` TEXT NOT NULL, `audioTimestampUs` INTEGER NOT NULL, `correctedImagePath` TEXT, `orderIndex` INTEGER NOT NULL, `createTime` INTEGER NOT NULL, PRIMARY KEY(`captureId`), FOREIGN KEY(`lectureId`) REFERENCES `lecture_sessions`(`lectureId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "captureId",
+            "columnName": "captureId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lectureId",
+            "columnName": "lectureId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "imagePath",
+            "columnName": "imagePath",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "audioTimestampUs",
+            "columnName": "audioTimestampUs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "correctedImagePath",
+            "columnName": "correctedImagePath",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "orderIndex",
+            "columnName": "orderIndex",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createTime",
+            "columnName": "createTime",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "captureId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_capture_images_lectureId",
+            "unique": false,
+            "columnNames": [
+              "lectureId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_capture_images_lectureId` ON `${TABLE_NAME}` (`lectureId`)"
+          },
+          {
+            "name": "index_capture_images_audioTimestampUs",
+            "unique": false,
+            "columnNames": [
+              "audioTimestampUs"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_capture_images_audioTimestampUs` ON `${TABLE_NAME}` (`audioTimestampUs`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "lecture_sessions",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "lectureId"
+            ],
+            "referencedColumns": [
+              "lectureId"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "audio_slices",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`sliceId` TEXT NOT NULL, `lectureId` TEXT NOT NULL, `slicePath` TEXT NOT NULL, `startTimeUs` INTEGER NOT NULL, `endTimeUs` INTEGER NOT NULL, `durationUs` INTEGER NOT NULL, `isProcessed` INTEGER NOT NULL, `createTime` INTEGER NOT NULL, PRIMARY KEY(`sliceId`), FOREIGN KEY(`lectureId`) REFERENCES `lecture_sessions`(`lectureId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "sliceId",
+            "columnName": "sliceId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lectureId",
+            "columnName": "lectureId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "slicePath",
+            "columnName": "slicePath",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "startTimeUs",
+            "columnName": "startTimeUs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "endTimeUs",
+            "columnName": "endTimeUs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "durationUs",
+            "columnName": "durationUs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isProcessed",
+            "columnName": "isProcessed",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createTime",
+            "columnName": "createTime",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "sliceId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_audio_slices_lectureId",
+            "unique": false,
+            "columnNames": [
+              "lectureId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_audio_slices_lectureId` ON `${TABLE_NAME}` (`lectureId`)"
+          },
+          {
+            "name": "index_audio_slices_startTimeUs",
+            "unique": false,
+            "columnNames": [
+              "startTimeUs"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_audio_slices_startTimeUs` ON `${TABLE_NAME}` (`startTimeUs`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "lecture_sessions",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "lectureId"
+            ],
+            "referencedColumns": [
+              "lectureId"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "subtitles",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`subtitleId` TEXT NOT NULL, `lectureId` TEXT NOT NULL, `text` TEXT NOT NULL, `startTimeMs` INTEGER NOT NULL, `endTimeMs` INTEGER NOT NULL, `confidence` REAL NOT NULL, `orderIndex` INTEGER NOT NULL, `createTime` INTEGER NOT NULL, PRIMARY KEY(`subtitleId`), FOREIGN KEY(`lectureId`) REFERENCES `lecture_sessions`(`lectureId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "subtitleId",
+            "columnName": "subtitleId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lectureId",
+            "columnName": "lectureId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "text",
+            "columnName": "text",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "startTimeMs",
+            "columnName": "startTimeMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "endTimeMs",
+            "columnName": "endTimeMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "confidence",
+            "columnName": "confidence",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "orderIndex",
+            "columnName": "orderIndex",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createTime",
+            "columnName": "createTime",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "subtitleId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_subtitles_lectureId",
+            "unique": false,
+            "columnNames": [
+              "lectureId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_subtitles_lectureId` ON `${TABLE_NAME}` (`lectureId`)"
+          },
+          {
+            "name": "index_subtitles_startTimeMs",
+            "unique": false,
+            "columnNames": [
+              "startTimeMs"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_subtitles_startTimeMs` ON `${TABLE_NAME}` (`startTimeMs`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "lecture_sessions",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "lectureId"
+            ],
+            "referencedColumns": [
+              "lectureId"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "app_config",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`configKey` TEXT NOT NULL, `defaultVideoQuality` TEXT NOT NULL, `defaultAudioBitrate` INTEGER NOT NULL, `autoSaveAlbum` INTEGER NOT NULL, `enableSubtitle` INTEGER NOT NULL, `lastSessionId` TEXT NOT NULL, `versionCode` INTEGER NOT NULL, `createTime` INTEGER NOT NULL, `updateTime` INTEGER NOT NULL, PRIMARY KEY(`configKey`))",
+        "fields": [
+          {
+            "fieldPath": "configKey",
+            "columnName": "configKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "defaultVideoQuality",
+            "columnName": "defaultVideoQuality",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "defaultAudioBitrate",
+            "columnName": "defaultAudioBitrate",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "autoSaveAlbum",
+            "columnName": "autoSaveAlbum",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "enableSubtitle",
+            "columnName": "enableSubtitle",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastSessionId",
+            "columnName": "lastSessionId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "versionCode",
+            "columnName": "versionCode",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createTime",
+            "columnName": "createTime",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updateTime",
+            "columnName": "updateTime",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "configKey"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '290ccf94d5cbf5afafd4a6e0e91b19d0')"
+    ]
+  }
+}

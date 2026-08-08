@@ -1,0 +1,379 @@
+package com.lecturepal.app.data.repository
+
+import android.content.Context
+import com.lecturepal.app.core.DispatcherProvider
+import com.lecturepal.app.core.LogTrack
+import com.lecturepal.app.core.Result
+import com.lecturepal.app.data.local.LectureDatabase
+import com.lecturepal.app.data.local.entity.AudioSliceEntity
+import com.lecturepal.app.data.local.entity.CaptureImageEntity
+import com.lecturepal.app.data.local.entity.LectureSessionEntity
+import com.lecturepal.app.data.local.entity.SubtitleEntity
+import com.lecturepal.app.domain.model.AudioSlice
+import com.lecturepal.app.domain.model.CaptureImage
+import com.lecturepal.app.domain.model.LectureFullData
+import com.lecturepal.app.domain.model.LectureSession
+import com.lecturepal.app.domain.model.Subtitle
+import com.lecturepal.app.domain.repository.ILectureRepo
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import java.io.File
+import javax.inject.Inject
+
+class LectureRepoImpl @Inject constructor(
+    private val database: LectureDatabase,
+    private val dispatcherProvider: DispatcherProvider,
+    @ApplicationContext private val context: Context
+) : ILectureRepo {
+
+    override fun getAllSessions(): Flow<List<LectureSession>> {
+        return database.lectureSessionDao().getAllSessions().map { list ->
+            list.map { it.toDomain() }
+        }
+    }
+
+    override fun getCompletedSessions(): Flow<List<LectureSession>> {
+        return database.lectureSessionDao().getCompletedSessions().map { list ->
+            list.map { it.toDomain() }
+        }
+    }
+
+    override suspend fun getSessionById(id: String): Result<LectureSession> {
+        return try {
+            withContext(dispatcherProvider.io) {
+                val entity = database.lectureSessionDao().getSessionById(id)
+                entity?.let {
+                    Result.success(it.toDomain(), "查询成功")
+                } ?: Result.failure(404, "会话不存在")
+            }
+        } catch (e: Exception) {
+            LogTrack.e("getSessionById error: ${e.message}", e)
+            Result.failure(500, "数据库查询失败: ${e.message}")
+        }
+    }
+
+    override suspend fun getFullSessionData(sessionId: String): Result<LectureFullData> {
+        return try {
+            withContext(dispatcherProvider.io) {
+                val sessionEntity = database.lectureSessionDao().getSessionById(sessionId)
+                sessionEntity?.let { session ->
+                    val images = database.captureImageDao().getImagesByLectureId(sessionId).map { it.toDomain() }
+                    val audioSlices = database.audioSliceDao().getSlicesByLectureId(sessionId).map { it.toDomain() }
+                    val subtitles = database.subtitleDao().getSubtitlesByLectureId(sessionId).map { it.toDomain() }
+                    Result.success(
+                        LectureFullData(
+                            session = session.toDomain(),
+                            images = images,
+                            audioSlices = audioSlices,
+                            subtitles = subtitles
+                        ),
+                        "查询成功"
+                    )
+                } ?: Result.failure(404, "会话不存在")
+            }
+        } catch (e: Exception) {
+            LogTrack.e("getFullSessionData error: ${e.message}", e)
+            Result.failure(500, "数据库查询失败: ${e.message}")
+        }
+    }
+
+    override suspend fun saveSession(session: LectureSession): Result<Unit> {
+        return try {
+            withContext(dispatcherProvider.io) {
+                database.lectureSessionDao().upsertSession(session.toEntity())
+                Result.success()
+            }
+        } catch (e: Exception) {
+            LogTrack.e("saveSession error: ${e.message}", e)
+            Result.failure(500, "保存失败: ${e.message}")
+        }
+    }
+
+    override suspend fun deleteSession(id: String): Result<Unit> {
+        return try {
+            withContext(dispatcherProvider.io) {
+                database.lectureSessionDao().deleteSessionById(id)
+                Result.success()
+            }
+        } catch (e: Exception) {
+            LogTrack.e("deleteSession error: ${e.message}", e)
+            Result.failure(500, "删除失败: ${e.message}")
+        }
+    }
+
+    override suspend fun deleteSessionWithFiles(id: String): Result<Unit> {
+        return try {
+            withContext(dispatcherProvider.io) {
+                val session = database.lectureSessionDao().getSessionById(id)
+                session?.let {
+                    val sessionDir = File(context.filesDir, "lecture/${id}")
+                    if (sessionDir.exists()) {
+                        sessionDir.deleteRecursively()
+                    }
+                }
+                database.lectureSessionDao().deleteSessionById(id)
+                Result.success()
+            }
+        } catch (e: Exception) {
+            LogTrack.e("deleteSessionWithFiles error: ${e.message}", e)
+            Result.failure(500, "删除失败: ${e.message}")
+        }
+    }
+
+    override suspend fun updateVideoPath(id: String, videoPath: String): Result<Unit> {
+        return try {
+            withContext(dispatcherProvider.io) {
+                database.lectureSessionDao().updateVideoPath(id, videoPath)
+                Result.success()
+            }
+        } catch (e: Exception) {
+            LogTrack.e("updateVideoPath error: ${e.message}", e)
+            Result.failure(500, "更新失败: ${e.message}")
+        }
+    }
+
+    override suspend fun updateSummary(id: String, summaryText: String): Result<Unit> {
+        return try {
+            withContext(dispatcherProvider.io) {
+                database.lectureSessionDao().updateSummary(id, summaryText)
+                Result.success()
+            }
+        } catch (e: Exception) {
+            LogTrack.e("updateSummary error: ${e.message}", e)
+            Result.failure(500, "更新失败: ${e.message}")
+        }
+    }
+
+    override suspend fun updateProcessingStatus(id: String, status: String, error: String, errorCode: Int): Result<Unit> {
+        return try {
+            withContext(dispatcherProvider.io) {
+                database.lectureSessionDao().updateProcessingStatus(id, status, error, errorCode)
+                Result.success()
+            }
+        } catch (e: Exception) {
+            LogTrack.e("updateProcessingStatus error: ${e.message}", e)
+            Result.failure(500, "更新失败: ${e.message}")
+        }
+    }
+
+    override suspend fun updateProcessingProgress(id: String, progress: Int, stage: String, detail: String): Result<Unit> {
+        return try {
+            withContext(dispatcherProvider.io) {
+                database.lectureSessionDao().updateProcessingProgress(id, progress, stage, detail)
+                Result.success()
+            }
+        } catch (e: Exception) {
+            LogTrack.e("updateProcessingProgress error: ${e.message}", e)
+            Result.failure(500, "更新失败: ${e.message}")
+        }
+    }
+
+    override suspend fun getProcessingSessions(): Result<List<LectureSession>> {
+        return try {
+            withContext(dispatcherProvider.io) {
+                val sessions = database.lectureSessionDao().getProcessingSessions().map { it.toDomain() }
+                Result.success(sessions, "查询成功")
+            }
+        } catch (e: Exception) {
+            LogTrack.e("getProcessingSessions error: ${e.message}", e)
+            Result.failure(500, "查询失败: ${e.message}")
+        }
+    }
+
+    override suspend fun getFailedSessions(): Result<List<LectureSession>> {
+        return try {
+            withContext(dispatcherProvider.io) {
+                val sessions = database.lectureSessionDao().getFailedSessions().map { it.toDomain() }
+                Result.success(sessions, "查询成功")
+            }
+        } catch (e: Exception) {
+            LogTrack.e("getFailedSessions error: ${e.message}", e)
+            Result.failure(500, "查询失败: ${e.message}")
+        }
+    }
+
+    override suspend fun getInterruptedSessions(): Result<List<LectureSession>> {
+        return try {
+            withContext(dispatcherProvider.io) {
+                val sessions = database.lectureSessionDao().getInterruptedSessions().map { it.toDomain() }
+                Result.success(sessions, "查询成功")
+            }
+        } catch (e: Exception) {
+            LogTrack.e("getInterruptedSessions error: ${e.message}", e)
+            Result.failure(500, "查询失败: ${e.message}")
+        }
+    }
+
+    override suspend fun insertCaptureImages(images: List<CaptureImage>): Result<Unit> {
+        return try {
+            withContext(dispatcherProvider.io) {
+                val entities = images.map { it.toEntity() }
+                database.captureImageDao().upsertImages(entities)
+                Result.success()
+            }
+        } catch (e: Exception) {
+            LogTrack.e("insertCaptureImages error: ${e.message}", e)
+            Result.failure(500, "保存失败: ${e.message}")
+        }
+    }
+
+    override suspend fun insertSubtitles(subtitles: List<Subtitle>): Result<Unit> {
+        return try {
+            withContext(dispatcherProvider.io) {
+                val entities = subtitles.map { it.toEntity() }
+                database.subtitleDao().upsertSubtitles(entities)
+                Result.success()
+            }
+        } catch (e: Exception) {
+            LogTrack.e("insertSubtitles error: ${e.message}", e)
+            Result.failure(500, "保存失败: ${e.message}")
+        }
+    }
+
+    override suspend fun updateCaptureImageCorrectedPath(captureId: String, correctedPath: String): Result<Unit> {
+        return try {
+            withContext(dispatcherProvider.io) {
+                database.captureImageDao().updateCorrectedPath(captureId, correctedPath)
+                Result.success()
+            }
+        } catch (e: Exception) {
+            LogTrack.e("updateCaptureImageCorrectedPath error: ${e.message}", e)
+            Result.failure(500, "更新失败: ${e.message}")
+        }
+    }
+
+    override suspend fun getCaptureImages(sessionId: String): Result<List<CaptureImage>> {
+        return try {
+            withContext(dispatcherProvider.io) {
+                val images = database.captureImageDao().getImagesByLectureId(sessionId).map { it.toDomain() }
+                Result.success(images, "查询成功")
+            }
+        } catch (e: Exception) {
+            LogTrack.e("getCaptureImages error: ${e.message}", e)
+            Result.failure(500, "查询失败: ${e.message}")
+        }
+    }
+
+    override suspend fun getSubtitles(sessionId: String): Result<List<Subtitle>> {
+        return try {
+            withContext(dispatcherProvider.io) {
+                val subtitles = database.subtitleDao().getSubtitlesByLectureId(sessionId).map { it.toDomain() }
+                Result.success(subtitles, "查询成功")
+            }
+        } catch (e: Exception) {
+            LogTrack.e("getSubtitles error: ${e.message}", e)
+            Result.failure(500, "查询失败: ${e.message}")
+        }
+    }
+
+    private fun LectureSessionEntity.toDomain(): LectureSession {
+        return LectureSession(
+            lectureId = lectureId,
+            title = title,
+            durationMs = durationMs,
+            startTime = startTime,
+            endTime = endTime,
+            audioPath = audioPath,
+            videoPath = videoPath,
+            imageCount = imageCount,
+            summaryText = summaryText,
+            isCompleted = isCompleted,
+            isVideoGenerated = isVideoGenerated,
+            processingStatus = processingStatus,
+            processingProgress = processingProgress,
+            processingStage = processingStage,
+            processingStageDetail = processingStageDetail,
+            lastError = lastError,
+            errorCode = errorCode,
+            createTime = createTime
+        )
+    }
+
+    private fun LectureSession.toEntity(): LectureSessionEntity {
+        return LectureSessionEntity(
+            lectureId = lectureId,
+            title = title,
+            durationMs = durationMs,
+            startTime = startTime,
+            endTime = endTime,
+            audioPath = audioPath,
+            videoPath = videoPath,
+            imageCount = imageCount,
+            summaryText = summaryText,
+            isCompleted = isCompleted,
+            isVideoGenerated = isVideoGenerated,
+            processingStatus = processingStatus,
+            processingProgress = processingProgress,
+            processingStage = processingStage,
+            processingStageDetail = processingStageDetail,
+            lastError = lastError,
+            errorCode = errorCode,
+            createTime = createTime
+        )
+    }
+
+    private fun CaptureImageEntity.toDomain(): CaptureImage {
+        return CaptureImage(
+            captureId = captureId,
+            lectureId = lectureId,
+            imagePath = imagePath,
+            audioTimestampUs = audioTimestampUs,
+            correctedImagePath = correctedImagePath,
+            orderIndex = orderIndex,
+            createTime = createTime
+        )
+    }
+
+    private fun CaptureImage.toEntity(): CaptureImageEntity {
+        return CaptureImageEntity(
+            captureId = captureId,
+            lectureId = lectureId,
+            imagePath = imagePath,
+            audioTimestampUs = audioTimestampUs,
+            correctedImagePath = correctedImagePath,
+            orderIndex = orderIndex,
+            createTime = createTime
+        )
+    }
+
+    private fun AudioSliceEntity.toDomain(): AudioSlice {
+        return AudioSlice(
+            sliceId = sliceId,
+            lectureId = lectureId,
+            slicePath = slicePath,
+            startTimeUs = startTimeUs,
+            endTimeUs = endTimeUs,
+            durationUs = durationUs,
+            isProcessed = isProcessed,
+            createTime = createTime
+        )
+    }
+
+    private fun SubtitleEntity.toDomain(): Subtitle {
+        return Subtitle(
+            subtitleId = subtitleId,
+            lectureId = lectureId,
+            text = text,
+            startTimeMs = startTimeMs,
+            endTimeMs = endTimeMs,
+            confidence = confidence,
+            orderIndex = orderIndex,
+            createTime = createTime
+        )
+    }
+
+    private fun Subtitle.toEntity(): SubtitleEntity {
+        return SubtitleEntity(
+            subtitleId = subtitleId,
+            lectureId = lectureId,
+            text = text,
+            startTimeMs = startTimeMs,
+            endTimeMs = endTimeMs,
+            confidence = confidence,
+            orderIndex = orderIndex,
+            createTime = createTime
+        )
+    }
+}

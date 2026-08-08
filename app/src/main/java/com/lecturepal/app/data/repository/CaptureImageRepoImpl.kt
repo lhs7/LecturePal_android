@@ -1,0 +1,64 @@
+package com.lecturepal.app.data.repository
+
+import com.lecturepal.app.data.local.LectureDatabase
+import com.lecturepal.app.data.local.entity.CaptureImageEntity
+import com.lecturepal.app.domain.model.CaptureImage
+import com.lecturepal.app.domain.repository.ICaptureImageRepo
+import javax.inject.Inject
+
+class CaptureImageRepoImpl @Inject constructor(
+    private val database: LectureDatabase
+) : ICaptureImageRepo {
+
+    override suspend fun getImagesByLectureId(lectureId: String): List<CaptureImage> {
+        return database.captureImageDao().getImagesByLectureId(lectureId).map { it.toDomain() }
+    }
+
+    override suspend fun getImageById(id: String): CaptureImage? {
+        return database.captureImageDao().getImageById(id)?.toDomain()
+    }
+
+    override suspend fun saveImage(image: CaptureImage) {
+        database.captureImageDao().upsertImage(image.toEntity())
+    }
+
+    override suspend fun deleteImage(id: String) {
+        database.captureImageDao().deleteImageById(id)
+    }
+
+    override suspend fun deleteImagesByLectureId(lectureId: String) {
+        database.captureImageDao().deleteImagesByLectureId(lectureId)
+    }
+
+    override suspend fun updateCorrectedPath(id: String, correctedPath: String) {
+        database.captureImageDao().updateCorrectedPath(id, correctedPath)
+    }
+
+    override suspend fun countImagesByLectureId(lectureId: String): Int {
+        return database.captureImageDao().countImagesByLectureId(lectureId)
+    }
+
+    private fun CaptureImageEntity.toDomain(): CaptureImage {
+        return CaptureImage(
+            captureId = captureId,
+            lectureId = lectureId,
+            imagePath = imagePath,
+            audioTimestampUs = audioTimestampUs,
+            correctedImagePath = correctedImagePath,
+            orderIndex = orderIndex,
+            createTime = createTime
+        )
+    }
+
+    private fun CaptureImage.toEntity(): CaptureImageEntity {
+        return CaptureImageEntity(
+            captureId = captureId,
+            lectureId = lectureId,
+            imagePath = imagePath,
+            audioTimestampUs = audioTimestampUs,
+            correctedImagePath = correctedImagePath,
+            orderIndex = orderIndex,
+            createTime = createTime
+        )
+    }
+}

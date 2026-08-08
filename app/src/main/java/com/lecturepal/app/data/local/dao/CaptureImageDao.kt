@@ -1,0 +1,37 @@
+package com.lecturepal.app.data.local.dao
+
+import androidx.room.Dao
+import androidx.room.Query
+import androidx.room.Upsert
+import com.lecturepal.app.data.local.entity.CaptureImageEntity
+
+@Dao
+interface CaptureImageDao {
+
+    @Query("SELECT * FROM capture_images WHERE lectureId = :lectureId ORDER BY orderIndex")
+    suspend fun getImagesByLectureId(lectureId: String): List<CaptureImageEntity>
+
+    @Query("SELECT * FROM capture_images WHERE captureId = :id")
+    suspend fun getImageById(id: String): CaptureImageEntity?
+
+    @Upsert
+    suspend fun upsertImage(image: CaptureImageEntity)
+
+    @Upsert
+    suspend fun upsertImages(images: List<CaptureImageEntity>)
+
+    @Query("DELETE FROM capture_images WHERE captureId = :id")
+    suspend fun deleteImageById(id: String)
+
+    @Query("DELETE FROM capture_images WHERE lectureId = :lectureId")
+    suspend fun deleteImagesByLectureId(lectureId: String)
+
+    @Query("UPDATE capture_images SET correctedImagePath = :correctedPath WHERE captureId = :id")
+    suspend fun updateCorrectedPath(id: String, correctedPath: String)
+
+    @Query("SELECT COUNT(*) FROM capture_images WHERE lectureId = :lectureId")
+    suspend fun countImagesByLectureId(lectureId: String): Int
+
+    @Query("SELECT * FROM capture_images WHERE lectureId = :lectureId AND correctedImagePath IS NOT NULL ORDER BY orderIndex")
+    suspend fun getCorrectedImagesByLectureId(lectureId: String): List<CaptureImageEntity>
+}
