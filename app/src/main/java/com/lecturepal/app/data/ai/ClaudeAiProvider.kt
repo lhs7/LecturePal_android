@@ -1,0 +1,114 @@
+package com.lecturepal.app.data.ai
+
+import com.lecturepal.app.domain.ai.AiAnalysisResult
+import com.lecturepal.app.domain.ai.AiProvider
+import com.lecturepal.app.domain.ai.AiProviderType
+import com.lecturepal.app.domain.ai.AiQA
+import com.lecturepal.app.domain.ai.KnowledgeGraph
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class ClaudeAiProvider @Inject constructor() : AiProvider {
+
+    override val type: AiProviderType = AiProviderType.CLAUDE
+    override val isConfigured: Boolean get() = apiKey.isNotBlank()
+
+    private var apiKey: String = ""
+    private val baseUrl: String = "https://api.anthropic.com/v1/messages"
+    private val model: String = "claude-3-haiku-20240307"
+
+    private val TAG = "LecturePal_AI"
+
+    fun configure(key: String) {
+        apiKey = key
+    }
+
+    override suspend fun generateSummary(content: String, maxLength: Int): String = withContext(Dispatchers.IO) {
+        android.util.Log.d(TAG, "AI_SUMMARY_STARTED")
+        val prompt = "请对以下讲座内容进行摘要总结，不超过${maxLength}字：\n\n$content"
+        callApi(prompt)
+    }
+
+    override suspend fun extractKeyPoints(content: String, maxCount: Int): List<String> = withContext(Dispatchers.IO) {
+        val prompt = "请从以下讲座内容中提取${maxCount}个重点：\n\n$content"
+        val result = callApi(prompt)
+        result.lines().filter { it.isNotBlank() }.take(maxCount)
+    }
+
+    override suspend fun generateKnowledgeGraph(content: String): KnowledgeGraph = withContext(Dispatchers.IO) {
+        android.util.Log.d(TAG, "Knowledge graph generation not fully implemented for Claude")
+        KnowledgeGraph()
+    }
+
+    override suspend fun extractKeywords(content: String, maxCount: Int): List<String> = withContext(Dispatchers.IO) {
+        val prompt = "请从以下讲座内容中提取${maxCount}个关键词，用逗号分隔：\n\n$content"
+        val result = callApi(prompt)
+        result.split(",").map { it.trim() }.filter { it.isNotBlank() }.take(maxCount)
+    }
+
+    override suspend fun askQuestion(context: String, question: String): AiQA = withContext(Dispatchers.IO) {
+        val prompt = "以下是一段讲座内容，请回答用户的问题。\n\n讲座内容：$context\n\n用户问题：$question"
+        val answer = callApi(prompt)
+        AiQA(question = question, answer = answer, confidence = 0.8f)
+    }
+
+    override suspend fun analyze(content: String): AiAnalysisResult = withContext(Dispatchers.IO) {
+        val summary = generateSummary(content)
+        val keyPoints = extractKeyPoints(content, 5)
+        val keywords = extractKeywords(content, 10)
+        android.util.Log.d(TAG, "AI_SUMMARY_COMPLETED")
+        AiAnalysisResult(summary = summary, keyPoints = keyPoints, keywords = keywords, rawContent = content)
+    }
+
+    private suspend fun callApi(prompt: String): String = withContext(Dispatchers.IO) {
+        if (!isConfigured) throw IllegalStateException("Claude API key not configured")
+
+        val requestBody = JSONObject().apply {
+            put("model", model)
+            put("max_tokens", 2048)
+            put("messages", JSONArray().apply {
+                put(JSONObject().apply {
+                    put("role", "user")
+                    put("content", prompt)
+                })
+            })
+        }
+
+        val connection = URL(baseUrl).openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "POST"
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.setRequestProperty("x-api-key", apiKey)
+            connection.setRequestProperty("anthropic-version", "2023-06-01")
+            connection.doOutput = true
+            connection.connectTimeout = 30000
+            connection.readTimeout = 60000
+
+            OutputStreamWriter(connection.outputStream).use { writer ->
+                writer.write(requestBody.toString())
+                writer.flush()
+            }
+
+            val responseCode = connection.responseCode
+            if (responseCode != 200) {
+                val error = connection.errorStream?.bufferedReader()?.readText() ?: "Unknown error"
+                android.util.Log.e(TAG, "Claude API error $responseCode: $error")
+                throw IllegalStateException("Claude API error: $responseCode")
+            }
+
+            val response = connection.inputStream.bufferedReader().readText()
+            val json = JSONObject(response)
+            json.getJSONArray("content").getJSONObject(0).getString("text")
+        } finally {
+            connection.disconnect()
+        }
+    }
+}
