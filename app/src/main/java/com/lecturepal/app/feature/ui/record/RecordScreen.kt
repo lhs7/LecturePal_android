@@ -97,26 +97,26 @@ fun RecordScreen(
                     }
                 }
                 RecordViewModel.UiState.Recording, RecordViewModel.UiState.CameraReady -> {
-                    CameraPreview(
-                        modifier = Modifier.fillMaxWidth().height(280.dp),
-                        onPreviewViewReady = { view ->
-                            previewView = view
-                            viewModel.initializeCamera(lifecycleOwner, view)
-                        }
-                    )
+                    Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+                        CameraPreview(
+                            modifier = Modifier.fillMaxWidth().height(280.dp),
+                            onPreviewViewReady = { view ->
+                                previewView = view
+                                viewModel.initializeCamera(lifecycleOwner, view)
+                            }
+                        )
 
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(padding),
-                        verticalArrangement = Arrangement.Bottom,
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
                         Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
-                            modifier = Modifier.padding(bottom = 32.dp)
+                            modifier = Modifier
+                                .fillMaxSize(),
+                            verticalArrangement = Arrangement.Bottom,
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                                modifier = Modifier.padding(bottom = 32.dp)
+                            ) {
                             Surface(
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.surface.copy(0.8f),
@@ -166,6 +166,7 @@ fun RecordScreen(
                                 }
                             }
                         }
+                    }
                     }
                 }
                 RecordViewModel.UiState.Processing -> {

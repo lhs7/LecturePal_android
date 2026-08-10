@@ -17,6 +17,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -38,9 +40,23 @@ class CameraXDataSource @Inject constructor(
     private var cameraExecutor: ExecutorService? = null
     private var preview: Preview? = null
     private val captureMutex = Mutex()
+    private var isReleased = false
+
+    // 相机状态追踪
+    private val _cameraState = MutableStateFlow(CameraState.CLOSED)
+    val cameraState: StateFlow<CameraState> = _cameraState
+
+    enum class CameraState {
+        CLOSED,
+        INITIALIZING,
+        READY,
+        CAPTURING,
+        STOPPING,
+        ERROR
+    }
 
     companion object {
-        private const val TAG = "LecturePal_DEBUG"
+        private const val TAG = "LecturePal_Camera"
     }
 
     suspend fun initializeCamera(lifecycleOwner: LifecycleOwner, previewView: PreviewView) {
@@ -49,8 +65,12 @@ class CameraXDataSource @Inject constructor(
             if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA)
                 != PackageManager.PERMISSION_GRANTED
             ) {
+                _cameraState.value = CameraState.ERROR
                 throw SecurityException("Camera permission not granted")
             }
+
+            _cameraState.value = CameraState.INITIALIZING
+            Log.d(TAG, "CAMERA_BIND_START")
 
             cameraExecutor = Executors.newSingleThreadExecutor()
 
@@ -75,8 +95,12 @@ class CameraXDataSource @Inject constructor(
                     preview,
                     imageCapture
                 )
+                _cameraState.value = CameraState.READY
+                isReleased = false
+                Log.d(TAG, "CAMERA_READY imageCapture=${imageCapture.hashCode()}")
             } catch (e: Exception) {
-                Log.e(TAG, "Camera bind failed: ${e.message}", e)
+                _cameraState.value = CameraState.ERROR
+                Log.e(TAG, "CAMERA_ERROR: ${e.message}", e)
                 throw e
             }
         }
@@ -85,6 +109,17 @@ class CameraXDataSource @Inject constructor(
     suspend fun captureImage(lectureId: String): String {
         return withContext(Dispatchers.IO) {
             captureMutex.withLock {
+                // 检查相机状态
+                if (_cameraState.value != CameraState.READY) {
+                    throw IllegalStateException("Camera is not ready (state=${_cameraState.value})")
+                }
+                if (imageCapture == null) {
+                    throw IllegalStateException("ImageCapture is null")
+                }
+
+                _cameraState.value = CameraState.CAPTURING
+                Log.d(TAG, "CAPTURE_REQUEST id=$lectureId")
+
                 val imageFile = scopedStorageDataSource.createImageFile(lectureId)
                 val outputFileOptions = ImageCapture.OutputFileOptions.Builder(imageFile).build()
 
@@ -94,29 +129,59 @@ class CameraXDataSource @Inject constructor(
                         cameraExecutor ?: Executors.newSingleThreadExecutor(),
                         object : ImageCapture.OnImageSavedCallback {
                             override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                                if (!continuation.isActive) {
+                                    Log.w(TAG, "CAPTURE_IGNORED: continuation not active after save")
+                                    return
+                                }
+                                _cameraState.value = CameraState.READY
+                                Log.d(TAG, "CAPTURE_SUCCESS id=$lectureId file=${imageFile.absolutePath}")
                                 continuation.resumeWith(Result.success(imageFile.absolutePath))
                             }
 
                             override fun onError(exception: ImageCaptureException) {
-                                Log.e(TAG, "Image capture failed: ${exception.message}", exception)
+                                if (!continuation.isActive) {
+                                    Log.w(TAG, "CAPTURE_IGNORED: continuation not active after error")
+                                    return
+                                }
+                                _cameraState.value = CameraState.READY
+                                Log.e(TAG, "CAPTURE_FAILED id=$lectureId: ${exception.message}", exception)
                                 continuation.resumeWith(Result.failure(exception))
                             }
                         }
-                    ) ?: continuation.resumeWith(Result.failure(IllegalStateException("ImageCapture is null")))
+                    ) ?: run {
+                        _cameraState.value = CameraState.READY
+                        continuation.resumeWith(Result.failure(IllegalStateException("ImageCapture is null")))
+                    }
                 }
             }
         }
     }
 
     suspend fun releaseCamera() {
+        if (isReleased) {
+            Log.d(TAG, "CAMERA_RELEASE_SKIPPED: already released")
+            return
+        }
         captureMutex.withLock {
+            isReleased = true
+            _cameraState.value = CameraState.STOPPING
+            Log.d(TAG, "CAMERA_CLOSING")
             withContext(Dispatchers.Main) {
-                cameraProvider?.unbindAll()
-                cameraExecutor?.shutdown()
+                try {
+                    cameraProvider?.unbindAll()
+                    cameraExecutor?.shutdown()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    Log.d(TAG, "CAMERA_UNBIND_CANCELLED")
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "Camera unbind failed", e)
+                }
                 cameraExecutor = null
                 imageCapture = null
                 cameraProvider = null
                 preview = null
+                _cameraState.value = CameraState.CLOSED
+                Log.d(TAG, "CAMERA_CLOSED")
             }
         }
     }

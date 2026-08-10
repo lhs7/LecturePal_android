@@ -32,6 +32,9 @@ fun AppNavigation(
                 },
                 onOpenSettings = {
                     navController.navigate("settings")
+                },
+                onOpenAiAnalysis = { lectureId ->
+                    navController.navigate("ai_analysis/$lectureId")
                 }
             )
         }
@@ -68,6 +71,18 @@ fun AppNavigation(
         }
         composable("lecture_replay") {
             LectureReplayScreen()
+        }
+        composable(
+            "ai_analysis/{lectureId}",
+            arguments = listOf(navArgument("lectureId") { type = androidx.navigation.NavType.StringType })
+        ) { backStackEntry ->
+            val lectureId = backStackEntry.arguments?.getString("lectureId") ?: return@composable
+            com.lecturepal.app.feature.ui.analysis.AiAnalysisScreen(
+                lectureId = lectureId,
+                onBack = {
+                    navController.popBackStack()
+                }
+            )
         }
     }
 }

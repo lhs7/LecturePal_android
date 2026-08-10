@@ -263,4 +263,18 @@ object AppGlobalModule {
     fun provideSubtitleGenerateUseCase(repository: LectureRepository): SubtitleGenerateUseCase {
         return SubtitleGenerateUseCase(repository)
     }
+
+    @Provides
+    @Singleton
+    fun provideAiResultDao(database: LectureDatabase): com.lecturepal.app.data.local.dao.AiResultDao {
+        return database.aiResultDao()
+    }
+
+    @Provides
+    @Singleton
+    fun provideAiResultRepo(
+        aiResultDao: com.lecturepal.app.data.local.dao.AiResultDao
+    ): com.lecturepal.app.domain.repository.IAiResultRepo {
+        return com.lecturepal.app.data.repository.AiResultRepoImpl(aiResultDao)
+    }
 }

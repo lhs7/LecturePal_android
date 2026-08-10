@@ -33,6 +33,24 @@ class RecordViewModel @Inject constructor(
 
     private var currentSession: LectureSession? = null
 
+    // 追踪拍照任务，确保 stop 时先取消
+    private var captureJob: kotlinx.coroutines.Job? = null
+
+    override fun onCleared() {
+        super.onCleared()
+        captureJob?.cancel()
+        viewModelScope.launch {
+            try {
+                capturePptUseCase.releaseCamera()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                android.util.Log.d("RecordViewModel", "Camera onCleared cancelled normally")
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("RecordViewModel", "Camera onCleared error", e)
+            }
+        }
+    }
+
     sealed class UiState {
         object Idle : UiState()
         object Recording : UiState()
@@ -75,7 +93,8 @@ class RecordViewModel @Inject constructor(
     }
 
     fun captureImage() {
-        viewModelScope.launch {
+        captureJob?.cancel()
+        captureJob = viewModelScope.launch {
             currentSession?.let {
                 val result = capturePptUseCase.captureImage(it.lectureId)
                 if (result.isSuccess) {
@@ -83,7 +102,7 @@ class RecordViewModel @Inject constructor(
                         _imageCount.value += 1
                     }
                 } else {
-                    android.util.Log.e("RecordViewModel", "Capture image failed: ${result.message}")
+                    android.util.Log.e("RecordViewModel", "CAPTURE_FAILED: ${result.message}")
                 }
             }
         }
@@ -93,6 +112,18 @@ class RecordViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.value = UiState.Processing
 
+            // 先取消拍照任务，防止 releaseCamera 后仍有拍照请求
+            captureJob?.cancel()
+            captureJob = null
+
+            // 先释放相机（确保 Camera 资源及时释放）
+            try {
+                capturePptUseCase.releaseCamera()
+            } catch (e: Exception) {
+                android.util.Log.e("RecordViewModel", "Release camera failed: ${e.message}", e)
+            }
+
+            // 再停止录音
             val result = currentSession?.let { session ->
                 lectureRecordUseCase.stopRecording(session.lectureId)
             }
@@ -129,12 +160,6 @@ class RecordViewModel @Inject constructor(
                         createTime = System.currentTimeMillis()
                     )
                 )
-            }
-
-            try {
-                capturePptUseCase.releaseCamera()
-            } catch (e: Exception) {
-                android.util.Log.e("RecordViewModel", "Release camera failed: ${e.message}", e)
             }
         }
     }

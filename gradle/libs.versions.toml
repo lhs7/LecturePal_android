@@ -17,6 +17,7 @@ cameraCore = "1.4.0"
 cameraCamera2 = "1.4.0"
 cameraLifecycle = "1.4.0"
 cameraView = "1.4.0"
+cameraVideo = "1.4.0"
 media = "1.7.0"
 media3 = "1.4.1"
 materialIconsCore = "1.2.0"
@@ -53,6 +54,7 @@ androidx-camera-core = { group = "androidx.camera", name = "camera-core", versio
 androidx-camera-camera2 = { group = "androidx.camera", name = "camera-camera2", version.ref = "cameraCamera2" }
 androidx-camera-lifecycle = { group = "androidx.camera", name = "camera-lifecycle", version.ref = "cameraLifecycle" }
 androidx-camera-view = { group = "androidx.camera", name = "camera-view", version.ref = "cameraView" }
+androidx-camera-video = { group = "androidx.camera", name = "camera-video", version.ref = "cameraVideo" }
 androidx-media = { group = "androidx.media", name = "media", version.ref = "media" }
 androidx-room-compiler = { group = "androidx.room", name = "room-compiler", version.ref = "room" }
 androidx-compose-material-icons-core = { group = "androidx.compose.material", name = "material-icons-core", version.ref = "materialIconsCore" }
@@ -68,6 +70,8 @@ dagger-hilt-android = { group = "com.google.dagger", name = "hilt-android", vers
 dagger-hilt-compiler = { group = "com.google.dagger", name = "hilt-compiler", version.ref = "hilt" }
 androidx-hilt-lifecycle-viewmodel = { group = "androidx.hilt", name = "hilt-lifecycle-viewmodel", version = "1.2.0" }
 androidx-hilt-navigation-compose = { group = "androidx.hilt", name = "hilt-navigation-compose", version = "1.2.0" }
+androidx-hilt-work = { group = "androidx.hilt", name = "hilt-work", version = "1.2.0" }
+androidx-hilt-compiler = { group = "androidx.hilt", name = "hilt-compiler", version = "1.2.0" }
 guava = { group = "com.google.guava", name = "guava", version.ref = "guava" }
 opencv-android = { group = "org.opencv", name = "opencv", version.ref = "opencv" }
 vosk-android = { group = "com.alphacephei", name = "vosk-android", version.ref = "vosk" }

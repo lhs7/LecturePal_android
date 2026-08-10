@@ -6,6 +6,7 @@ import android.media.AudioRecord
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaRecorder
+import android.net.Uri
 import android.os.Build
 import androidx.annotation.RequiresApi
 import org.vosk.Model
@@ -130,7 +131,12 @@ class VoskSubtitleDataSource @Inject constructor(
                 recognizer?.setWords(true)
 
                 extractor = MediaExtractor().apply {
-                    setDataSource(audioPath)
+                    val audioUri = Uri.parse(audioPath)
+                    if (audioUri.scheme in listOf("content", "file")) {
+                        setDataSource(context, audioUri, null)
+                    } else {
+                        setDataSource(audioPath)
+                    }
                 }
 
                 val audioTrackIndex = findAudioTrack(extractor)
@@ -207,7 +213,12 @@ class VoskSubtitleDataSource @Inject constructor(
         var extractor: MediaExtractor? = null
         try {
             extractor = MediaExtractor().apply {
-                setDataSource(audioPath)
+                val audioUri = Uri.parse(audioPath)
+                if (audioUri.scheme in listOf("content", "file")) {
+                    setDataSource(context, audioUri, null)
+                } else {
+                    setDataSource(audioPath)
+                }
             }
 
             val audioTrackIndex = findAudioTrack(extractor)

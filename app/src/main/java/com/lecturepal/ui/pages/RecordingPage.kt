@@ -39,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -78,16 +79,50 @@ fun RecordingPage(
     val pptCount by viewModel.pptCount.collectAsState()
     val cameraState by viewModel.cameraState.collectAsState()
     val lastCapturedSlideUri by viewModel.lastCapturedSlideUri.collectAsState()
+    val captureErrorCount by viewModel.captureErrorCount.collectAsState()
+    val captureErrorMessage by viewModel.captureErrorMessage.collectAsState()
+    val isVideoMode by viewModel.isVideoMode.collectAsState()
+    val isVideoRecording by viewModel.isVideoRecording.collectAsState()
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
+
+    // 防止重复点击拍照
+    var isCapturing by remember { mutableStateOf(false) }
+
+    // 自动重置 isCapturing（超时保护，防止拍照失败后按钮永久禁用）
+    LaunchedEffect(isCapturing) {
+        if (isCapturing) {
+            delay(2000)
+            isCapturing = false
+        }
+    }
+
+    // 拍照失败时立即重置 isCapturing，恢复按钮可点击
+    LaunchedEffect(captureErrorCount) {
+        if (captureErrorCount > 0) {
+            isCapturing = false
+        }
+    }
+
+    // 拍照失败时显示 Toast 提示
+    LaunchedEffect(captureErrorMessage) {
+        if (captureErrorMessage != null) {
+            android.widget.Toast.makeText(
+                context,
+                captureErrorMessage,
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
 
     // 拍照成功后的短暂闪光提示
     var showCaptureFlash by remember { mutableStateOf(false) }
     LaunchedEffect(lastCapturedSlideUri) {
         if (lastCapturedSlideUri != null) {
             showCaptureFlash = true
+            isCapturing = false
             delay(300)
             showCaptureFlash = false
         }
@@ -107,6 +142,14 @@ fun RecordingPage(
         }
     }
 
+    // 页面退出时释放相机、取消所有任务
+    // 使用 lifecycleOwner.lifecycleScope 确保与 composable 生命周期一致
+    DisposableEffect(lifecycleOwner) {
+        onDispose {
+            viewModel.cleanup()
+        }
+    }
+
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
@@ -122,6 +165,8 @@ fun RecordingPage(
             when (uiState) {
                 RecordingViewModel.UiState.Idle -> {
                     IdleContent(
+                        isVideoMode = isVideoMode,
+                        onToggleMode = { viewModel.toggleVideoMode() },
                         onStart = {
                             val permissions = mutableListOf(
                                 Manifest.permission.CAMERA,
@@ -136,44 +181,88 @@ fun RecordingPage(
                 }
                 RecordingViewModel.UiState.Recording,
                 RecordingViewModel.UiState.Paused -> {
-                    RecordingContent(
-                        elapsedTime = elapsedTime,
-                        pptCount = pptCount,
-                        isPaused = uiState is RecordingViewModel.UiState.Paused,
-                        cameraState = cameraState,
-                        lastCapturedSlideUri = lastCapturedSlideUri,
-                        showCaptureFlash = showCaptureFlash,
-                        onPreviewViewReady = { view ->
-                            previewView = view
-                            val cameraGranted = ContextCompat.checkSelfPermission(
-                                context, Manifest.permission.CAMERA
-                            ) == PackageManager.PERMISSION_GRANTED
-                            val audioGranted = ContextCompat.checkSelfPermission(
-                                context, Manifest.permission.RECORD_AUDIO
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (cameraGranted && audioGranted) {
-                                viewModel.initializeCamera(lifecycleOwner, view)
-                            } else {
-                                val permissions = mutableListOf(
-                                    Manifest.permission.CAMERA,
-                                    Manifest.permission.RECORD_AUDIO
-                                )
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    permissions.add(Manifest.permission.POST_NOTIFICATIONS)
+                    if (isVideoMode) {
+                        RecordingContent(
+                            elapsedTime = elapsedTime,
+                            pptCount = 0,
+                            isPaused = false,
+                            cameraState = cameraState,
+                            lastCapturedSlideUri = null,
+                            showCaptureFlash = false,
+                            isVideoMode = true,
+                            isVideoRecording = isVideoRecording,
+                            onPreviewViewReady = { view ->
+                                previewView = view
+                                val cameraGranted = ContextCompat.checkSelfPermission(
+                                    context, Manifest.permission.CAMERA
+                                ) == PackageManager.PERMISSION_GRANTED
+                                val audioGranted = ContextCompat.checkSelfPermission(
+                                    context, Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (cameraGranted && audioGranted) {
+                                    viewModel.initializeCamera(lifecycleOwner, view)
+                                } else {
+                                    val permissions = mutableListOf(
+                                        Manifest.permission.CAMERA,
+                                        Manifest.permission.RECORD_AUDIO
+                                    )
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        permissions.add(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                    permissionLauncher.launch(permissions.toTypedArray())
                                 }
-                                permissionLauncher.launch(permissions.toTypedArray())
-                            }
-                        },
-                        onPauseResume = {
-                            if (uiState is RecordingViewModel.UiState.Paused) {
-                                viewModel.resumeRecording()
-                            } else {
-                                viewModel.pauseRecording()
-                            }
-                        },
-                        onCapturePpt = { viewModel.capturePpt() },
-                        onStop = { viewModel.stopRecording() }
-                    )
+                            },
+                            onPauseResume = { /* no-op in video mode */ },
+                            onCapturePpt = { /* no-op in video mode */ },
+                            onStop = { viewModel.stopVideoRecording() }
+                        )
+                    } else {
+                        RecordingContent(
+                            elapsedTime = elapsedTime,
+                            pptCount = pptCount,
+                            isPaused = uiState is RecordingViewModel.UiState.Paused,
+                            cameraState = cameraState,
+                            lastCapturedSlideUri = lastCapturedSlideUri,
+                            showCaptureFlash = showCaptureFlash,
+                            isVideoMode = false,
+                            isVideoRecording = false,
+                            onPreviewViewReady = { view ->
+                                previewView = view
+                                val cameraGranted = ContextCompat.checkSelfPermission(
+                                    context, Manifest.permission.CAMERA
+                                ) == PackageManager.PERMISSION_GRANTED
+                                val audioGranted = ContextCompat.checkSelfPermission(
+                                    context, Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (cameraGranted && audioGranted) {
+                                    viewModel.initializeCamera(lifecycleOwner, view)
+                                } else {
+                                    val permissions = mutableListOf(
+                                        Manifest.permission.CAMERA,
+                                        Manifest.permission.RECORD_AUDIO
+                                    )
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        permissions.add(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                    permissionLauncher.launch(permissions.toTypedArray())
+                                }
+                            },
+                            onPauseResume = {
+                                if (uiState is RecordingViewModel.UiState.Paused) {
+                                    viewModel.resumeRecording()
+                                } else {
+                                    viewModel.pauseRecording()
+                                }
+                            },
+                            onCapturePpt = {
+                                if (!isCapturing) {
+                                    isCapturing = true
+                                    viewModel.capturePpt()
+                                }
+                            },
+                            onStop = { viewModel.stopRecording() }
+                        )
+                    }
                 }
                 RecordingViewModel.UiState.Processing -> {
                     // 处理中：等待录音文件写入完成
@@ -211,6 +300,8 @@ fun RecordingPage(
 
 @Composable
 private fun IdleContent(
+    isVideoMode: Boolean,
+    onToggleMode: () -> Unit,
     onStart: () -> Unit
 ) {
     Column(
@@ -225,11 +316,31 @@ private fun IdleContent(
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "点击下方按钮开始录制讲座",
+            text = if (isVideoMode) "录制讲座视频" else "录制讲座音频 + 拍摄PPT",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.height(32.dp))
+
+        // 模式切换
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            androidx.compose.material3.FilterChip(
+                selected = !isVideoMode,
+                onClick = { if (isVideoMode) onToggleMode() },
+                label = { Text("音频+PPT") }
+            )
+            androidx.compose.material3.FilterChip(
+                selected = isVideoMode,
+                onClick = { if (!isVideoMode) onToggleMode() },
+                label = { Text("视频录制") }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(32.dp))
+
         FilledIconButton(
             onClick = onStart,
             modifier = Modifier.size(80.dp),
@@ -244,6 +355,12 @@ private fun IdleContent(
                 tint = Color.White
             )
         }
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = if (isVideoMode) "开始视频录制" else "开始录制",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -255,6 +372,8 @@ private fun RecordingContent(
     cameraState: ServiceCameraState,
     lastCapturedSlideUri: String?,
     showCaptureFlash: Boolean,
+    isVideoMode: Boolean,
+    isVideoRecording: Boolean,
     onPreviewViewReady: (PreviewView) -> Unit,
     onPauseResume: () -> Unit,
     onCapturePpt: () -> Unit,
@@ -292,25 +411,44 @@ private fun RecordingContent(
         ) {
             Spacer(modifier = Modifier.height(48.dp))
 
-            // 录音状态指示器
+            // 录制状态指示器
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
             ) {
-                if (!isPaused) {
+                if (!isPaused && isVideoMode) {
+                    Box(
+                        modifier = Modifier
+                            .size(12.dp)
+                            .clip(CircleShape)
+                            .background(Color.Red)
+                    )
+                    Text(
+                        text = if (isVideoRecording) "视频录制中" else "视频待录制",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (isVideoRecording) Color.Red else Color.White,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                } else if (!isPaused && !isVideoMode) {
                     Box(
                         modifier = Modifier
                             .size(12.dp)
                             .clip(CircleShape)
                             .background(pulseColor)
                     )
+                    Text(
+                        text = "录音中",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = pulseColor,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                } else {
+                    Text(
+                        text = "已暂停",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = pulseColor
+                    )
                 }
-                Text(
-                    text = if (isPaused) "已暂停" else "录音中",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = pulseColor,
-                    modifier = Modifier.padding(start = 8.dp)
-                )
             }
 
             Spacer(modifier = Modifier.height(24.dp))
@@ -335,41 +473,40 @@ private fun RecordingContent(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // PPT数量 + 最近一张缩略图
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = "已拍摄 PPT: $pptCount 张",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White
-                )
-
-                // 最近一张拍摄的缩略图
-                if (lastCapturedSlideUri != null) {
-                    Spacer(modifier = Modifier.width(12.dp))
-                    AsyncImage(
-                        model = ImageRequest.Builder(LocalContext.current)
-                            .data(lastCapturedSlideUri)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = "最近拍摄的PPT",
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(RoundedCornerShape(8.dp)),
-                        contentScale = ContentScale.Crop
+            if (!isVideoMode) {
+                // PPT数量 + 最近一张缩略图（仅音频模式）
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "已拍摄 PPT: $pptCount 张",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White
                     )
-                    // 成功图标
-                    Icon(
-                        imageVector = Icons.Default.CheckCircle,
-                        contentDescription = "拍摄成功",
-                        tint = Color.Green.copy(alpha = 0.9f),
-                        modifier = Modifier
-                            .size(20.dp)
-                            .padding(start = 4.dp)
-                    )
+                    if (lastCapturedSlideUri != null) {
+                        Spacer(modifier = Modifier.width(12.dp))
+                        AsyncImage(
+                            model = ImageRequest.Builder(LocalContext.current)
+                                .data(lastCapturedSlideUri)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = "最近拍摄的PPT",
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(8.dp)),
+                            contentScale = ContentScale.Crop
+                        )
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = "拍摄成功",
+                            tint = Color.Green.copy(alpha = 0.9f),
+                            modifier = Modifier
+                                .size(20.dp)
+                                .padding(start = 4.dp)
+                        )
+                    }
                 }
             }
 
@@ -380,65 +517,87 @@ private fun RecordingContent(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // 拍摄PPT按钮
-                FilledIconButton(
-                    onClick = onCapturePpt,
-                    modifier = Modifier.size(80.dp),
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.secondary
-                    ),
-                    enabled = !isPaused && isCameraOpened
-                ) {
-                    Icon(
-                        Icons.Default.CameraAlt,
-                        contentDescription = "拍摄PPT",
-                        modifier = Modifier.size(40.dp),
-                        tint = Color.White
-                    )
-                }
-                Text(
-                    text = "拍摄PPT",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.9f),
-                    modifier = Modifier.padding(top = 4.dp, bottom = 24.dp)
-                )
-
-                // 暂停/继续 和 停止按钮
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(48.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // 暂停/继续
+                if (!isVideoMode) {
+                    // 音频模式：拍摄PPT按钮
                     FilledIconButton(
-                        onClick = onPauseResume,
-                        modifier = Modifier.size(64.dp),
+                        onClick = onCapturePpt,
+                        modifier = Modifier.size(80.dp),
                         colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.tertiary
-                        )
+                            containerColor = MaterialTheme.colorScheme.secondary
+                        ),
+                        enabled = !isPaused && isCameraOpened
                     ) {
                         Icon(
-                            imageVector = if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
-                            contentDescription = if (isPaused) "继续" else "暂停",
-                            modifier = Modifier.size(32.dp),
+                            Icons.Default.CameraAlt,
+                            contentDescription = "拍摄PPT",
+                            modifier = Modifier.size(40.dp),
                             tint = Color.White
                         )
                     }
+                    Text(
+                        text = "拍摄PPT",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.9f),
+                        modifier = Modifier.padding(top = 4.dp, bottom = 24.dp)
+                    )
 
-                    // 停止
+                    // 暂停/继续 和 停止按钮
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(48.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilledIconButton(
+                            onClick = onPauseResume,
+                            modifier = Modifier.size(64.dp),
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.tertiary
+                            )
+                        ) {
+                            Icon(
+                                imageVector = if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                                contentDescription = if (isPaused) "继续" else "暂停",
+                                modifier = Modifier.size(32.dp),
+                                tint = Color.White
+                            )
+                        }
+                        FilledIconButton(
+                            onClick = onStop,
+                            modifier = Modifier.size(64.dp),
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.error
+                            )
+                        ) {
+                            Icon(
+                                Icons.Default.Stop,
+                                contentDescription = "结束记录",
+                                modifier = Modifier.size(32.dp),
+                                tint = Color.White
+                            )
+                        }
+                    }
+                } else {
+                    // 视频模式：仅停止按钮
                     FilledIconButton(
                         onClick = onStop,
-                        modifier = Modifier.size(64.dp),
+                        modifier = Modifier.size(80.dp),
                         colors = IconButtonDefaults.filledIconButtonColors(
                             containerColor = MaterialTheme.colorScheme.error
-                        )
+                        ),
+                        enabled = isVideoRecording
                     ) {
                         Icon(
                             Icons.Default.Stop,
-                            contentDescription = "结束记录",
-                            modifier = Modifier.size(32.dp),
+                            contentDescription = "停止录制",
+                            modifier = Modifier.size(40.dp),
                             tint = Color.White
                         )
                     }
+                    Text(
+                        text = "停止录制",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.9f),
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
                 }
             }
 

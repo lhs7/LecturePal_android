@@ -25,6 +25,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -32,13 +34,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     onStartRecording: () -> Unit,
     onViewLecture: (String) -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenAiAnalysis: (String) -> Unit
 ) {
     val viewModel: HomeViewModel = hiltViewModel()
     val sessions = viewModel.sessions.collectAsState()
@@ -81,7 +88,7 @@ fun HomeScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(sessions.value) { session ->
-                        LectureCard(session, onViewLecture, viewModel::deleteSession)
+                        LectureCard(session, onViewLecture, onOpenAiAnalysis, viewModel::deleteSession)
                     }
                 }
             }
@@ -93,8 +100,10 @@ fun HomeScreen(
 private fun LectureCard(
     session: com.lecturepal.app.domain.model.LectureSession,
     onView: (String) -> Unit,
+    onOpenAiAnalysis: (String) -> Unit,
     onDelete: suspend (String) -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     Card(
         modifier = Modifier.fillMaxWidth(),
         elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
@@ -124,6 +133,30 @@ private fun LectureCard(
                 fontSize = 14.sp,
                 color = if (session.isVideoGenerated) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
             )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                androidx.compose.material3.OutlinedButton(
+                    onClick = { onOpenAiAnalysis(session.lectureId) },
+                    modifier = Modifier.padding(end = 8.dp)
+                ) {
+                    androidx.compose.material3.Icon(
+                        Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.padding(end = 4.dp).size(16.dp)
+                    )
+                    Text("AI 分析", fontSize = 12.sp)
+                }
+                IconButton(onClick = {
+                    scope.launch {
+                        onDelete(session.lectureId)
+                    }
+                }) {
+                    Icon(Icons.Default.Delete, contentDescription = "删除", tint = MaterialTheme.colorScheme.error)
+                }
+            }
         }
     }
 }

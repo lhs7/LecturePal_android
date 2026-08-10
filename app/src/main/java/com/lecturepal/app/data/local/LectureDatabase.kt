@@ -21,9 +21,10 @@ import com.lecturepal.app.data.local.entity.SubtitleEntity
         CaptureImageEntity::class,
         AudioSliceEntity::class,
         SubtitleEntity::class,
-        AppConfigEntity::class
+        AppConfigEntity::class,
+        com.lecturepal.app.data.local.entity.AiResultEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = true
 )
 abstract class LectureDatabase : RoomDatabase() {
@@ -33,6 +34,7 @@ abstract class LectureDatabase : RoomDatabase() {
     abstract fun audioSliceDao(): AudioSliceDao
     abstract fun subtitleDao(): SubtitleDao
     abstract fun appConfigDao(): AppConfigDao
+    abstract fun aiResultDao(): com.lecturepal.app.data.local.dao.AiResultDao
 
     companion object {
         private val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -157,6 +159,27 @@ abstract class LectureDatabase : RoomDatabase() {
             }
         }
 
-        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS ai_results (
+                        resultId TEXT PRIMARY KEY NOT NULL,
+                        lectureId TEXT NOT NULL,
+                        summaryText TEXT NOT NULL DEFAULT '',
+                        keyPointsJson TEXT NOT NULL DEFAULT '[]',
+                        knowledgeGraphJson TEXT NOT NULL DEFAULT '{}',
+                        keywordsJson TEXT NOT NULL DEFAULT '[]',
+                        providerType TEXT NOT NULL DEFAULT 'openai',
+                        status TEXT NOT NULL DEFAULT 'PENDING',
+                        errorMessage TEXT NOT NULL DEFAULT '',
+                        createTime INTEGER NOT NULL,
+                        updateTime INTEGER NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_ai_results_lectureId ON ai_results(lectureId)")
+            }
+        }
+
+        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
     }
 }

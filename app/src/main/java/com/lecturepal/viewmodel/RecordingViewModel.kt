@@ -11,10 +11,15 @@ import androidx.camera.view.PreviewView
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.viewModelScope
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.workDataOf
 import com.lecturepal.model.SlideRecord
 import com.lecturepal.service.AudioRecorderService
 import com.lecturepal.service.CameraCaptureService
 import com.lecturepal.service.CameraCaptureService.CameraState as ServiceCameraState
+import com.lecturepal.worker.LectureProcessingWorker
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -80,15 +85,69 @@ class RecordingViewModel @Inject constructor(
     private val _lastCapturedSlideUri = MutableStateFlow<String?>(null)
     val lastCapturedSlideUri: StateFlow<String?> = _lastCapturedSlideUri.asStateFlow()
 
+    /**
+     * 拍照失败计数器，每次递增。UI 可观察此值变化来重置拍照按钮状态。
+     * 使用 Long 计数器而非 Boolean，确保 Compose 重组能正确触发。
+     */
+    private val _captureErrorCount = MutableStateFlow(0L)
+    val captureErrorCount: StateFlow<Long> = _captureErrorCount.asStateFlow()
+
+    /**
+     * 拍照失败的错误消息，UI 可显示给用户（如 Toast/Snackbar）。
+     * 成功拍照或开始新拍照时清除。
+     */
+    private val _captureErrorMessage = MutableStateFlow<String?>(null)
+    val captureErrorMessage: StateFlow<String?> = _captureErrorMessage.asStateFlow()
+
+    // 视频录制模式
+    private val _isVideoMode = MutableStateFlow(false)
+    val isVideoMode: StateFlow<Boolean> = _isVideoMode.asStateFlow()
+
+    private val _videoUri = MutableStateFlow<String?>(null)
+    val videoUri: StateFlow<String?> = _videoUri.asStateFlow()
+
+    private val _isVideoRecording = MutableStateFlow(false)
+    val isVideoRecording: StateFlow<Boolean> = _isVideoRecording.asStateFlow()
+
     private var timerJob: Job? = null
+    private var captureJob: Job? = null
     private var currentSessionId: String? = null
     private var lifecycleOwner: LifecycleOwner? = null
+
+    /**
+     * 清理资源（页面退出时调用）
+     * 释放相机、取消所有任务，确保页面退出后 Camera 不再运行
+     */
+    fun cleanup() {
+        timerJob?.cancel()
+        captureJob?.cancel()
+        captureJob = null
+        viewModelScope.launch {
+            try {
+                cameraCaptureService.releaseCamera()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                android.util.Log.d("RecordingVM", "Camera cleanup cancelled normally")
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("RecordingVM", "Cleanup camera error", e)
+            }
+            _cameraState.value = ServiceCameraState.CLOSED
+        }
+    }
 
     override fun onCleared() {
         super.onCleared()
         timerJob?.cancel()
+        captureJob?.cancel()
         viewModelScope.launch {
-            cameraCaptureService.releaseCamera()
+            try {
+                cameraCaptureService.releaseCamera()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                android.util.Log.d("RecordingVM", "Camera onCleared cancelled normally")
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("RecordingVM", "Camera onCleared error", e)
+            }
         }
     }
 
@@ -105,6 +164,7 @@ class RecordingViewModel @Inject constructor(
         _pptCount.value = 0
         _capturedSlides.value = emptyList()
         _lastCapturedSlideUri.value = null
+        _captureErrorMessage.value = null
         _uiState.value = UiState.Recording
         _audioFilePath.value = null
 
@@ -152,7 +212,11 @@ class RecordingViewModel @Inject constructor(
             return
         }
 
-        viewModelScope.launch {
+        // 清除上次错误消息
+        _captureErrorMessage.value = null
+
+        captureJob?.cancel()
+        captureJob = viewModelScope.launch {
             try {
                 val sessionId = currentSessionId ?: return@launch
 
@@ -178,6 +242,10 @@ class RecordingViewModel @Inject constructor(
                 android.util.Log.d("RecordingVM", "PPT captured: ${slideRecord.imagePath} @ ${audioTimestamp}ms, total=${_pptCount.value}")
             } catch (e: Exception) {
                 android.util.Log.e("RecordingVM", "PPT capture failed: ${e.message}", e)
+                // 通知 UI 拍照失败，以便重置 isCapturing 状态
+                _captureErrorCount.value = _captureErrorCount.value + 1
+                // 设置用户可读的错误消息（不显示内部异常详情）
+                _captureErrorMessage.value = "拍照失败，请重试"
             }
         }
     }
@@ -219,18 +287,23 @@ class RecordingViewModel @Inject constructor(
         timerJob?.cancel()
         _uiState.value = UiState.Processing  // 改为 Processing 状态，等待实际完成
 
-        // 先释放相机（安全：captureMutex 防止竞争）
+        // 先取消正在进行的拍照任务，防止释放相机后仍有拍照请求
+        captureJob?.cancel()
+        captureJob = null
+
+        // 在一个协程中顺序执行：释放相机 → 停止录音
+        // 必须保证：先停止拍照 → 再释放相机 → 再停止录音，否则会出现
+        // "Camera is not active" 异常
         viewModelScope.launch {
+            // 第一步：释放相机
             try {
                 cameraCaptureService.releaseCamera()
             } catch (e: Exception) {
                 android.util.Log.e("RecordingVM", "Release camera error: ${e.message}")
             }
             _cameraState.value = ServiceCameraState.CLOSED
-        }
 
-        // 停止录音前台服务，等待文件写入完成
-        viewModelScope.launch {
+            // 第二步：停止录音前台服务，等待文件写入完成
             try {
                 application.startService(
                     AudioRecorderService.stopIntent(application)
@@ -264,6 +337,7 @@ class RecordingViewModel @Inject constructor(
 
     fun resetState() {
         timerJob?.cancel()
+        captureJob?.cancel()
         _uiState.value = UiState.Idle
         _elapsedTime.value = 0L
         _pptCount.value = 0
@@ -271,9 +345,119 @@ class RecordingViewModel @Inject constructor(
         _audioFilePath.value = null
         _cameraState.value = ServiceCameraState.CLOSED
         _lastCapturedSlideUri.value = null
+        _captureErrorMessage.value = null
+        _captureErrorCount.value = 0L
+        _isVideoMode.value = false
+        _videoUri.value = null
+        _isVideoRecording.value = false
     }
 
     fun getCurrentSessionId(): String = currentSessionId ?: UUID.randomUUID().toString()
+
+    // =========================================================================
+    // 视频录制
+    // =========================================================================
+
+    /**
+     * 切换视频录制模式 / 音频+PPT 模式
+     */
+    fun toggleVideoMode() {
+        _isVideoMode.value = !_isVideoMode.value
+        android.util.Log.d("RecordingVM", "VIDEO_MODE_TOGGLED: ${_isVideoMode.value}")
+    }
+
+    /**
+     * 开始视频录制
+     */
+    fun startVideoRecording() {
+        if (_uiState.value != UiState.Idle) return
+
+        currentSessionId = UUID.randomUUID().toString()
+        _elapsedTime.value = 0L
+        _videoUri.value = null
+        _uiState.value = UiState.Recording
+        _isVideoRecording.value = true
+
+        viewModelScope.launch {
+            try {
+                cameraCaptureService.startVideoRecording(currentSessionId!!)
+                android.util.Log.d("RecordingVM", "VIDEO_STARTED session=$currentSessionId")
+            } catch (e: Exception) {
+                android.util.Log.e("RecordingVM", "VIDEO_START_FAILED: ${e.message}", e)
+                _isVideoRecording.value = false
+                _uiState.value = UiState.Failed("视频录制启动失败: ${e.message}")
+            }
+        }
+        startTimer()
+    }
+
+    /**
+     * 停止视频录制 + 提交后台处理
+     */
+    fun stopVideoRecording() {
+        if (_uiState.value != UiState.Recording || !_isVideoRecording.value) return
+
+        timerJob?.cancel()
+        _uiState.value = UiState.Processing
+
+        viewModelScope.launch {
+            try {
+                // 1. 停止视频录制
+                val uri = cameraCaptureService.stopVideoRecording()
+                _videoUri.value = uri
+                _isVideoRecording.value = false
+
+                android.util.Log.d("RecordingVM", "VIDEO_STOPPED uri=$uri")
+
+                // 2. 释放相机
+                try {
+                    cameraCaptureService.releaseCamera()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    android.util.Log.e("RecordingVM", "Release camera after video: ${e.message}")
+                }
+                _cameraState.value = ServiceCameraState.CLOSED
+
+                // 3. 提交后台处理 Worker
+                if (uri != null && currentSessionId != null) {
+                    enqueueProcessingWorker(currentSessionId!!, uri)
+                }
+
+                _uiState.value = UiState.Completed
+                android.util.Log.d("RecordingVM", "VIDEO_COMPLETED session=$currentSessionId uri=$uri")
+
+            } catch (e: Exception) {
+                android.util.Log.e("RecordingVM", "VIDEO_STOP_FAILED: ${e.message}", e)
+                _uiState.value = UiState.Failed("视频录制停止失败: ${e.message}")
+            }
+        }
+    }
+
+    /**
+     * 提交 LectureProcessingWorker 到后台处理队列
+     *
+     * 流程: videoUri → extract audio → ASR → subtitle → AI summary → 保存数据库
+     */
+    private fun enqueueProcessingWorker(lectureId: String, videoUri: String) {
+        val inputData = workDataOf(
+            LectureProcessingWorker.KEY_LECTURE_ID to lectureId,
+            LectureProcessingWorker.KEY_VIDEO_URI to videoUri
+        )
+
+        val processingRequest = OneTimeWorkRequestBuilder<LectureProcessingWorker>()
+            .setInputData(inputData)
+            .build()
+
+        WorkManager.getInstance(application)
+            .enqueueUniqueWork(
+                "lecture_processing_$lectureId",
+                ExistingWorkPolicy.REPLACE,
+                processingRequest
+            )
+
+        android.util.Log.d("RecordingVM", "WORKER_ENQUEUED lectureId=$lectureId videoUri=$videoUri")
+    }
 
     // =========================================================================
     // 内部方法
