@@ -34,6 +34,18 @@ class CaptureImageRepoImpl @Inject constructor(
         database.captureImageDao().updateCorrectedPath(id, correctedPath)
     }
 
+    override suspend fun updateCorrectedPath(id: String, correctedPath: String, mode: String) {
+        database.captureImageDao().updateCorrectedPathWithMode(id, correctedPath, mode)
+    }
+
+    override suspend fun updateCorrectionStatus(id: String, status: String) {
+        database.captureImageDao().updateCorrectionStatus(id, status)
+    }
+
+    override suspend fun updateGalleryUri(id: String, galleryUri: String) {
+        database.captureImageDao().updateGalleryUri(id, galleryUri)
+    }
+
     override suspend fun countImagesByLectureId(lectureId: String): Int {
         return database.captureImageDao().countImagesByLectureId(lectureId)
     }
@@ -46,7 +58,11 @@ class CaptureImageRepoImpl @Inject constructor(
             audioTimestampUs = audioTimestampUs,
             correctedImagePath = correctedImagePath,
             orderIndex = orderIndex,
-            createTime = createTime
+            createTime = createTime,
+            correctionStatus = correctionStatus,
+            correctionMode = correctionMode,
+            sessionRelativeMs = sessionRelativeMs,
+            galleryUri = galleryUri
         )
     }
 
@@ -58,7 +74,11 @@ class CaptureImageRepoImpl @Inject constructor(
             audioTimestampUs = audioTimestampUs,
             correctedImagePath = correctedImagePath,
             orderIndex = orderIndex,
-            createTime = createTime
+            createTime = createTime,
+            correctionStatus = correctionStatus,
+            correctionMode = correctionMode,
+            sessionRelativeMs = sessionRelativeMs,
+            galleryUri = galleryUri
         )
     }
 }

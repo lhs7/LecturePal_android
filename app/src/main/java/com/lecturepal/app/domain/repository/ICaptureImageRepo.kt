@@ -9,5 +9,8 @@ interface ICaptureImageRepo {
     suspend fun deleteImage(id: String)
     suspend fun deleteImagesByLectureId(lectureId: String)
     suspend fun updateCorrectedPath(id: String, correctedPath: String)
+    suspend fun updateCorrectedPath(id: String, correctedPath: String, mode: String)
+    suspend fun updateCorrectionStatus(id: String, status: String)
+    suspend fun updateGalleryUri(id: String, galleryUri: String)
     suspend fun countImagesByLectureId(lectureId: String): Int
 }

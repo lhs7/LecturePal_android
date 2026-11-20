@@ -1,19 +1,108 @@
 package com.lecturepal
 
 import android.app.Application
+import android.util.Log
+import androidx.hilt.work.HiltWorkerFactory
+import androidx.work.Configuration
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequest
+import androidx.work.WorkManager
+import androidx.work.workDataOf
+import com.lecturepal.app.domain.model.LectureSession
+import com.lecturepal.app.domain.model.LectureSession.ProcessingStatus
+import com.lecturepal.app.domain.repository.ILectureRepo
+import com.lecturepal.worker.LectureProcessingWorker
 import dagger.hilt.android.HiltAndroidApp
 import org.opencv.android.OpenCVLoader
+import javax.inject.Inject
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * 应用 Application 类
  * 使用 Hilt 依赖注入
+ *
+ * 实现 Configuration.Provider 以支持 @HiltWorker 注解的 Worker 实例化。
+ * 注意：已禁用默认 WorkManagerInitializer（ContentProvider），
+ * 改为在 onCreate() 中手动调用 WorkManager.initialize()，
+ * 确保 HiltWorkerFactory 在 Hilt 注入完成后才被传给 WorkManager。
  */
 @HiltAndroidApp
-class LectureApplication : Application() {
+class LectureApplication : Application(), Configuration.Provider {
+
+    @Inject
+    lateinit var workerFactory: HiltWorkerFactory
+
+    @Inject
+    lateinit var lectureRepo: ILectureRepo
+
+    private val applicationScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+
+    override fun getWorkManagerConfiguration(): Configuration {
+        return Configuration.Builder()
+            .setWorkerFactory(workerFactory)
+            .build()
+    }
 
     override fun onCreate() {
         super.onCreate()
+        // 手动初始化 WorkManager —— 必须在 super.onCreate() 之后，
+        // 因为 Hilt 注入在 Hilt_LectureApplication.onCreate() 中完成
+        WorkManager.initialize(this, getWorkManagerConfiguration())
         initOpenCV()
+        recoverInterruptedSessions()
+    }
+
+    /**
+     * 启动时恢复被中断的后台处理。
+     *
+     * 🔴 此前这个恢复路径完全不存在：getInterruptedSessions() 从 DAO 一路透出到
+     * ILectureRepo，但全仓没有任何调用方。后果是 Worker 中途被杀（进程回收、OOM、
+     * 设备重启）后，会话停在 PROCESSING_IN_PROGRESS 永不重试、永不恢复、也不显示进度。
+     *
+     * 只恢复 PENDING / IN_PROGRESS（真正被中断的）；FAILED 保持原样 ——
+     * 否则每次冷启动都会给失败会话加一次新尝试，变成无限重试。
+     * 用 unique work name + REPLACE 避免与已入队的同名任务重复。
+     */
+    private fun recoverInterruptedSessions() {
+        applicationScope.launch {
+            // 让 WorkManager 先处理磁盘上已持久化的任务，再补漏
+            delay(1000)
+            val result = lectureRepo.getInterruptedSessions()
+            if (!result.isSuccess || result.data == null) return@launch
+
+            val interrupted = result.data.filter {
+                it.processingStatus == ProcessingStatus.PENDING ||
+                    it.processingStatus == ProcessingStatus.IN_PROGRESS
+            }
+            if (interrupted.isEmpty()) return@launch
+
+            Log.d(TAG, "RECOVERY: 发现 ${interrupted.size} 个被中断的会话")
+            for (session in interrupted) {
+                Log.d(
+                    TAG,
+                    "RECOVERY_ENQUEUE lectureId=${session.lectureId} " +
+                        "status=${session.processingStatus}"
+                )
+                val inputData = workDataOf(
+                    LectureProcessingWorker.KEY_LECTURE_ID to session.lectureId,
+                    LectureProcessingWorker.KEY_VIDEO_URI to (session.videoPath ?: ""),
+                    LectureProcessingWorker.KEY_AUDIO_URI to session.audioPath
+                )
+                val request = OneTimeWorkRequest.Builder(LectureProcessingWorker::class.java)
+                    .setInputData(inputData)
+                    .addTag("lecture_processing_${session.lectureId}")
+                    .build()
+                WorkManager.getInstance(this@LectureApplication).enqueueUniqueWork(
+                    "lecture_processing_${session.lectureId}",
+                    ExistingWorkPolicy.REPLACE,
+                    request
+                )
+            }
+        }
     }
 
     private fun initOpenCV() {
@@ -22,5 +111,9 @@ class LectureApplication : Application() {
         } else {
             android.util.Log.e("LectureApplication", "OpenCV initialization failed")
         }
+    }
+
+    companion object {
+        private const val TAG = "LectureApplication"
     }
 }

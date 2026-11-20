@@ -1,26 +1,78 @@
 package com.lecturepal.app.feature.ui.record
 
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
 import androidx.camera.view.PreviewView
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.work.BackoffPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequest
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.workDataOf
+import androidx.lifecycle.Observer
+import com.lecturepal.app.data.manager.LectureSessionManager
+import com.lecturepal.app.data.service.RecordFloatButtonService
 import com.lecturepal.app.domain.model.LectureSession
-import com.lecturepal.app.domain.usecase.CapturePptUseCase
-import com.lecturepal.app.domain.usecase.LectureRecordUseCase
+import com.lecturepal.app.core.LogTrack
+import com.lecturepal.worker.LectureProcessingWorker
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
+
+// ---- 统一录制 UI 状态 ----
+
+data class LectureRecordingUiState(
+    val isRecording: Boolean = false,
+    val pptCaptureCount: Int = 0,
+    val isCapturingPpt: Boolean = false,
+    val lastPptCaptureResult: PptCaptureResult = PptCaptureResult.IDLE,
+    val videoState: VideoState = VideoState.IDLE,
+    val processingState: ProcessingState = ProcessingState.IDLE
+)
+
+enum class PptCaptureResult {
+    IDLE,       // 未触发拍照
+    CAPTURING,  // 拍照进行中
+    SUCCESS,    // 拍照成功
+    FAILED      // 拍照失败
+}
+
+enum class VideoState {
+    IDLE,       // 未开始
+    RECORDING,  // 录制中
+    STOPPING,   // 停止中
+    FINALIZED,  // 已完成
+    FAILED      // 失败
+}
+
+enum class ProcessingState {
+    IDLE,        // 未处理
+    PROCESSING,  // 处理中
+    COMPLETED,   // 完成
+    FAILED       // 失败
+}
 
 @HiltViewModel
 class RecordViewModel @Inject constructor(
-    private val lectureRecordUseCase: LectureRecordUseCase,
-    private val capturePptUseCase: CapturePptUseCase,
-    private val lectureProcessManager: com.lecturepal.app.data.manager.LectureProcessManager
+    private val lectureSessionManager: LectureSessionManager,
+    @ApplicationContext private val context: Context
 ) : ViewModel() {
+
+    companion object {
+        private const val BACKOFF_DELAY_MS = 10_000L // 10秒重试延迟
+    }
 
     private val _uiState = MutableStateFlow<UiState>(UiState.Idle)
     val uiState: StateFlow<UiState> = _uiState
@@ -28,62 +80,87 @@ class RecordViewModel @Inject constructor(
     private val _recordedDuration = MutableStateFlow(0L)
     val recordedDuration: StateFlow<Long> = _recordedDuration
 
-    private val _imageCount = MutableStateFlow(0)
-    val imageCount: StateFlow<Int> = _imageCount
+    // 拍照计数统一由 LectureSessionManager 管理，ViewModel 只做透传
+    val imageCount: StateFlow<Int> = lectureSessionManager.imageCount
+
+    // 处理阶段进度
+    private val _processingProgress = MutableStateFlow(0)
+    val processingProgress: StateFlow<Int> = _processingProgress
+
+    private val _processingStage = MutableStateFlow("")
+    val processingStage: StateFlow<String> = _processingStage
+
+    // 拍照 UX 状态
+    private val _isCapturingPpt = MutableStateFlow(false)
+    val isCapturingPpt: StateFlow<Boolean> = _isCapturingPpt
+
+    private val _lastPptCaptureResult = MutableStateFlow(PptCaptureResult.IDLE)
+    val lastPptCaptureResult: StateFlow<PptCaptureResult> = _lastPptCaptureResult
 
     private var currentSession: LectureSession? = null
 
-    // 追踪拍照任务，确保 stop 时先取消
-    private var captureJob: kotlinx.coroutines.Job? = null
-
     override fun onCleared() {
         super.onCleared()
-        captureJob?.cancel()
-        viewModelScope.launch {
-            try {
-                capturePptUseCase.releaseCamera()
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                android.util.Log.d("RecordViewModel", "Camera onCleared cancelled normally")
-                throw e
-            } catch (e: Exception) {
-                android.util.Log.e("RecordViewModel", "Camera onCleared error", e)
-            }
-        }
+        lectureSessionManager.release()
     }
 
     sealed class UiState {
         object Idle : UiState()
+        object Preparing : UiState()
         object Recording : UiState()
-        object Processing : UiState()
         data class Completed(val session: LectureSession) : UiState()
         data class Failed(val message: String) : UiState()
         object PermissionDenied : UiState()
-        object CameraReady : UiState()
-    }
-
-    fun initializeCamera(lifecycleOwner: LifecycleOwner, previewView: PreviewView) {
-        viewModelScope.launch(Dispatchers.Main) {
-            try {
-                capturePptUseCase.initializeCamera(lifecycleOwner, previewView)
-                _uiState.value = UiState.CameraReady
-            } catch (e: Exception) {
-                _uiState.value = UiState.Failed("相机初始化失败: ${e.message}")
-            }
-        }
     }
 
     fun startRecording() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val result = lectureRecordUseCase.startRecording()
-            if (result.isSuccess && result.data != null) {
-                _uiState.value = UiState.Recording
-                currentSession = result.data
+        // 检查 LectureSessionManager 是否处于可启动状态
+        val sessionState = lectureSessionManager.sessionState.value
+        if (sessionState != LectureSessionManager.SessionState.IDLE) {
+            android.util.Log.w("RecordViewModel", "RECORD_START_REJECTED sessionState=$sessionState")
+            _uiState.value = UiState.Failed("请等待当前操作完成后再开始录制")
+            return
+        }
+        _uiState.value = UiState.Preparing
+        android.util.Log.d("RecordViewModel", "RECORD_START_REQUESTED → Preparing")
+    }
 
-                withContext(Dispatchers.Main) {
-                    updateDuration()
+    /**
+     * CameraPreview 就绪后，通过 LectureSessionManager 启动完整录课流程
+     */
+    fun initializeCamera(lifecycleOwner: LifecycleOwner, previewView: PreviewView) {
+        viewModelScope.launch(Dispatchers.Main) {
+            try {
+                android.util.Log.d("RecordViewModel", "SESSION_START via LectureSessionManager")
+                val result = withContext(Dispatchers.IO) {
+                    lectureSessionManager.startRecording(
+                        lifecycleOwner = lifecycleOwner,
+                        previewView = previewView,
+                        intervalMs = 5000L
+                    )
                 }
-            } else {
-                _uiState.value = UiState.Failed(result.message)
+
+                if (result.isSuccess && result.data != null) {
+                    currentSession = result.data
+                    android.util.Log.d("RecordViewModel", "SESSION_START_SUCCESS session=${result.data.lectureId}")
+                    _uiState.value = UiState.Recording
+                    // 🔴 先把悬浮按钮服务拉起来,再刷新时长 —— 顺序不能反。
+                    // overlay 授权后 RecordScreen 会隐藏自己的 Compose 停止按钮,
+                    // 悬浮小按钮(→控制面板)是录制期间唯一的停止入口。
+                    startOverlayButtonService()
+                    // ⚠️ startDurationObserving() 是 while(录制中){delay(100)} 的循环,
+                    // 直到停止录制才返回。此前在这里直接调用,导致它后面的
+                    // startOverlayButtonService() 永远执行不到 —— 悬浮窗从未显示,
+                    // 而 Compose 停止按钮又因 overlayGranted=true 被隐藏,
+                    // 用户录制中完全无法停止。必须丢进独立协程。
+                    viewModelScope.launch { startDurationObserving() }
+                } else {
+                    android.util.Log.e("RecordViewModel", "SESSION_START_FAILED: ${result.message}")
+                    _uiState.value = UiState.Failed("录制启动失败: ${result.message}")
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("RecordViewModel", "SESSION_START_EXCEPTION: ${e.message}", e)
+                _uiState.value = UiState.Failed("录制启动失败: ${e.message}")
             }
         }
     }
@@ -92,17 +169,82 @@ class RecordViewModel @Inject constructor(
         _uiState.value = UiState.PermissionDenied
     }
 
+    /**
+     * Compose 重建 PreviewView 时重新绑定 SurfaceProvider
+     */
+    fun rebindPreviewSurface() {
+        viewModelScope.launch {
+            try {
+                lectureSessionManager.rebindPreviewSurface()
+                android.util.Log.d("RecordViewModel", "PREVIEW_SURFACE_REBOUND")
+            } catch (e: Exception) {
+                android.util.Log.e("RecordViewModel", "PREVIEW_SURFACE_REBIND_FAILED: ${e.message}")
+            }
+        }
+    }
+
+    /**
+     * 启动录制悬浮「停止」小按钮服务(系统级 overlay)。
+     *
+     * 该服务在录制期间显示可拖动的停止按钮,点击展开控制面板,录制结束自动消失。
+     * 未授予 SYSTEM_ALERT_WINDOW 权限时不启动 —— RecordScreen 已做权限引导,
+     * 这里兜底防御,避免服务内 addView 抛异常。
+     */
+    private fun startOverlayButtonService() {
+        if (!Settings.canDrawOverlays(context)) {
+            android.util.Log.w("RecordViewModel", "OVERLAY_PERMISSION_MISSING — float button disabled")
+            return
+        }
+        try {
+            context.startService(Intent(context, RecordFloatButtonService::class.java))
+            android.util.Log.d("RecordViewModel", "OVERLAY_BUTTON_SERVICE_STARTED")
+        } catch (e: Exception) {
+            android.util.Log.e("RecordViewModel", "OVERLAY_BUTTON_START_FAILED: ${e.message}", e)
+        }
+    }
+
+    /**
+     * 手动拍照
+     *
+     * UX 状态机：
+     *   IDLE → CAPTURING → SUCCESS / FAILED → IDLE (短暂显示结果后恢复)
+     * 拍照失败只记录日志，不中断录音
+     */
     fun captureImage() {
-        captureJob?.cancel()
-        captureJob = viewModelScope.launch {
-            currentSession?.let {
-                val result = capturePptUseCase.captureImage(it.lectureId)
-                if (result.isSuccess) {
-                    withContext(Dispatchers.Main) {
-                        _imageCount.value += 1
+        if (_isCapturingPpt.value) {
+            android.util.Log.w("PPT_CAPTURE", "CAPTURE_ALREADY_IN_PROGRESS — ignoring duplicate request")
+            return
+        }
+        viewModelScope.launch {
+            currentSession?.let { session ->
+                _isCapturingPpt.value = true
+                _lastPptCaptureResult.value = PptCaptureResult.CAPTURING
+                try {
+                    var result = lectureSessionManager.capturePptImage(session.lectureId)
+                    // 🔴 周期自动拍照约 2s 一张，手动按下时若正在自动拍照，manager 层
+                    // currentCapture 守卫会拒绝（CAPTURE_ALREADY_IN_PROGRESS）。
+                    // 此前直接报"拍照失败，请重试"，用户以为坏了；实际等自动拍完再试即成功。
+                    // 忙等时延迟重试一次（拍照全程 ~500ms，800ms 后大概率已释放）。
+                    if (!result.isSuccess && result.message == "CAPTURE_ALREADY_IN_PROGRESS") {
+                        kotlinx.coroutines.delay(800)
+                        result = lectureSessionManager.capturePptImage(session.lectureId)
                     }
-                } else {
-                    android.util.Log.e("RecordViewModel", "CAPTURE_FAILED: ${result.message}")
+                    if (result.isSuccess) {
+                        _lastPptCaptureResult.value = PptCaptureResult.SUCCESS
+                        android.util.Log.d("PPT_CAPTURE", "MANUAL_CAPTURE_SUCCESS count=${lectureSessionManager.imageCount.value}")
+                    } else {
+                        _lastPptCaptureResult.value = PptCaptureResult.FAILED
+                        android.util.Log.e("PPT_CAPTURE", "MANUAL_CAPTURE_FAILED: ${result.message}")
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    // 用户结束录制导致的取消 → 不标记为失败，静默处理
+                    android.util.Log.d("PPT_CAPTURE", "MANUAL_CAPTURE_CANCELLED_BY_SESSION_STOP")
+                    // 不更新 _lastPptCaptureResult，保持 CAPTURING 直到 finally 重置
+                } catch (e: Exception) {
+                    _lastPptCaptureResult.value = PptCaptureResult.FAILED
+                    android.util.Log.e("PPT_CAPTURE", "MANUAL_CAPTURE_EXCEPTION: ${e.message}", e)
+                } finally {
+                    _isCapturingPpt.value = false
                 }
             }
         }
@@ -110,63 +252,160 @@ class RecordViewModel @Inject constructor(
 
     fun stopRecording() {
         viewModelScope.launch {
-            _uiState.value = UiState.Processing
+            _processingProgress.value = 0
+            _processingStage.value = "正在停止录制..."
 
-            // 先取消拍照任务，防止 releaseCamera 后仍有拍照请求
-            captureJob?.cancel()
-            captureJob = null
-
-            // 先释放相机（确保 Camera 资源及时释放）
             try {
-                capturePptUseCase.releaseCamera()
+                val session = withContext(Dispatchers.IO) {
+                    lectureSessionManager.stopRecording()
+                }
+                currentSession = session
+                _processingProgress.value = 10
+                _processingStage.value = "正在生成讲座资料..."
+
+                // 录制会话已完成 → 立即显示 Completed，允许开始下一场录制
+                // Worker 调度和进度观察在后台独立进行，不阻塞 UI 状态
+                android.util.Log.d("RecordViewModel", "SESSION_STOP_SUCCESS session=${session.lectureId} recordingState=${session.recordingState}")
+
+                // 只有录制成功时才调度 Worker — 视频无效时不提交坏文件给 Worker
+                when (session.recordingState) {
+                    LectureSession.RecordingState.SUCCESS -> {
+                        scheduleProcessingWorker(session)
+                    }
+                    LectureSession.RecordingState.VIDEO_INTEGRITY_FAILED,
+                    LectureSession.RecordingState.VIDEO_FINALIZE_FAILED,
+                    LectureSession.RecordingState.VIDEO_STOP_FAILED -> {
+                        android.util.Log.w("RecordViewModel", "VIDEO_INVALID state=${session.recordingState} — skipping Worker")
+                        _processingStage.value = "视频录制失败: ${session.recordingState}"
+                    }
+                    else -> {
+                        // 其他状态（如仅 AUDIO_STOP_FAILED）尝试调度 Worker（降级到纯音频处理）
+                        android.util.Log.w("RecordViewModel", "PARTIAL_SUCCESS state=${session.recordingState} — scheduling Worker with audio fallback")
+                        scheduleProcessingWorker(session)
+                    }
+                }
+
+                // 立即显示完成状态 — 不等待 Worker 完成
+                _uiState.value = UiState.Completed(session)
+
             } catch (e: Exception) {
-                android.util.Log.e("RecordViewModel", "Release camera failed: ${e.message}", e)
-            }
-
-            // 再停止录音
-            val result = currentSession?.let { session ->
-                lectureRecordUseCase.stopRecording(session.lectureId)
-            }
-
-            val completedSession = when {
-                result?.isSuccess == true && result.data != null -> result.data
-                currentSession != null -> currentSession
-                else -> null
-            }
-
-            if (completedSession != null) {
-                _uiState.value = UiState.Completed(completedSession)
-                android.util.Log.d("RecordViewModel", "Recording completed, materials saved for: ${completedSession.lectureId}")
-            } else {
-                _uiState.value = UiState.Completed(
-                    LectureSession(
-                        lectureId = "",
-                        title = "未命名讲座",
-                        durationMs = _recordedDuration.value,
-                        startTime = System.currentTimeMillis(),
-                        endTime = System.currentTimeMillis(),
-                        audioPath = "",
-                        videoPath = null,
-                        imageCount = _imageCount.value,
-                        summaryText = null,
-                        isCompleted = true,
-                        isVideoGenerated = false,
-                        processingStatus = "PROCESSING_NONE",
-                        processingProgress = 0,
-                        processingStage = "",
-                        processingStageDetail = "",
-                        lastError = "",
-                        errorCode = 0,
-                        createTime = System.currentTimeMillis()
-                    )
+                android.util.Log.e("RecordViewModel", "SESSION_STOP_FAILED: ${e.message}", e)
+                val fallbackSession = currentSession ?: LectureSession(
+                    lectureId = "", title = "未命名讲座",
+                    durationMs = _recordedDuration.value,
+                    startTime = System.currentTimeMillis(), endTime = System.currentTimeMillis(),
+                    audioPath = "", videoPath = null, imageCount = lectureSessionManager.imageCount.value,
+                    summaryText = null, isCompleted = true, isVideoGenerated = false,
+                    processingStatus = "PROCESSING_NONE", processingProgress = 0,
+                    processingStage = "", processingStageDetail = "",
+                    lastError = "", errorCode = 0, createTime = System.currentTimeMillis()
                 )
+                _uiState.value = UiState.Completed(fallbackSession)
             }
         }
     }
 
-    private suspend fun updateDuration() {
-        while (lectureRecordUseCase.isRecording()) {
-            _recordedDuration.value = lectureRecordUseCase.getCurrentRecordingOffsetUs() / 1000
+    /**
+     * 重置 UI 到 Idle 状态，允许开始新录制
+     * 在用户点击"新建录制"或导航离开 Completed 页面时调用
+     */
+    fun resetToIdle() {
+        _uiState.value = UiState.Idle
+        _processingProgress.value = 0
+        _processingStage.value = ""
+        currentSession = null
+    }
+
+    /**
+     * 调度 WorkManager 后台处理任务
+     *
+     * 状态链：SCHEDULE_REQUESTED → WORK_ENQUEUED → WORK_RUNNING → WORK_SUCCESS / WORK_FAILED
+     * 通过 WorkInfo 观察实际执行结果，仅更新 progress/stage，不修改主 UI 状态
+     * 主 UI 状态已在 stopRecording() 中设为 Completed
+     */
+    private fun scheduleProcessingWorker(session: LectureSession) {
+        val inputData = workDataOf(
+            LectureProcessingWorker.KEY_LECTURE_ID to session.lectureId,
+            LectureProcessingWorker.KEY_VIDEO_URI to (session.videoPath ?: ""),
+            LectureProcessingWorker.KEY_AUDIO_URI to session.audioPath
+        )
+
+        val workRequest = OneTimeWorkRequest.Builder(LectureProcessingWorker::class.java)
+            .setInputData(inputData)
+            .setBackoffCriteria(
+                BackoffPolicy.LINEAR,
+                BACKOFF_DELAY_MS,
+                TimeUnit.MILLISECONDS
+            )
+            .addTag("lecture_processing_${session.lectureId}")
+            .build()
+
+        android.util.Log.d("RecordViewModel", "WORKER_SCHEDULE_REQUESTED for session=${session.lectureId}")
+        LogTrack.lectureWorker(session.lectureId, "PROCESS_WORK_ENQUEUED", "lecture_processing")
+        LogTrack.lectureI(session.lectureId, "PROCESSING_ENQUEUED", "sessionId=${session.lectureId}")
+
+        val workManager = WorkManager.getInstance(context)
+
+        // 使用 callbackFlow 包装 LiveData，消除 observeForever 直接调用
+        val uniqueWorkName = "lecture_processing_${session.lectureId}"
+        viewModelScope.launch {
+            callbackFlow<WorkInfo?> {
+                val observer = Observer<WorkInfo?> { workInfo -> trySend(workInfo) }
+                val liveData = workManager.getWorkInfoByIdLiveData(workRequest.id)
+                liveData.observeForever(observer)
+                awaitClose {
+                    liveData.removeObserver(observer)
+                }
+            }.collect { workInfo ->
+                if (workInfo == null) return@collect
+                val progress = workInfo.progress.getInt("progress", 0)
+                val stage = workInfo.progress.getString("stage") ?: ""
+                _processingProgress.value = progress
+
+                when (workInfo.state) {
+                    WorkInfo.State.ENQUEUED -> {
+                        _processingStage.value = "准备处理..."
+                        android.util.Log.d("RecordViewModel", "WORK_ENQUEUED for session=${session.lectureId}")
+                    }
+                    WorkInfo.State.RUNNING -> {
+                        _processingStage.value = when (stage) {
+                            "WORKER_START" -> "准备处理..."
+                            "AUDIO_EXTRACTED" -> "音频提取完成"
+                            "ASR_STARTED" -> "语音识别中..."
+                            "ASR_FINISHED" -> "语音识别完成"
+                            "SUBTITLE_GENERATED" -> "字幕生成完成"
+                            else -> "正在生成讲座资料..."
+                        }
+                        android.util.Log.d("RecordViewModel", "WORK_RUNNING for session=${session.lectureId} stage=$stage")
+                    }
+                    WorkInfo.State.SUCCEEDED -> {
+                        _processingProgress.value = 100
+                        _processingStage.value = "处理完成！"
+                        android.util.Log.d("RecordViewModel", "WORK_SUCCESS for session=${session.lectureId}")
+                    }
+                    WorkInfo.State.FAILED -> {
+                        _processingStage.value = "处理失败，请重试"
+                        android.util.Log.e("RecordViewModel", "WORK_FAILED for session=${session.lectureId}")
+                    }
+                    WorkInfo.State.CANCELLED -> {
+                        _processingStage.value = "处理已取消"
+                        android.util.Log.w("RecordViewModel", "WORK_CANCELLED for session=${session.lectureId}")
+                    }
+                    else -> {}
+                }
+            }
+        }
+
+        workManager.enqueueUniqueWork(
+            uniqueWorkName,
+            ExistingWorkPolicy.KEEP,
+            workRequest
+        )
+    }
+
+    private suspend fun startDurationObserving() {
+        while (lectureSessionManager.isRecording()) {
+            _recordedDuration.value = lectureSessionManager.getCurrentRecordingOffsetUs() / 1000
             kotlinx.coroutines.delay(100)
         }
     }

@@ -22,6 +22,12 @@ class SubtitleRepoImpl @Inject constructor(
         database.subtitleDao().upsertSubtitle(subtitle.toEntity())
     }
 
+    override suspend fun replaceSubtitles(lectureId: String, subtitles: List<Subtitle>) {
+        database.subtitleDao().replaceSubtitlesByLectureId(
+            lectureId, subtitles.map { it.toEntity() }
+        )
+    }
+
     override suspend fun deleteSubtitle(id: String) {
         database.subtitleDao().deleteSubtitleById(id)
     }

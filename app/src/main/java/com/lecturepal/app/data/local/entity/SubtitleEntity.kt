@@ -25,5 +25,7 @@ data class SubtitleEntity(
     val endTimeMs: Long,
     val confidence: Float = -1f,
     val orderIndex: Int = 0,
-    val createTime: Long = System.currentTimeMillis()
+    val createTime: Long = System.currentTimeMillis(),
+    /** 说话人标签（diarization 产出，未分析为空串）。v9 新增。 */
+    val speakerLabel: String = ""
 )

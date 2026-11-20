@@ -53,9 +53,27 @@ class ScopedStorageDataSource @Inject constructor(
     fun createCorrectedImageFile(originalPath: String): String {
         val file = File(originalPath)
         val parentDir = file.parentFile ?: return originalPath
+        val capturesDir = parentDir
+        // 使用独立的 corrected/ 子目录，避免与原始图片混淆
+        val correctedDir = File(capturesDir.parentFile, "corrected")
+        if (!correctedDir.exists()) {
+            correctedDir.mkdirs()
+        }
         val name = file.nameWithoutExtension
-        val correctedFile = File(parentDir, "${name}_corrected.jpg")
+        val correctedFile = File(correctedDir, "${name}_corrected.jpg")
         return correctedFile.absolutePath
+    }
+
+    /**
+     * 获取 corrected 目录路径
+     * 结构：files/lecture/{lectureId}/corrected/
+     */
+    fun getCorrectedDir(lectureId: String): File {
+        val dir = File(getLectureDir(lectureId), "corrected")
+        if (!dir.exists()) {
+            dir.mkdirs()
+        }
+        return dir
     }
 
     fun createVideoFile(lectureId: String): String {

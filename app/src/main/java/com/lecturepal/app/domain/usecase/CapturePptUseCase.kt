@@ -1,15 +1,17 @@
 package com.lecturepal.app.domain.usecase
 
+import android.graphics.BitmapFactory
 import androidx.camera.view.PreviewView
 import androidx.lifecycle.LifecycleOwner
-import com.lecturepal.app.core.ImagePerspectiveUtil
 import com.lecturepal.app.core.Result
+import com.lecturepal.app.data.local.PptCorrectionProcessor
 import com.lecturepal.app.data.local.ScopedStorageDataSource
 import com.lecturepal.app.domain.model.CaptureImage
 import com.lecturepal.app.domain.repository.IAudioRecordRepo
 import com.lecturepal.app.domain.repository.ICameraCaptureRepo
 import com.lecturepal.app.domain.repository.ICaptureImageRepo
 import com.lecturepal.app.domain.repository.ILectureRepo
+import java.io.FileOutputStream
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -20,7 +22,7 @@ class CapturePptUseCase @Inject constructor(
     private val captureImageRepo: ICaptureImageRepo,
     private val audioRecordRepo: IAudioRecordRepo,
     private val lectureRepo: ILectureRepo,
-    private val imagePerspectiveUtil: ImagePerspectiveUtil,
+    private val pptCorrectionProcessor: PptCorrectionProcessor,
     private val scopedStorageDataSource: ScopedStorageDataSource
 ) {
 
@@ -38,7 +40,8 @@ class CapturePptUseCase @Inject constructor(
                     audioTimestampUs = audioTimestampUs,
                     correctedImagePath = null,
                     orderIndex = existingCount,
-                    createTime = System.currentTimeMillis()
+                    createTime = System.currentTimeMillis(),
+                    sessionRelativeMs = 0L
                 )
 
                 captureImageRepo.saveImage(captureImage)
@@ -78,11 +81,31 @@ class CapturePptUseCase @Inject constructor(
                 var correctedCount = 0
 
                 images.forEach { image ->
-                    if (image.correctedImagePath == null) {
-                        val correctedPath = scopedStorageDataSource.createCorrectedImageFile(image.imagePath)
-                        if (imagePerspectiveUtil.correctPerspective(image.imagePath, correctedPath)) {
-                            captureImageRepo.updateCorrectedPath(image.captureId, correctedPath)
-                            correctedCount++
+                    // 🔴 此前只检查 correctedImagePath == null 才矫正，但旧的低分结果
+                    // （MODE_FALLBACK_LOW_CONFIDENCE / 检测失败）已经有 correctedImagePath
+                    // 指向原图或扭曲图，会被跳过永远不重试。改为：只有 MODE_CORRECTED
+                    // （成功矫正）才跳过，其余一律重新矫正。
+                    val alreadyCorrected = image.correctedImagePath != null &&
+                        image.correctionMode == com.lecturepal.app.data.local.PerspectiveCorrector.MODE_CORRECTED
+                    if (!alreadyCorrected) {
+                        try {
+                            val inputBitmap = BitmapFactory.decodeFile(image.imagePath)
+                            if (inputBitmap != null) {
+                                val detail = pptCorrectionProcessor.correctWithDetail(inputBitmap)
+                                val correctedPath = scopedStorageDataSource.createCorrectedImageFile(image.imagePath)
+                                FileOutputStream(correctedPath).use { out ->
+                                    detail.bitmap.compress(
+                                        android.graphics.Bitmap.CompressFormat.JPEG, 90, out
+                                    )
+                                }
+                                // 用 correctWithDetail 拿到 mode，写回 DB（含回退模式）
+                                captureImageRepo.updateCorrectedPath(image.captureId, correctedPath, detail.mode)
+                                if (detail.bitmap != inputBitmap) detail.bitmap.recycle()
+                                inputBitmap.recycle()
+                                correctedCount++
+                            }
+                        } catch (e: Exception) {
+                            android.util.Log.e("CapturePptUseCase", "Correct image failed: ${e.message}", e)
                         }
                     }
                 }

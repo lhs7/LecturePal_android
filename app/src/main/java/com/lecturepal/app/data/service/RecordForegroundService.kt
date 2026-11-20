@@ -6,7 +6,7 @@ import android.content.Intent
 import android.os.PowerManager
 import com.lecturepal.app.core.BaseForegroundService
 import com.lecturepal.app.core.LogTrack
-import com.lecturepal.app.data.local.AudioRecordDataSource
+import com.lecturepal.app.data.manager.LectureSessionManager
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -14,11 +14,21 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+/**
+ * 录制前台服务
+ *
+ * 主要职责：
+ * 1. 保持进程存活（锁屏/切后台时录音不中断）
+ * 2. 显示通知栏状态
+ * 3. 持有 WakeLock 防止 CPU 休眠
+ *
+ * 实际录制逻辑由 LectureSessionManager 统一管理。
+ */
 @AndroidEntryPoint
 class RecordForegroundService : BaseForegroundService() {
 
     @Inject
-    lateinit var audioRecordDataSource: AudioRecordDataSource
+    lateinit var lectureSessionManager: LectureSessionManager
 
     private val coroutineScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private lateinit var wakeLock: PowerManager.WakeLock
@@ -54,12 +64,14 @@ class RecordForegroundService : BaseForegroundService() {
 
         intent?.let {
             when (it.action) {
-                ACTION_STOP_RECORDING -> stopRecording()
+                ACTION_STOP_RECORDING -> stopService()
                 ACTION_CAPTURE_IMAGE -> captureImage()
                 else -> {
                     val lectureId = it.getStringExtra(EXTRA_LECTURE_ID)
                     if (lectureId != null) {
-                        startRecording(lectureId)
+                        currentLectureId = lectureId
+                        LogTrack.d("Foreground service active for lecture: $lectureId", lectureId, "FOREGROUND_ACTIVE")
+                        updateRecordingDuration()
                     }
                 }
             }
@@ -68,45 +80,25 @@ class RecordForegroundService : BaseForegroundService() {
         return START_STICKY
     }
 
-    private fun startRecording(lectureId: String) {
-        currentLectureId = lectureId
-        LogTrack.d("Starting recording for lecture: $lectureId", lectureId, "RECORD_START")
-
-        coroutineScope.launch {
-            try {
-                audioRecordDataSource.startRecording(lectureId)
-                updateRecordingDuration()
-            } catch (e: Exception) {
-                LogTrack.e("Failed to start recording", e, lectureId, "RECORD_START_ERROR")
-                stopSelf()
-            }
-        }
-    }
-
-    private fun stopRecording() {
-        LogTrack.d("Stopping recording", currentLectureId, "RECORD_STOP")
-
-        coroutineScope.launch {
-            try {
-                audioRecordDataSource.stopRecording()
-            } catch (e: Exception) {
-                LogTrack.e("Failed to stop recording", e, currentLectureId, "RECORD_STOP_ERROR")
-            } finally {
-                stopSelf()
-            }
-        }
+    private fun stopService() {
+        LogTrack.d("Stopping foreground service", currentLectureId, "FOREGROUND_STOP")
+        stopSelf()
     }
 
     private fun captureImage() {
         LogTrack.d("Volume key capture triggered", currentLectureId, "CAPTURE_VOLUME_KEY")
-        audioRecordDataSource.addTimestampAnchor(null)
+        coroutineScope.launch {
+            if (currentLectureId.isNotEmpty()) {
+                lectureSessionManager.capturePptImage(currentLectureId)
+            }
+        }
     }
 
     private fun updateRecordingDuration() {
         android.os.Handler(android.os.Looper.getMainLooper()).post(object : Runnable {
             override fun run() {
-                if (audioRecordDataSource.isRecording()) {
-                    recordingDurationMs = audioRecordDataSource.getCurrentRecordingOffsetUs() / 1000
+                if (lectureSessionManager.isRecording()) {
+                    recordingDurationMs = lectureSessionManager.getCurrentRecordingOffsetUs() / 1000
                     updateNotification(createNotification())
                     android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(this, 1000)
                 }
@@ -125,14 +117,11 @@ class RecordForegroundService : BaseForegroundService() {
 
     override fun onDestroy() {
         super.onDestroy()
-        LogTrack.d("RecordForegroundService destroyed", currentLectureId, "RECORD_DESTROY")
+        LogTrack.d("RecordForegroundService destroyed", currentLectureId, "FOREGROUND_DESTROY")
 
         try {
             if (this::wakeLock.isInitialized) {
                 wakeLock.release()
-            }
-            coroutineScope.launch {
-                audioRecordDataSource.stopRecording()
             }
         } catch (e: Exception) {
             LogTrack.e("Error during cleanup", e)
@@ -144,7 +133,6 @@ class RecordForegroundService : BaseForegroundService() {
         val hours = seconds / 3600
         val minutes = (seconds % 3600) / 60
         val secs = seconds % 60
-
         return if (hours > 0) {
             String.format("%02d:%02d:%02d", hours, minutes, secs)
         } else {

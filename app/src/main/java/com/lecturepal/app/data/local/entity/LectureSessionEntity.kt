@@ -22,5 +22,12 @@ data class LectureSessionEntity(
     val processingStageDetail: String = "",
     val lastError: String = "",
     val errorCode: Int = 0,
-    val createTime: Long = System.currentTimeMillis()
+    val createTime: Long = System.currentTimeMillis(),
+    val recordingState: String = "RECORDING_IDLE",
+    val pptState: String = "IDLE",
+    val transcriptionState: String = "IDLE",
+    val aiState: String = "IDLE",
+    val subtitleSrtPath: String? = null,
+    val subtitleVttPath: String? = null,
+    val subtitleCueCount: Int = 0
 )

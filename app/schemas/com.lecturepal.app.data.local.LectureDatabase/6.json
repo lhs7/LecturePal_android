@@ -2,11 +2,11 @@
   "formatVersion": 1,
   "database": {
     "version": 6,
-    "identityHash": "f02fd0eb5d890b53ce4d06009b48c90f",
+    "identityHash": "25746cccf9a799bbbe731d6b6e654ad0",
     "entities": [
       {
         "tableName": "lecture_sessions",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`lectureId` TEXT NOT NULL, `title` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `startTime` INTEGER NOT NULL, `endTime` INTEGER NOT NULL, `audioPath` TEXT NOT NULL, `videoPath` TEXT, `imageCount` INTEGER NOT NULL, `summaryText` TEXT, `isCompleted` INTEGER NOT NULL, `isVideoGenerated` INTEGER NOT NULL, `processingStatus` TEXT NOT NULL, `processingProgress` INTEGER NOT NULL, `processingStage` TEXT NOT NULL, `processingStageDetail` TEXT NOT NULL, `lastError` TEXT NOT NULL, `errorCode` INTEGER NOT NULL, `createTime` INTEGER NOT NULL, PRIMARY KEY(`lectureId`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`lectureId` TEXT NOT NULL, `title` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `startTime` INTEGER NOT NULL, `endTime` INTEGER NOT NULL, `audioPath` TEXT NOT NULL, `videoPath` TEXT, `imageCount` INTEGER NOT NULL, `summaryText` TEXT, `isCompleted` INTEGER NOT NULL, `isVideoGenerated` INTEGER NOT NULL, `processingStatus` TEXT NOT NULL, `processingProgress` INTEGER NOT NULL, `processingStage` TEXT NOT NULL, `processingStageDetail` TEXT NOT NULL, `lastError` TEXT NOT NULL, `errorCode` INTEGER NOT NULL, `createTime` INTEGER NOT NULL, `recordingState` TEXT NOT NULL, `pptState` TEXT NOT NULL, `transcriptionState` TEXT NOT NULL, `aiState` TEXT NOT NULL, PRIMARY KEY(`lectureId`))",
         "fields": [
           {
             "fieldPath": "lectureId",
@@ -113,6 +113,30 @@
             "columnName": "createTime",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "recordingState",
+            "columnName": "recordingState",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pptState",
+            "columnName": "pptState",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "transcriptionState",
+            "columnName": "transcriptionState",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "aiState",
+            "columnName": "aiState",
+            "affinity": "TEXT",
+            "notNull": true
           }
         ],
         "primaryKey": {
@@ -124,7 +148,7 @@
       },
       {
         "tableName": "capture_images",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`captureId` TEXT NOT NULL, `lectureId` TEXT NOT NULL, `imagePath` TEXT NOT NULL, `audioTimestampUs` INTEGER NOT NULL, `correctedImagePath` TEXT, `orderIndex` INTEGER NOT NULL, `createTime` INTEGER NOT NULL, PRIMARY KEY(`captureId`), FOREIGN KEY(`lectureId`) REFERENCES `lecture_sessions`(`lectureId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`captureId` TEXT NOT NULL, `lectureId` TEXT NOT NULL, `imagePath` TEXT NOT NULL, `audioTimestampUs` INTEGER NOT NULL, `correctedImagePath` TEXT, `orderIndex` INTEGER NOT NULL, `createTime` INTEGER NOT NULL, `correctionStatus` TEXT NOT NULL, PRIMARY KEY(`captureId`), FOREIGN KEY(`lectureId`) REFERENCES `lecture_sessions`(`lectureId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "captureId",
@@ -165,6 +189,12 @@
             "fieldPath": "createTime",
             "columnName": "createTime",
             "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "correctionStatus",
+            "columnName": "correctionStatus",
+            "affinity": "TEXT",
             "notNull": true
           }
         ],
@@ -541,7 +571,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'f02fd0eb5d890b53ce4d06009b48c90f')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '25746cccf9a799bbbe731d6b6e654ad0')"
     ]
   }
 }

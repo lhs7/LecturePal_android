@@ -27,7 +27,9 @@ interface LectureSessionDao {
     @Query("DELETE FROM lecture_sessions")
     suspend fun deleteAllSessions()
 
-    @Query("UPDATE lecture_sessions SET videoPath = :videoPath, isVideoGenerated = 1 WHERE lectureId = :id")
+    // 视频合成完成后回写：不仅更新路径，还标记 isVideoGenerated=1、isCompleted=1，
+    // 这样播放页的"播放视频"按钮和完成判定都能立即生效。
+    @Query("UPDATE lecture_sessions SET videoPath = :videoPath, isVideoGenerated = 1, isCompleted = 1 WHERE lectureId = :id")
     suspend fun updateVideoPath(id: String, videoPath: String)
 
     @Query("UPDATE lecture_sessions SET summaryText = :summaryText, isCompleted = 1 WHERE lectureId = :id")
@@ -39,13 +41,68 @@ interface LectureSessionDao {
     @Query("UPDATE lecture_sessions SET processingProgress = :progress, processingStage = :stage, processingStageDetail = :detail WHERE lectureId = :id")
     suspend fun updateProcessingProgress(id: String, progress: Int, stage: String, detail: String = "")
 
-    @Query("SELECT * FROM lecture_sessions WHERE processingStatus = 'PROCESSING_IN_PROGRESS'")
+    /**
+     * 定向更新处理状态 —— 单条原子 UPDATE，替代"读整行 → copy → 整行写回"。
+     *
+     * 之前的实现在 Worker 里 getSessionById → copy → upsertSession，会把整行覆盖，
+     * 与 RecordViewModel 的 WorkInfo 观察者并发写 processingProgress/processingStage 时
+     * 发生 last-writer-wins 覆盖，把对方刚写入的值冲掉。
+     *
+     * 传 null 表示该字段保持原值不变（由 COALESCE 处理）。
+     */
+    @Query(
+        "UPDATE lecture_sessions SET " +
+            "processingStatus = COALESCE(:status, processingStatus), " +
+            "processingProgress = COALESCE(:progress, processingProgress), " +
+            "processingStage = COALESCE(:stage, processingStage), " +
+            "processingStageDetail = COALESCE(:stageDetail, processingStageDetail), " +
+            "transcriptionState = COALESCE(:transcriptionState, transcriptionState), " +
+            "aiState = COALESCE(:aiState, aiState) " +
+            "WHERE lectureId = :id"
+    )
+    suspend fun updateProcessingState(
+        id: String,
+        status: String?,
+        progress: Int?,
+        stage: String?,
+        stageDetail: String?,
+        transcriptionState: String?,
+        aiState: String?
+    )
+
+    /** 定向更新字幕产物路径 —— 单条原子 UPDATE，避免整行覆盖。 */
+    @Query(
+        "UPDATE lecture_sessions SET " +
+            "subtitleSrtPath = :srtPath, subtitleVttPath = :vttPath, subtitleCueCount = :cueCount " +
+            "WHERE lectureId = :id"
+    )
+    suspend fun updateSubtitleFiles(
+        id: String,
+        srtPath: String,
+        vttPath: String,
+        cueCount: Int
+    )
+
+    // ⚠️ 这些 SQL 字面量必须与 LectureSession.ProcessingStatus 常量保持一致。
+    // 原先只查 'PROCESSING_IN_PROGRESS'，但代码里从未写入过该值（实际写入的是
+    // 'PROCESSING_PENDING'），导致这两个查询恒为空、中断恢复流程失效。
+
+    /** 尚未处理完成的会话（等待 Worker 或正在处理） */
+    @Query("SELECT * FROM lecture_sessions WHERE processingStatus IN ('PROCESSING_PENDING', 'PROCESSING_IN_PROGRESS')")
     suspend fun getProcessingSessions(): List<LectureSessionEntity>
 
     @Query("SELECT * FROM lecture_sessions WHERE processingStatus = 'PROCESSING_FAILED'")
     suspend fun getFailedSessions(): List<LectureSessionEntity>
 
-    @Query("SELECT * FROM lecture_sessions WHERE processingStatus IN ('PROCESSING_IN_PROGRESS', 'PROCESSING_FAILED') AND isCompleted = 0")
+    /**
+     * 被中断、需要重试的会话（崩溃时留在非终态，或上次处理失败）。
+     * 对应 [LectureSession.ProcessingStatus.RECOVERABLE]。
+     *
+     * 🔴 移除了原先的 `AND isCompleted = 0`：stopRecording() 在写入 PROCESSING_PENDING
+     * 的同时就置 isCompleted = 1（isCompleted 表示"录制已结束"，不是"处理已完成"），
+     * 于是这个查询永远返回空集，中断恢复路径完全失效 —— 会话中途被杀后永不重试。
+     */
+    @Query("SELECT * FROM lecture_sessions WHERE processingStatus IN ('PROCESSING_PENDING', 'PROCESSING_IN_PROGRESS', 'PROCESSING_FAILED')")
     suspend fun getInterruptedSessions(): List<LectureSessionEntity>
 
     @Query("UPDATE lecture_sessions SET processingStatus = 'PROCESSING_NONE' WHERE lectureId = :id")

@@ -24,5 +24,9 @@ data class CaptureImageEntity(
     val audioTimestampUs: Long,
     val correctedImagePath: String? = null,
     val orderIndex: Int = 0,
-    val createTime: Long = System.currentTimeMillis()
+    val createTime: Long = System.currentTimeMillis(),
+    val correctionStatus: String = "PENDING",
+    val correctionMode: String = "",
+    val sessionRelativeMs: Long = 0L,
+    val galleryUri: String? = null
 )

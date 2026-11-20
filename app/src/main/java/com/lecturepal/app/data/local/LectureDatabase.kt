@@ -24,7 +24,7 @@ import com.lecturepal.app.data.local.entity.SubtitleEntity
         AppConfigEntity::class,
         com.lecturepal.app.data.local.entity.AiResultEntity::class
     ],
-    version = 6,
+    version = 8,
     exportSchema = true
 )
 abstract class LectureDatabase : RoomDatabase() {
@@ -161,6 +161,10 @@ abstract class LectureDatabase : RoomDatabase() {
 
         private val MIGRATION_5_6 = object : Migration(5, 6) {
             override fun migrate(db: SupportSQLiteDatabase) {
+                // v5→v6 同时给 capture_images 补上矫正状态列（原先漏迁移，
+                // 会导致升级用户的表结构与 Room 期望不一致）
+                db.execSQL("ALTER TABLE capture_images ADD COLUMN correctionStatus TEXT DEFAULT 'PENDING'")
+
                 db.execSQL("""
                     CREATE TABLE IF NOT EXISTS ai_results (
                         resultId TEXT PRIMARY KEY NOT NULL,
@@ -180,6 +184,33 @@ abstract class LectureDatabase : RoomDatabase() {
             }
         }
 
-        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // capture_images 的矫正模式与相对时间戳（原先漏迁移）
+                db.execSQL("ALTER TABLE capture_images ADD COLUMN correctionMode TEXT DEFAULT ''")
+                db.execSQL("ALTER TABLE capture_images ADD COLUMN sessionRelativeMs INTEGER DEFAULT 0")
+
+                // 添加细粒度状态字段
+                db.execSQL("ALTER TABLE lecture_sessions ADD COLUMN recordingState TEXT DEFAULT 'RECORDING_IDLE'")
+                db.execSQL("ALTER TABLE lecture_sessions ADD COLUMN pptState TEXT DEFAULT 'IDLE'")
+                db.execSQL("ALTER TABLE lecture_sessions ADD COLUMN transcriptionState TEXT DEFAULT 'IDLE'")
+                db.execSQL("ALTER TABLE lecture_sessions ADD COLUMN aiState TEXT DEFAULT 'IDLE'")
+                // 添加字幕文件路径字段
+                db.execSQL("ALTER TABLE lecture_sessions ADD COLUMN subtitleSrtPath TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE lecture_sessions ADD COLUMN subtitleVttPath TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE lecture_sessions ADD COLUMN subtitleCueCount INTEGER DEFAULT 0")
+            }
+        }
+
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE capture_images ADD COLUMN galleryUri TEXT DEFAULT NULL")
+            }
+        }
+
+        // 迁移链必须与 Room 生成的 schema 逐列等价，否则 Room 在 onOpen 做完整性校验时会抛
+        // IllegalStateException。新增/修改实体字段时，务必同步补上对应的 ALTER TABLE，
+        // 并对照 app/schemas/ 下新增的版本 JSON 人工核对。
+        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
     }
 }

@@ -8,14 +8,19 @@ import androidx.annotation.RequiresApi
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.Presentation
+import androidx.media3.effect.TextureOverlay
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import com.google.common.collect.ImmutableList
+import com.lecturepal.app.domain.model.Subtitle
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -47,6 +52,16 @@ class Media3ComposeDataSource @Inject constructor(
     private var transformer: Transformer? = null
     private var progressJob: Job? = null
 
+    // 单趟 Transformer 最长允许 15 分钟。讲座可能很长，两趟合成（幻灯片 + 字幕烧录）
+    // 各自占用一个 withTimeout 窗口；此前 5 分钟对长讲座偏紧。
+    private val composeTimeoutMs = 900_000L
+
+    // 合成输出的统一画布尺寸（竖屏）。序列内所有图片/片段都会被缩放适配到此尺寸，
+    // 避免"序列内分辨率不一致"导致 Transformer 失败。720x1280 对幻灯片足够清晰，
+    // 又不会像 1080x1920 那样明显拉长编码时间。
+    private val TARGET_WIDTH = 720
+    private val TARGET_HEIGHT = 1280
+
     fun getComposeProgress(): StateFlow<Int> = _progressFlow.asStateFlow()
     fun getComposeStage(): StateFlow<String> = _stageFlow.asStateFlow()
     fun isComposing(): Boolean = isComposing.get()
@@ -59,15 +74,27 @@ class Media3ComposeDataSource @Inject constructor(
         }
     }
 
+    /**
+     * 合成讲座视频。
+     *
+     * 两趟流程：
+     *   Pass 1（始终执行）：[mediaInputs]（PPT 抓拍图 + 时间轴）+ [backgroundMusicUri]（音频）
+     *     → slideshow.mp4（含画面+音频，无字幕）。
+     *   Pass 2（仅当 [subtitles] 非空时执行）：把 slideshow.mp4 作为单个视频 item，
+     *     叠加 [SubtitleOverlay] 烧录字幕 → final.mp4，删除 slideshow 中间产物。
+     *
+     * 字幕烧录单独成趟的原因见 [SubtitleOverlay] 的文档——序列里每个 EditedMediaItem
+     * 的效果时间戳是本地从 0 起算的，挂在多图序列上会让字幕时间错位；对单段视频
+     * 二次烧录才能拿到全局时间轴。
+     */
     suspend fun composeVideo(
         lectureId: String,
         mediaInputs: List<MediaInput>,
-        backgroundMusicUri: Uri? = null
+        backgroundMusicUri: Uri? = null,
+        subtitles: List<Subtitle>? = null
     ): String {
-        android.util.Log.d(TAG, "=== composeVideo START (new API) ===")
-        android.util.Log.d(TAG, "lectureId: $lectureId")
-        android.util.Log.d(TAG, "mediaInputs count: ${mediaInputs.size}")
-        android.util.Log.d(TAG, "backgroundMusicUri: $backgroundMusicUri")
+        android.util.Log.d(TAG, "=== composeVideo START ===")
+        android.util.Log.d(TAG, "lectureId=$lectureId inputs=${mediaInputs.size} bgMusic=$backgroundMusicUri subtitles=${subtitles?.size ?: 0}")
 
         return withContext(Dispatchers.Default) {
             isComposing.set(true)
@@ -75,50 +102,53 @@ class Media3ComposeDataSource @Inject constructor(
             _progressFlow.value = 0
             _stageFlow.value = "初始化合成"
 
-            var outputPath = ""
+            var slideshowPath = ""
+            var finalPath = ""
 
             try {
-                android.util.Log.d(TAG, "Step 1: Creating video file")
-                outputPath = scopedStorageDataSource.createVideoFile(lectureId)
-                android.util.Log.d(TAG, "Created output file: $outputPath")
+                // --- Pass 1: 幻灯片 + 音频 ---
+                _stageFlow.value = "合成幻灯片画面"
+                slideshowPath = scopedStorageDataSource.createVideoFile(lectureId)
+                android.util.Log.d(TAG, "Pass1 output: $slideshowPath")
 
-                android.util.Log.d(TAG, "Step 2: Verifying input media")
                 verifyInputMedia(mediaInputs, backgroundMusicUri)
 
-                android.util.Log.d(TAG, "Step 3: Building composition")
-                val composition = buildComposition(mediaInputs, backgroundMusicUri)
-                android.util.Log.d(TAG, "Composition built successfully")
+                val slideshowComposition = buildComposition(mediaInputs, backgroundMusicUri)
 
-                android.util.Log.d(TAG, "Step 4: Starting transformation with timeout")
-                withTimeout(300000L) {
-                    composeWithTransformer(composition, outputPath)
+                withTimeout(composeTimeoutMs) {
+                    composeWithTransformer(slideshowComposition, slideshowPath)
                 }
 
-                android.util.Log.d(TAG, "Step 5: Verifying output video")
-                if (!isCancelled.get() && verifyVideo(outputPath)) {
-                    android.util.Log.d(TAG, "Video composition completed successfully")
-                    _stageFlow.value = "完成"
-                    _progressFlow.value = 100
-                    outputPath
+                if (isCancelled.get() || !verifyVideo(slideshowPath)) {
+                    File(slideshowPath).delete()
+                    throw Exception("幻灯片视频校验失败或已取消")
+                }
+                android.util.Log.d(TAG, "Pass1 done: $slideshowPath")
+
+                // --- Pass 2: 字幕烧录（可选）---
+                val hasSubtitles = !subtitles.isNullOrEmpty()
+                if (hasSubtitles) {
+                    _stageFlow.value = "烧录字幕"
+                    _progressFlow.value = 0
+                    finalPath = burnSubtitlesIntoVideo(slideshowPath, subtitles!!)
+                    android.util.Log.d(TAG, "Pass2 done: $finalPath")
+                    // 中间产物可删——字幕已烧进 final
+                    File(slideshowPath).delete()
                 } else {
-                    android.util.Log.e(TAG, "Video verification failed or cancelled")
-                    File(outputPath).delete()
-                    throw Exception("Video verification failed or composition was cancelled")
+                    finalPath = slideshowPath
                 }
+
+                _stageFlow.value = "完成"
+                _progressFlow.value = 100
+                finalPath
             } catch (e: CancellationException) {
-                android.util.Log.d(TAG, "Composition cancelled: ${e.message}")
-                if (outputPath.isNotEmpty()) {
-                    File(outputPath).delete()
-                }
+                listOf(slideshowPath, finalPath).forEach { if (it.isNotEmpty()) File(it).delete() }
                 throw e
             } catch (e: Exception) {
-                android.util.Log.e(TAG, "Video composition failed at step: ${e.message}", e)
-                if (outputPath.isNotEmpty()) {
-                    File(outputPath).delete()
-                }
+                android.util.Log.e(TAG, "Video composition failed: ${e.message}", e)
+                listOf(slideshowPath, finalPath).forEach { if (it.isNotEmpty()) File(it).delete() }
                 throw e
             } finally {
-                android.util.Log.d(TAG, "=== composeVideo FINALLY ===")
                 isComposing.set(false)
                 withContext(Dispatchers.Main) {
                     progressJob?.cancel()
@@ -129,76 +159,38 @@ class Media3ComposeDataSource @Inject constructor(
         }
     }
 
-    suspend fun composeVideo(
-        lectureId: String,
-        audioPath: String,
-        imagePaths: List<String>,
-        imageTimestamps: List<Long>,
-        subtitleList: List<Pair<String, LongRange>>
+    /**
+     * Pass 2：把已合成的 [inputVideoPath] 作为单段视频，叠加字幕烧录到 [outputPath]。
+     * 单个 EditedMediaItem → presentationTimeUs 即全局视频时间轴，字幕条目可直接按
+     * startTimeUs/endTimeUs 匹配。
+     */
+    private suspend fun burnSubtitlesIntoVideo(
+        inputVideoPath: String,
+        subtitles: List<Subtitle>
     ): String {
-        android.util.Log.d(TAG, "=== composeVideo START (legacy API) ===")
-        android.util.Log.d(TAG, "lectureId: $lectureId")
-        android.util.Log.d(TAG, "audioPath: $audioPath")
-        android.util.Log.d(TAG, "imagePaths count: ${imagePaths.size}")
+        val input = File(inputVideoPath)
+        val outDir = input.parentFile ?: throw Exception("无法定位输出目录")
+        val outputPath = File(outDir, "final_${System.currentTimeMillis()}.mp4").absolutePath
 
-        return withContext(Dispatchers.Default) {
-            isComposing.set(true)
-            isCancelled.set(false)
-            _progressFlow.value = 0
-            _stageFlow.value = "初始化合成"
+        val overlay: TextureOverlay = SubtitleOverlay.fromSubtitles(subtitles)
+        val overlayEffect = OverlayEffect(ImmutableList.of(overlay))
+        val effects = Effects(/* audioProcessors= */ emptyList(), /* videoEffects= */ listOf(overlayEffect))
 
-            var outputPath = ""
+        val mediaItem = MediaItem.fromUri(Uri.fromFile(input))
+        val editedItem = EditedMediaItem.Builder(mediaItem)
+            .setEffects(effects)
+            .build()
+        val composition = Composition.Builder(listOf(EditedMediaItemSequence(listOf(editedItem)))).build()
 
-            try {
-                android.util.Log.d(TAG, "Step 1: Creating video file")
-                outputPath = scopedStorageDataSource.createVideoFile(lectureId)
-                android.util.Log.d(TAG, "Created output file: $outputPath")
-
-                android.util.Log.d(TAG, "Step 2: Verifying input files")
-                verifyInputFiles(audioPath, imagePaths)
-
-                android.util.Log.d(TAG, "Step 3: Building composition (legacy)")
-                val composition = buildLegacyComposition(audioPath, imagePaths, imageTimestamps)
-                android.util.Log.d(TAG, "Composition built successfully")
-
-                android.util.Log.d(TAG, "Step 4: Starting transformation with timeout")
-                withTimeout(300000L) {
-                    composeWithTransformer(composition, outputPath)
-                }
-
-                android.util.Log.d(TAG, "Step 5: Verifying output video")
-                if (!isCancelled.get() && verifyVideo(outputPath)) {
-                    android.util.Log.d(TAG, "Video composition completed successfully")
-                    _stageFlow.value = "完成"
-                    _progressFlow.value = 100
-                    outputPath
-                } else {
-                    android.util.Log.e(TAG, "Video verification failed or cancelled")
-                    File(outputPath).delete()
-                    throw Exception("Video verification failed or composition was cancelled")
-                }
-            } catch (e: CancellationException) {
-                android.util.Log.d(TAG, "Composition cancelled: ${e.message}")
-                if (outputPath.isNotEmpty()) {
-                    File(outputPath).delete()
-                }
-                throw e
-            } catch (e: Exception) {
-                android.util.Log.e(TAG, "Video composition failed at step: ${e.message}", e)
-                if (outputPath.isNotEmpty()) {
-                    File(outputPath).delete()
-                }
-                throw e
-            } finally {
-                android.util.Log.d(TAG, "=== composeVideo FINALLY ===")
-                isComposing.set(false)
-                withContext(Dispatchers.Main) {
-                    progressJob?.cancel()
-                    progressJob = null
-                    transformer = null
-                }
-            }
+        withTimeout(composeTimeoutMs) {
+            composeWithTransformer(composition, outputPath)
         }
+
+        if (!verifyVideo(outputPath)) {
+            File(outputPath).delete()
+            throw Exception("字幕烧录后的视频校验失败")
+        }
+        return outputPath
     }
 
     private fun verifyInputMedia(mediaInputs: List<MediaInput>, backgroundMusicUri: Uri?) {
@@ -234,30 +226,18 @@ class Media3ComposeDataSource @Inject constructor(
         }
     }
 
-    private fun verifyInputFiles(audioPath: String, imagePaths: List<String>) {
-        val audioFile = File(audioPath)
-        if (!audioFile.exists()) {
-            throw Exception("Audio file not found: $audioPath")
-        }
-        if (audioFile.length() < 100) {
-            throw Exception("Audio file too small: ${audioFile.length()} bytes")
-        }
-        android.util.Log.d(TAG, "Audio file verified: ${audioFile.length()} bytes")
-
-        val validImages = imagePaths.filter { File(it).exists() }
-        if (validImages.isEmpty()) {
-            throw Exception("No valid images found")
-        }
-        android.util.Log.d(TAG, "Valid images: ${validImages.size}/${imagePaths.size}")
-
-        validImages.forEachIndexed { index, path ->
-            val file = File(path)
-            android.util.Log.d(TAG, "Image $index: ${file.name}, ${file.length()} bytes")
-        }
-    }
-
     private fun buildComposition(mediaInputs: List<MediaInput>, backgroundMusicUri: Uri?): Composition {
         android.util.Log.d(TAG, "Building composition with ${mediaInputs.size} media items")
+
+        // 🔴 序列里的矫正图尺寸各不相同（实测 452x784 / 478x777 / 383x937 / 422x933…），
+        // 而 Media3 Transformer 要求一个 EditedMediaItemSequence 内每段画面的分辨率一致，
+        // 否则 ExportException 或输出异常。给每个 item 挂 Presentation 缩放效果，
+        // 统一缩放进固定画布（SCALE_TO_FIT 等比缩放 + 留黑边，不拉伸变形）。
+        // 讲座 PPT 多为竖屏拍摄，目标画布取竖屏 720x1280。
+        val fitEffect = Presentation.createForWidthAndHeight(
+            TARGET_WIDTH, TARGET_HEIGHT, Presentation.LAYOUT_SCALE_TO_FIT
+        )
+        val fitEffects = Effects(emptyList(), listOf(fitEffect))
 
         val videoEditedItems = mutableListOf<EditedMediaItem>()
 
@@ -273,13 +253,16 @@ class Media3ComposeDataSource @Inject constructor(
                         .build()
                     val editedImageItem = EditedMediaItem.Builder(imageItem)
                         .setDurationUs(input.durationUs)
+                        .setEffects(fitEffects)
                         .build()
                     videoEditedItems.add(editedImageItem)
                     android.util.Log.d(TAG, "Added image: ${input.uri}, duration: ${input.durationUs / 1000000.0}s")
                 }
                 is MediaInput.VideoClip -> {
                     val videoItem = MediaItem.fromUri(input.uri)
-                    val editedVideoItem = EditedMediaItem.Builder(videoItem).build()
+                    val editedVideoItem = EditedMediaItem.Builder(videoItem)
+                        .setEffects(fitEffects)
+                        .build()
                     videoEditedItems.add(editedVideoItem)
                     android.util.Log.d(TAG, "Added video clip: ${input.uri}")
                 }
@@ -290,78 +273,19 @@ class Media3ComposeDataSource @Inject constructor(
             throw Exception("No video items created from media inputs")
         }
 
-        val videoSequence = EditedMediaItemSequence(ImmutableList.copyOf(videoEditedItems))
-        val sequencesBuilder = ImmutableList.builder<EditedMediaItemSequence>()
-        sequencesBuilder.add(videoSequence)
+        val videoSequence = EditedMediaItemSequence(videoEditedItems.toList())
+        val sequences = mutableListOf<EditedMediaItemSequence>()
+        sequences.add(videoSequence)
 
         if (backgroundMusicUri != null) {
             val audioItem = MediaItem.fromUri(backgroundMusicUri)
             val editedAudioItem = EditedMediaItem.Builder(audioItem).build()
-            val audioSequence = EditedMediaItemSequence(ImmutableList.of(editedAudioItem))
-            sequencesBuilder.add(audioSequence)
+            val audioSequence = EditedMediaItemSequence(listOf(editedAudioItem))
+            sequences.add(audioSequence)
             android.util.Log.d(TAG, "Added background music sequence")
         }
 
-        return Composition.Builder(sequencesBuilder.build()).build()
-    }
-
-    private fun buildLegacyComposition(
-        audioPath: String,
-        imagePaths: List<String>,
-        imageTimestamps: List<Long>
-    ): Composition {
-        val sortedImages = imagePaths.zip(imageTimestamps)
-            .filter { File(it.first).exists() }
-            .sortedBy { it.second }
-
-        if (sortedImages.isEmpty()) {
-            throw Exception("No valid images found for composition")
-        }
-
-        android.util.Log.d(TAG, "Building composition with ${sortedImages.size} images")
-
-        val audioItem = MediaItem.fromUri(Uri.fromFile(File(audioPath)))
-        val audioEditedItem = EditedMediaItem.Builder(audioItem).build()
-        val audioSequence = EditedMediaItemSequence(ImmutableList.of(audioEditedItem))
-
-        val videoEditedItems = mutableListOf<EditedMediaItem>()
-        var previousTimestampUs = 0L
-
-        for (i in sortedImages.indices) {
-            val (imagePath, timestampUs) = sortedImages[i]
-            val nextTimestampUs = if (i < sortedImages.size - 1) {
-                sortedImages[i + 1].second
-            } else {
-                timestampUs + 5000000L
-            }
-
-            val durationUs = nextTimestampUs - previousTimestampUs
-            previousTimestampUs = timestampUs
-
-            if (durationUs > 0) {
-                val imageUri = Uri.fromFile(File(imagePath))
-                val imageMimeType = getImageMimeType(imagePath)
-                val imageItem = MediaItem.Builder()
-                    .setUri(imageUri)
-                    .setMimeType(imageMimeType)
-                    .build()
-                val editedImageItem = EditedMediaItem.Builder(imageItem)
-                    .setDurationUs(durationUs)
-                    .build()
-                videoEditedItems.add(editedImageItem)
-                android.util.Log.d(TAG, "Added image: $imagePath, duration: ${durationUs / 1000000.0}s")
-            } else {
-                android.util.Log.w(TAG, "Skipping image $imagePath, invalid duration: $durationUs")
-            }
-        }
-
-        if (videoEditedItems.isEmpty()) {
-            throw Exception("No video items created after filtering")
-        }
-
-        val videoSequence = EditedMediaItemSequence(ImmutableList.copyOf(videoEditedItems))
-
-        return Composition.Builder(ImmutableList.of(audioSequence, videoSequence)).build()
+        return Composition.Builder(sequences.toList()).build()
     }
 
     private fun getImageMimeType(imagePath: String): String {
@@ -427,7 +351,6 @@ class Media3ComposeDataSource @Inject constructor(
                         transformer?.getProgress(progressHolder)
                         val progress = (progressHolder.progress * 100).toInt()
                         _progressFlow.value = progress
-                        android.util.Log.d(TAG, "Transformation progress: $progress%")
                     } catch (e: Exception) {
                         android.util.Log.e(TAG, "Error getting progress: ${e.message}")
                     }

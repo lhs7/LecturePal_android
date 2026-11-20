@@ -9,7 +9,26 @@
 /.idea/assetWizardSettings.xml
 .DS_Store
 /build
+/app/build
 /captures
 .externalNativeBuild
 .cxx
 local.properties
+
+# Kotlin 编译器错误日志（此前已被误提交进 Initial commit）
+/.kotlin/
+
+# 签名文件绝不能入库
+*.keystore
+*.jks
+*.p12
+
+# Vosk 离线 ASR 模型（~66MB，勿入库 —— CLAUDE.md 硬前置，需用 scripts/download_vosk_model.bat 拉取）
+/app/src/main/assets/vosk-model-small-cn-0.22/
+
+# 会话手稿 / 跨会话产物，不入库
+/.claude/handoffs/
+
+# IDE 检查配置
+/.idea/inspectionProfiles/
+

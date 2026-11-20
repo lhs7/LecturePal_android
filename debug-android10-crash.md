@@ -1,5 +1,21 @@
 # Debug Session: Android 10 闪退问题
 
+> ⚠️ **历史遗留文档，内容已不可靠，不要据此做架构决策。**
+>
+> 1. 文档说"移除了 `POST_NOTIFICATIONS` / `FOREGROUND_SERVICE_MICROPHONE` /
+>    `FOREGROUND_SERVICE_MEDIA_PLAYBACK` 以及服务的 `foregroundServiceType`"，但当前
+>    `AndroidManifest.xml` 里这些**全部都在**，而且 targetSdk 35 下其中几个是**必需**的
+>    （删掉会导致 Android 14+ 运行时 `SecurityException`）。
+> 2. 文档说"改用 Koin"，但项目现在全栈 **Hilt**（`@HiltAndroidApp` + `@Module @InstallIn`）。
+> 3. 文档引用的 `com.lecturepal.app.feature.ui.LectureApplication`、
+>    `MediaCodecComposeDataSource` 在当前代码库中不存在（实际是
+>    `com.lecturepal.LectureApplication`、`Media3ComposeDataSource`）。
+> 4. 4 条根因里只有"Service 不能带构造参数"在技术上成立；
+>    `foregroundServiceType` 是 API 29 原生属性，未知 permission 字符串对 aapt2/运行时都无害，
+>    `@RequiresApi` 是编译期契约不参与运行时。
+>
+> 下面内容仅作存档。
+
 ## Session Info
 - **Session ID**: android10-crash
 - **Status**: FIXED

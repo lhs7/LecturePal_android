@@ -1,5 +1,6 @@
 package com.lecturepal.app.data.ai
 
+import com.lecturepal.app.core.EncryptedPrefsManager
 import com.lecturepal.app.domain.ai.AiAnalysisResult
 import com.lecturepal.app.domain.ai.AiProvider
 import com.lecturepal.app.domain.ai.AiProviderType
@@ -18,20 +19,26 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class OpenAiProvider @Inject constructor() : AiProvider {
+class OpenAiProvider @Inject constructor(
+    private val encryptedPrefs: EncryptedPrefsManager
+) : AiProvider {
 
     override val type: AiProviderType = AiProviderType.OPEN_AI
     override val isConfigured: Boolean get() = apiKey.isNotBlank()
 
-    private var apiKey: String = ""
+    // 🔴 此前 apiKey/model 是内存变量，只在 configure() 时设置：
+    //   - 冷启动后从未从 EncryptedPrefsManager 恢复，导致重启即“未配置”
+    //   - 设置页保存的 model 从不被读取，用户改模型根本不生效
+    // 现在改为请求时实时从加密存储读取，配置只存在一处，重启不再丢失。
+    private val apiKey: String
+        get() = encryptedPrefs.getApiKey(type.name) ?: ""
+
+    override val model: String
+        get() = encryptedPrefs.getModel(type.name) ?: type.defaultModel
+
     private val baseUrl: String = "https://api.openai.com/v1/chat/completions"
-    private val model: String = "gpt-4o-mini"
 
     private val TAG = "LecturePal_AI"
-
-    fun configure(key: String) {
-        apiKey = key
-    }
 
     override suspend fun generateSummary(content: String, maxLength: Int): String = withContext(Dispatchers.IO) {
         android.util.Log.d(TAG, "AI_SUMMARY_STARTED")

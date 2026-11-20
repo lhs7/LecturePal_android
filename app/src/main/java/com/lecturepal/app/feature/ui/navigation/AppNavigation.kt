@@ -1,15 +1,18 @@
 package com.lecturepal.app.feature.ui.navigation
 
 import androidx.compose.runtime.Composable
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.lecturepal.app.feature.ui.home.HomeScreen
-import com.lecturepal.app.feature.ui.playback.LectureReplayScreen
 import com.lecturepal.app.feature.ui.playback.PlaybackScreen
+import com.lecturepal.app.feature.ui.playback.VideoPlayerScreen
 import com.lecturepal.app.feature.ui.record.RecordScreen
 import com.lecturepal.app.feature.ui.settings.SettingsScreen
+import java.net.URLDecoder
+import java.net.URLEncoder
 
 @Composable
 fun AppNavigation(
@@ -52,11 +55,40 @@ fun AppNavigation(
         }
         composable(
             "playback/{lectureId}",
-            arguments = listOf(navArgument("lectureId") { type = androidx.navigation.NavType.StringType })
+            arguments = listOf(navArgument("lectureId") { type = NavType.StringType })
         ) { backStackEntry ->
             val lectureId = backStackEntry.arguments?.getString("lectureId") ?: return@composable
             PlaybackScreen(
                 lectureId = lectureId,
+                onBack = {
+                    navController.popBackStack()
+                },
+                onPlayVideo = { lid, videoPath, subtitlePath ->
+                    val encodedVideo = URLEncoder.encode(videoPath, "UTF-8")
+                    val encodedSub = if (subtitlePath != null) URLEncoder.encode(subtitlePath, "UTF-8") else ""
+                    navController.navigate("video_player/$lid?path=$encodedVideo&sub=$encodedSub")
+                }
+            )
+        }
+        composable(
+            "video_player/{lectureId}?path={videoPath}&sub={subtitlePath}",
+            arguments = listOf(
+                navArgument("lectureId") { type = NavType.StringType },
+                navArgument("videoPath") { type = NavType.StringType; defaultValue = "" },
+                navArgument("subtitlePath") { type = NavType.StringType; defaultValue = "" }
+            )
+        ) { backStackEntry ->
+            val lectureId = backStackEntry.arguments?.getString("lectureId") ?: return@composable
+            val videoPath = URLDecoder.decode(
+                backStackEntry.arguments?.getString("videoPath") ?: "", "UTF-8"
+            )
+            val subtitlePath = URLDecoder.decode(
+                backStackEntry.arguments?.getString("subtitlePath") ?: "", "UTF-8"
+            ).takeIf { it.isNotEmpty() }
+            VideoPlayerScreen(
+                lectureId = lectureId,
+                videoPath = videoPath,
+                subtitlePath = subtitlePath,
                 onBack = {
                     navController.popBackStack()
                 }
@@ -68,9 +100,6 @@ fun AppNavigation(
                     navController.popBackStack()
                 }
             )
-        }
-        composable("lecture_replay") {
-            LectureReplayScreen()
         }
         composable(
             "ai_analysis/{lectureId}",

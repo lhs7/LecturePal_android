@@ -170,6 +170,45 @@ class LectureRepoImpl @Inject constructor(
         }
     }
 
+    override suspend fun updateProcessingState(
+        id: String,
+        status: String?,
+        progress: Int?,
+        stage: String?,
+        stageDetail: String?,
+        transcriptionState: String?,
+        aiState: String?
+    ): Result<Unit> {
+        return try {
+            withContext(dispatcherProvider.io) {
+                database.lectureSessionDao().updateProcessingState(
+                    id, status, progress, stage, stageDetail, transcriptionState, aiState
+                )
+                Result.success()
+            }
+        } catch (e: Exception) {
+            LogTrack.e("updateProcessingState error: ${e.message}", e)
+            Result.failure(500, "更新失败: ${e.message}")
+        }
+    }
+
+    override suspend fun updateSubtitleFiles(
+        id: String,
+        srtPath: String,
+        vttPath: String,
+        cueCount: Int
+    ): Result<Unit> {
+        return try {
+            withContext(dispatcherProvider.io) {
+                database.lectureSessionDao().updateSubtitleFiles(id, srtPath, vttPath, cueCount)
+                Result.success()
+            }
+        } catch (e: Exception) {
+            LogTrack.e("updateSubtitleFiles error: ${e.message}", e)
+            Result.failure(500, "更新失败: ${e.message}")
+        }
+    }
+
     override suspend fun getProcessingSessions(): Result<List<LectureSession>> {
         return try {
             withContext(dispatcherProvider.io) {
@@ -287,7 +326,14 @@ class LectureRepoImpl @Inject constructor(
             processingStageDetail = processingStageDetail,
             lastError = lastError,
             errorCode = errorCode,
-            createTime = createTime
+            createTime = createTime,
+            recordingState = recordingState,
+            pptState = pptState,
+            transcriptionState = transcriptionState,
+            aiState = aiState,
+            subtitleSrtPath = subtitleSrtPath,
+            subtitleVttPath = subtitleVttPath,
+            subtitleCueCount = subtitleCueCount
         )
     }
 
@@ -310,7 +356,14 @@ class LectureRepoImpl @Inject constructor(
             processingStageDetail = processingStageDetail,
             lastError = lastError,
             errorCode = errorCode,
-            createTime = createTime
+            createTime = createTime,
+            recordingState = recordingState,
+            pptState = pptState,
+            transcriptionState = transcriptionState,
+            aiState = aiState,
+            subtitleSrtPath = subtitleSrtPath,
+            subtitleVttPath = subtitleVttPath,
+            subtitleCueCount = subtitleCueCount
         )
     }
 
@@ -322,7 +375,11 @@ class LectureRepoImpl @Inject constructor(
             audioTimestampUs = audioTimestampUs,
             correctedImagePath = correctedImagePath,
             orderIndex = orderIndex,
-            createTime = createTime
+            createTime = createTime,
+            correctionStatus = correctionStatus,
+            correctionMode = correctionMode,
+            sessionRelativeMs = sessionRelativeMs,
+            galleryUri = galleryUri
         )
     }
 
@@ -334,7 +391,11 @@ class LectureRepoImpl @Inject constructor(
             audioTimestampUs = audioTimestampUs,
             correctedImagePath = correctedImagePath,
             orderIndex = orderIndex,
-            createTime = createTime
+            createTime = createTime,
+            correctionStatus = correctionStatus,
+            correctionMode = correctionMode,
+            sessionRelativeMs = sessionRelativeMs,
+            galleryUri = galleryUri
         )
     }
 

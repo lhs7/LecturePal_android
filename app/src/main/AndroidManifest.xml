@@ -4,11 +4,19 @@
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- 云端 AI 分析（OpenAI / Claude / Gemini）必需。此前缺失该权限，
+         导致三个 Provider 的每次请求都抛 UnknownHostException，
+         设置页配好的 API Key 实际完全不可用。 -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 录制悬浮「停止」按钮 / 控制面板。特殊权限(非运行时对话框),需引导用户
+         到「设置 → 显示在其他应用上层」手动开启,见 RecordScreen 的权限引导。 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
@@ -18,14 +26,13 @@
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
-        android:icon="@drawable/ic_launcher_background"
+        android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
-        android:requestLegacyExternalStorage="true"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.LecturePal">
         <activity
-            android:name=".MainActivity"
+            android:name="com.lecturepal.app.MainActivity"
             android:exported="true"
             android:label="@string/app_name"
             android:theme="@style/Theme.LecturePal"
@@ -48,10 +55,29 @@
             android:foregroundServiceType="mediaPlayback"
             tools:targetApi="33" />
 
+        <!-- 录制悬浮「停止」小按钮(系统级 overlay)。普通 Service 即可:
+             overlay 本身可见,无需前台通知;进程存活由 RecordForegroundService 保证。 -->
         <service
-            android:name="com.lecturepal.service.AudioRecorderService"
+            android:name="com.lecturepal.app.data.service.RecordFloatButtonService"
+            android:exported="false" />
+
+        <!-- 录制控制面板(系统级 overlay),点击小按钮时懒加载显示。 -->
+        <service
+            android:name="com.lecturepal.app.data.service.ControlPanelService"
+            android:exported="false" />
+
+        <!-- 禁用默认 WorkManagerInitializer，改为在 LectureApplication.onCreate() 中手动初始化 -->
+        <!-- 因为 WorkManagerInitializer 作为 ContentProvider 在 Application.onCreate() 之前运行， -->
+        <!-- 此时 Hilt 尚未注入 HiltWorkerFactory，导致 getWorkManagerConfiguration() 返回 null WorkerFactory -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
             android:exported="false"
-            android:foregroundServiceType="microphone" />
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                tools:node="remove" />
+        </provider>
 
         <provider
             android:name="androidx.core.content.FileProvider"

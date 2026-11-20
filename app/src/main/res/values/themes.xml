@@ -1,5 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <style name="Theme.LecturePal" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- 启动闪屏主题：Compose 加载前的窗口背景。
+         此前 parent 用平台 Material.Light，windowBackground 是默认白，
+         冷启动会闪一下刺眼的冷白再进 Compose 的暖底。
+         这里把窗口背景设成品牌暖纸底，过渡顺滑、不闪。 -->
+    <style name="Theme.LecturePal" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/brand_paper_bg</item>
+        <item name="android:statusBarColor">@color/brand_paper_bg</item>
+        <item name="android:navigationBarColor">@color/brand_paper_bg</item>
+    </style>
 </resources>

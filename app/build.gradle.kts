@@ -11,7 +11,17 @@ android {
 
     compileSdk = 35
 
-    ndkVersion = "27.0.12077973"
+    // 项目没有任何 native 编译步骤（无 jniLibs / CMakeLists / externalNativeBuild），
+    // 所有 .so 均来自 AAR（opencv / vosk-android / camera image_processing），
+    // 因此不需要指定 ndkVersion——它既不影响构建也不影响上游预编译库。
+    //
+    // ⚠️ 已知问题：debug APK 约 253MB，其中 .so 179.5MB 覆盖 7 个 ABI
+    //（x86_64 67.8MB + x86 52.8MB 设备端用不到）。当前 AGP 版本已移除
+    // android.ndk.abiFilters，splits.abi.include 在 isEnable=false 时也不生效，
+    // 因此这里暂不做过滤。解决方向（二选一）：
+    //   A. 升级 AGP 后加回 ndk { abiFilters("arm64-v8a", "armeabi-v7a") }
+    //   B. 发布走 AAB（bundleRelease），由 bundletool 按设备 ABI 下发，
+    //      实际安装体积约 40MB——这对含 OpenCV/Vosk 的 App 是标准做法
 
     defaultConfig {
         applicationId = "com.lecturepal.app"
@@ -29,12 +39,22 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
+                // 不用 -optimize 变体：OpenCV / Vosk 通过 JNI 反射调用，
+                // 激进内联与重排类容易误伤，先用保守的默认配置
+                getDefaultProguardFile("proguard-android.txt"),
                 "proguard-rules.pro"
             )
         }
+    }
+
+    // Room 的 MigrationTestHelper 从 test assets 里按
+    // <包名路径>/<version>.json 读取 schema。ksp 的 room.schemaLocation 生成到
+    // app/schemas，这里把同一份目录挂进 androidTest 的 assets。
+    sourceSets {
+        getByName("androidTest").assets.srcDirs("$projectDir/schemas")
     }
 
     compileOptions {
@@ -48,13 +68,12 @@ android {
 
     buildFeatures {
         compose = true
-        viewBinding = true
         buildConfig = true
+        // 纯 Compose 项目，无 res/layout 目录，不需要 viewBinding
     }
 
-    composeOptions {
-        kotlinCompilerExtensionVersion = "1.5.12"
-    }
+    // Kotlin 2.x 起 Compose 编译器版本由 kotlin-compose-compiler 插件接管，
+    // 在此显式指定（原先锁的 1.5.12 对应 Kotlin 1.9.23）会与编译器版本矩阵冲突。
 
     ksp {
         arg("room.schemaLocation", "$projectDir/schemas")
@@ -66,6 +85,26 @@ android {
         }
     }
 }
+
+
+// 预构建检查：Vosk 模型 assets 是否存在
+tasks.register("checkVoskModel") {
+    doLast {
+        val modelDir = file("src/main/assets/vosk-model-small-cn-0.22")
+        val confDir = file("$modelDir/conf")
+        val amDir = file("$modelDir/am")
+        if (!confDir.exists() || !amDir.exists()) {
+            logger.warn("============================================")
+            logger.warn("  VOSK 模型文件缺失!")
+            logger.warn("  请运行 scripts/download_vosk_model.bat")
+            logger.warn("  或从 https://alphacephei.com/vosk/models 下载")
+            logger.warn("  vosk-model-small-cn-0.22 并解压到:")
+            logger.warn("  $modelDir")
+            logger.warn("============================================")
+        }
+    }
+}
+tasks.named("preBuild") { dependsOn("checkVoskModel") }
 
 
 
@@ -96,10 +135,13 @@ dependencies {
     implementation(libs.androidx.media3.transformer)
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.datasource)
-    implementation(libs.guava)
+    implementation(libs.androidx.media3.ui)
+    // guava 已移除：全项目仅 2 处用了 ImmutableList（已改为 listOf()），
+    // 换来 3MB+ 的 JRE 变体 jar 与 failureaccess 传递依赖不值得
     implementation(libs.opencv.android)
     implementation(libs.vosk.android)
     implementation(libs.coil.compose)
+    implementation(libs.androidx.security.crypto)
 
     implementation(libs.dagger.hilt.android)
     ksp(libs.dagger.hilt.compiler)
@@ -114,6 +156,10 @@ dependencies {
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
+    // Room 迁移测试（MigrationTestHelper 需要 Android 运行时，故放 androidTest）：
+    // 逐步验证 1→…→8 的迁移链是否与 Room 期望的 schema 逐列等价。
+    // 此前零测试，漏迁移直接导致升级用户数据库被整库清空。
+    androidTestImplementation(libs.androidx.room.testing)
 
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)

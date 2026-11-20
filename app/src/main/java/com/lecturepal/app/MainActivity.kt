@@ -60,19 +60,27 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        return handleVolumeKey(keyCode) || super.onKeyDown(keyCode, event)
+        if (isVolumeKey(keyCode)) {
+            // 🔴 只在非重复的 ACTION_DOWN 触发一次拍照。
+            // 此前 onKeyDown 与 onKeyUp 都触发回调：一次按压 = 两次回调，
+            // 第一次拍照完成(~500ms)后 key-up/长按 repeat 再拍一张 →
+            // 按一次音量键 count +2（真机日志：44.7s 与 45.5s 连续两张）。
+            // key-up 与 repeat 事件一律消费掉、不再回调。
+            if (event?.repeatCount == 0) {
+                onVolumeKeyPressed()
+            }
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
-        return handleVolumeKey(keyCode) || super.onKeyUp(keyCode, event)
+        // 音量键已在 onKeyDown 消费，key-up 仅拦截（不让系统调音量），不再触发拍照
+        if (isVolumeKey(keyCode)) return true
+        return super.onKeyUp(keyCode, event)
     }
 
-    private fun handleVolumeKey(keyCode: Int): Boolean {
-        if (keyCode != KeyEvent.KEYCODE_VOLUME_UP && keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) {
-            return false
-        }
-
-        onVolumeKeyPressed()
-        return true
+    private fun isVolumeKey(keyCode: Int): Boolean {
+        return keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
     }
 }

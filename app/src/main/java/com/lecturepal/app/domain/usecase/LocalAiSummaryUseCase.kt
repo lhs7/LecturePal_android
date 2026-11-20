@@ -45,21 +45,17 @@ class LocalAiSummaryUseCase @Inject constructor(
                 val actualAudioPath = if (audioPath.isNotEmpty()) audioPath else session?.audioPath ?: ""
 
                 if (actualAudioPath.isEmpty()) {
-                    android.util.Log.w("LocalAiSummaryUseCase", "No audio path provided, generating mock subtitles")
-                    val mockSubtitles = generateMockSubtitles(lectureId)
-                    mockSubtitles.forEach { subtitleRepo.saveSubtitle(it) }
-                    lectureRepo.updateProcessingProgress(lectureId, 40, "SUBTITLE", "字幕生成完成(模拟)")
-                    return@withContext Result.success()
+                    android.util.Log.w("LocalAiSummaryUseCase", "No audio path available, skipping subtitle generation")
+                    lectureRepo.updateProcessingProgress(lectureId, 40, "SUBTITLE", "无音频源，跳过字幕生成")
+                    return@withContext Result.failure(400, "无音频源可用")
                 }
 
                 val subtitleResults = voskSubtitleDataSource.recognizeAudio(actualAudioPath)
 
                 if (subtitleResults.isEmpty()) {
-                    android.util.Log.w("LocalAiSummaryUseCase", "Vosk returned no results, generating mock subtitles")
-                    val mockSubtitles = generateMockSubtitles(lectureId)
-                    mockSubtitles.forEach { subtitleRepo.saveSubtitle(it) }
-                    lectureRepo.updateProcessingProgress(lectureId, 40, "SUBTITLE", "字幕生成完成(模拟)")
-                    return@withContext Result.success()
+                    android.util.Log.w("LocalAiSummaryUseCase", "Vosk returned no results, model may not be loaded")
+                    lectureRepo.updateProcessingProgress(lectureId, 40, "SUBTITLE", "未识别到语音内容")
+                    return@withContext Result.failure(400, "未识别到语音内容")
                 }
 
                 val subtitles = subtitleResults.mapIndexed { index, result ->
@@ -84,43 +80,10 @@ class LocalAiSummaryUseCase @Inject constructor(
                 Result.success()
             } catch (e: Exception) {
                 android.util.Log.e("LocalAiSummaryUseCase", "Generate subtitles failed: ${e.message}", e)
-                
-                val mockSubtitles = generateMockSubtitles(lectureId)
-                mockSubtitles.forEach { subtitleRepo.saveSubtitle(it) }
-                android.util.Log.d("LocalAiSummaryUseCase", "Fallback to mock subtitles")
-
-                lectureRepo.updateProcessingProgress(lectureId, 40, "SUBTITLE", "字幕生成完成(备用)")
-                Result.success()
+                lectureRepo.updateProcessingProgress(lectureId, 40, "SUBTITLE", "字幕生成失败")
+                Result.failure(500, e.message ?: "字幕生成失败")
             }
         }
-    }
-
-    private fun generateMockSubtitles(lectureId: String): List<Subtitle> {
-        return listOf(
-            createSubtitle(lectureId, 0, 0, 3000, "讲座开始"),
-            createSubtitle(lectureId, 1, 5000, 8000, "这是一个演示字幕"),
-            createSubtitle(lectureId, 2, 10000, 13000, "欢迎使用讲座宝"),
-            createSubtitle(lectureId, 3, 15000, 18000, "本地离线处理")
-        )
-    }
-
-    private fun createSubtitle(
-        lectureId: String,
-        index: Int,
-        startTimeMs: Long,
-        endTimeMs: Long,
-        text: String
-    ): Subtitle {
-        return Subtitle(
-            subtitleId = UUID.randomUUID().toString(),
-            lectureId = lectureId,
-            text = text,
-            startTimeMs = startTimeMs,
-            endTimeMs = endTimeMs,
-            confidence = 0.9f,
-            orderIndex = index,
-            createTime = System.currentTimeMillis()
-        )
     }
 
     suspend fun exportSubtitlesToSrt(lectureId: String, outputPath: String): Result<String> {

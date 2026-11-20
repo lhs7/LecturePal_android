@@ -1,5 +1,6 @@
 package com.lecturepal.app.data.ai
 
+import com.lecturepal.app.core.EncryptedPrefsManager
 import com.lecturepal.app.domain.ai.AiAnalysisResult
 import com.lecturepal.app.domain.ai.AiProvider
 import com.lecturepal.app.domain.ai.AiProviderType
@@ -12,24 +13,25 @@ import org.json.JSONObject
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
-import java.net.URLEncoder
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class GeminiAiProvider @Inject constructor() : AiProvider {
+class GeminiAiProvider @Inject constructor(
+    private val encryptedPrefs: EncryptedPrefsManager
+) : AiProvider {
 
     override val type: AiProviderType = AiProviderType.GEMINI
     override val isConfigured: Boolean get() = apiKey.isNotBlank()
 
-    private var apiKey: String = ""
-    private val model: String = "gemini-2.0-flash"
+    // 实时从加密存储读取，见 OpenAiProvider 注释
+    private val apiKey: String
+        get() = encryptedPrefs.getApiKey(type.name) ?: ""
+
+    override val model: String
+        get() = encryptedPrefs.getModel(type.name) ?: type.defaultModel
 
     private val TAG = "LecturePal_AI"
-
-    fun configure(key: String) {
-        apiKey = key
-    }
 
     private val baseUrl: String
         get() = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"

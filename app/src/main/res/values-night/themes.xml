@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- 深色模式启动闪屏：窗口背景匹配 Compose 深色底，避免冷启动白闪。 -->
+    <style name="Theme.LecturePal" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/brand_dark_bg</item>
+        <item name="android:statusBarColor">@color/brand_dark_bg</item>
+        <item name="android:navigationBarColor">@color/brand_dark_bg</item>
+    </style>
+</resources>

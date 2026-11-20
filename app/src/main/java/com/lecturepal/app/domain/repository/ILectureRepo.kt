@@ -19,6 +19,28 @@ interface ILectureRepo {
     suspend fun updateSummary(id: String, summaryText: String): Result<Unit>
     suspend fun updateProcessingStatus(id: String, status: String, error: String = "", errorCode: Int = 0): Result<Unit>
     suspend fun updateProcessingProgress(id: String, progress: Int, stage: String, detail: String = ""): Result<Unit>
+
+    /**
+     * 定向更新处理状态（原子 UPDATE，null 表示保持原值）。
+     * 用于替代整行 read-modify-write，避免并发写入时相互覆盖。
+     */
+    suspend fun updateProcessingState(
+        id: String,
+        status: String? = null,
+        progress: Int? = null,
+        stage: String? = null,
+        stageDetail: String? = null,
+        transcriptionState: String? = null,
+        aiState: String? = null
+    ): Result<Unit>
+
+    /** 定向更新字幕产物路径（原子 UPDATE） */
+    suspend fun updateSubtitleFiles(
+        id: String,
+        srtPath: String,
+        vttPath: String,
+        cueCount: Int
+    ): Result<Unit>
     suspend fun getProcessingSessions(): Result<List<LectureSession>>
     suspend fun getFailedSessions(): Result<List<LectureSession>>
     suspend fun getInterruptedSessions(): Result<List<LectureSession>>

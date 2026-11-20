@@ -1,5 +1,6 @@
 package com.lecturepal.app.data.ai
 
+import com.lecturepal.app.core.EncryptedPrefsManager
 import com.lecturepal.app.domain.ai.AiAnalysisResult
 import com.lecturepal.app.domain.ai.AiProvider
 import com.lecturepal.app.domain.ai.AiProviderType
@@ -16,20 +17,23 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class ClaudeAiProvider @Inject constructor() : AiProvider {
+class ClaudeAiProvider @Inject constructor(
+    private val encryptedPrefs: EncryptedPrefsManager
+) : AiProvider {
 
     override val type: AiProviderType = AiProviderType.CLAUDE
     override val isConfigured: Boolean get() = apiKey.isNotBlank()
 
-    private var apiKey: String = ""
+    // 实时从加密存储读取，见 OpenAiProvider 注释
+    private val apiKey: String
+        get() = encryptedPrefs.getApiKey(type.name) ?: ""
+
+    override val model: String
+        get() = encryptedPrefs.getModel(type.name) ?: type.defaultModel
+
     private val baseUrl: String = "https://api.anthropic.com/v1/messages"
-    private val model: String = "claude-3-haiku-20240307"
 
     private val TAG = "LecturePal_AI"
-
-    fun configure(key: String) {
-        apiKey = key
-    }
 
     override suspend fun generateSummary(content: String, maxLength: Int): String = withContext(Dispatchers.IO) {
         android.util.Log.d(TAG, "AI_SUMMARY_STARTED")

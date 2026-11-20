@@ -29,6 +29,15 @@ interface CaptureImageDao {
     @Query("UPDATE capture_images SET correctedImagePath = :correctedPath WHERE captureId = :id")
     suspend fun updateCorrectedPath(id: String, correctedPath: String)
 
+    @Query("UPDATE capture_images SET correctedImagePath = :correctedPath, correctionMode = :mode WHERE captureId = :id")
+    suspend fun updateCorrectedPathWithMode(id: String, correctedPath: String, mode: String)
+
+    @Query("UPDATE capture_images SET correctionStatus = :status WHERE captureId = :id")
+    suspend fun updateCorrectionStatus(id: String, status: String)
+
+    @Query("UPDATE capture_images SET galleryUri = :galleryUri WHERE captureId = :id")
+    suspend fun updateGalleryUri(id: String, galleryUri: String)
+
     @Query("SELECT COUNT(*) FROM capture_images WHERE lectureId = :lectureId")
     suspend fun countImagesByLectureId(lectureId: String): Int
 

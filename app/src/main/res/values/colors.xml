@@ -1,10 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="purple_200">#FFBB86FC</color>
-    <color name="purple_500">#FF6200EE</color>
-    <color name="purple_700">#FF3700B3</color>
-    <color name="teal_200">#FF03DAC5</color>
-    <color name="teal_700">#FF018786</color>
+    <!-- 品牌色板（与 LecturePalTheme.kt 中的 Compose 配色一一对应）。
+         仅用于 XML 主题 / 启动闪屏 / 图标底色等 Compose 管不到的地方。 -->
+    <color name="brand_ink_blue">#FF2E5C8A</color>
+    <color name="brand_ink_blue_dark">#FF9EC5F2</color>
+    <color name="brand_terracotta">#FFB8704F</color>
+    <color name="brand_sage">#FF5C7A52</color>
+    <color name="brand_paper_bg">#FFFAF7F2</color>
+    <color name="brand_dark_bg">#FF16181A</color>
+
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
 </resources>

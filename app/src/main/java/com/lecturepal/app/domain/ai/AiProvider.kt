@@ -43,10 +43,81 @@ data class AiQA(
 /**
  * AI 提供商类型枚举
  */
-enum class AiProviderType(val displayName: String) {
-    OPEN_AI("OpenAI"),
-    CLAUDE("Claude"),
-    GEMINI("Gemini")
+enum class AiProviderType(
+    val displayName: String,
+    val apiKeyUrl: String,
+    val description: String = "",
+    val defaultModel: String = "",
+    val defaultBaseUrl: String = "",
+    /** 是否真正实现了 AiProvider；未实现的只保留枚举值，不在 UI 中提供选择（此前会在配置时被误映射到 OpenAI） */
+    val isImplemented: Boolean = true
+) {
+    OPEN_AI(
+        displayName = "OpenAI",
+        apiKeyUrl = "https://platform.openai.com/api-keys",
+        description = "GPT-4o / GPT-4o-mini",
+        defaultModel = "gpt-4o-mini",
+        defaultBaseUrl = "https://api.openai.com/v1"
+    ),
+    CLAUDE(
+        displayName = "Claude",
+        apiKeyUrl = "https://console.anthropic.com/settings/keys",
+        description = "Anthropic Claude 3.5 Sonnet",
+        defaultModel = "claude-3-haiku-20240307",
+        defaultBaseUrl = "https://api.anthropic.com/v1"
+    ),
+    GEMINI(
+        displayName = "Gemini",
+        apiKeyUrl = "https://aistudio.google.com/apikey",
+        description = "Google Gemini 2.0 Flash",
+        defaultModel = "gemini-2.0-flash",
+        defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta"
+    ),
+    DEEPSEEK(
+        displayName = "DeepSeek",
+        apiKeyUrl = "https://platform.deepseek.com/api_keys",
+        description = "DeepSeek-V3 / DeepSeek-R1",
+        defaultModel = "deepseek-chat",
+        defaultBaseUrl = "https://api.deepseek.com/v1",
+        isImplemented = false
+    ),
+    QWEN(
+        displayName = "通义千问",
+        apiKeyUrl = "https://dashscope.console.aliyun.com/apiKey",
+        description = "阿里云 Qwen-Max / Qwen-Plus",
+        defaultModel = "qwen-max",
+        defaultBaseUrl = "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        isImplemented = false
+    ),
+    ZHIPU(
+        displayName = "智谱GLM",
+        apiKeyUrl = "https://open.bigmodel.cn/usercenter/apikeys",
+        description = "GLM-4 / GLM-4-Flash",
+        defaultModel = "glm-4",
+        defaultBaseUrl = "https://open.bigmodel.cn/api/paas/v4",
+        isImplemented = false
+    ),
+    MOONSHOT(
+        displayName = "Moonshot",
+        apiKeyUrl = "https://platform.moonshot.cn/console/api-keys",
+        description = "Kimi / Moonshot-v1",
+        defaultModel = "moonshot-v1-8k",
+        defaultBaseUrl = "https://api.moonshot.cn/v1",
+        isImplemented = false
+    ),
+    BAICHUAN(
+        displayName = "百川",
+        apiKeyUrl = "https://platform.baichuan-ai.com/console/apikey",
+        description = "Baichuan4 / Baichuan3-Turbo",
+        defaultModel = "Baichuan4",
+        defaultBaseUrl = "https://api.baichuan-ai.com/v1",
+        isImplemented = false
+    );
+
+    companion object {
+        /** 真正实现了 AiProvider、可在 UI 中选用的提供商 */
+        val implemented: List<AiProviderType> get() = entries.filter { it.isImplemented }
+    }
 }
 
 /**
@@ -59,6 +130,9 @@ interface AiProvider {
 
     /** 提供商类型 */
     val type: AiProviderType
+
+    /** 当前生效的模型名（设置页覆盖值，未覆盖时用 AiProviderType.defaultModel） */
+    val model: String
 
     /** 是否已配置 API Key */
     val isConfigured: Boolean

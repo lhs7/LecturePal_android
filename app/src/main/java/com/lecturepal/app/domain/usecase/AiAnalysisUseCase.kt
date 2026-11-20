@@ -1,10 +1,13 @@
 package com.lecturepal.app.domain.usecase
 
+import com.lecturepal.app.core.LogTrack
 import com.lecturepal.app.core.Result
 import com.lecturepal.app.domain.ai.AiAnalysisResult
+import com.lecturepal.app.core.EncryptedPrefsManager
 import com.lecturepal.app.domain.ai.AiProvider
 import com.lecturepal.app.domain.ai.AiProviderType
 import com.lecturepal.app.domain.ai.AiQA
+import com.lecturepal.app.domain.model.LectureSession
 import com.lecturepal.app.domain.repository.IAiResultRepo
 import com.lecturepal.app.domain.repository.ILectureRepo
 import com.lecturepal.app.domain.repository.ISubtitleRepo
@@ -18,6 +21,7 @@ class AiAnalysisUseCase @Inject constructor(
     private val subtitleRepo: ISubtitleRepo,
     private val lectureRepo: ILectureRepo,
     private val aiResultRepo: IAiResultRepo,
+    private val encryptedPrefs: EncryptedPrefsManager,
     private val openAiProvider: com.lecturepal.app.data.ai.OpenAiProvider,
     private val claudeAiProvider: com.lecturepal.app.data.ai.ClaudeAiProvider,
     private val geminiAiProvider: com.lecturepal.app.data.ai.GeminiAiProvider
@@ -25,20 +29,31 @@ class AiAnalysisUseCase @Inject constructor(
 
     private val TAG = "LecturePal_AI"
 
-    /**
-     * 获取 AI 提供商
-     * 按优先级：OpenAI > Claude > Gemini
-     */
     private fun getActiveProvider(): AiProvider {
         return when {
             openAiProvider.isConfigured -> openAiProvider
             claudeAiProvider.isConfigured -> claudeAiProvider
             geminiAiProvider.isConfigured -> geminiAiProvider
-            else -> openAiProvider // 默认返回 OpenAI（虽然未配置，但调用时会报错提示）
+            else -> openAiProvider
+        }
+    }
+
+    fun getActiveProviderType(): AiProviderType {
+        return when {
+            openAiProvider.isConfigured -> AiProviderType.OPEN_AI
+            claudeAiProvider.isConfigured -> AiProviderType.CLAUDE
+            geminiAiProvider.isConfigured -> AiProviderType.GEMINI
+            else -> AiProviderType.OPEN_AI
         }
     }
 
     fun getProviderType(): AiProviderType = getActiveProvider().type
+
+    fun isAnyProviderConfigured(): Boolean {
+        return openAiProvider.isConfigured ||
+                claudeAiProvider.isConfigured ||
+                geminiAiProvider.isConfigured
+    }
 
     /**
      * 对讲座进行完整 AI 分析
@@ -48,44 +63,92 @@ class AiAnalysisUseCase @Inject constructor(
         try {
             val provider = getActiveProvider()
             if (!provider.isConfigured) {
+                LogTrack.lectureI(lectureId, LectureSession.AiAnalysisState.AI_ANALYSIS_WAITING_CONFIG,
+                    "provider=${provider.type.displayName}")
                 return@withContext Result.failure(400, "请先配置 ${provider.type.displayName} API Key")
             }
 
-            lectureRepo.updateProcessingProgress(lectureId, 70, "AI_ANALYZING", "AI 分析中")
-
-            // 获取字幕文本
-            val subtitles = subtitleRepo.getSubtitlesByLectureId(lectureId)
-            if (subtitles.isEmpty()) {
-                return@withContext Result.failure(400, "没有字幕数据，请先生成字幕")
-            }
-
-            val content = subtitles.joinToString(" ") { it.text }
-
-            // 调用 AI 分析
-            android.util.Log.d(TAG, "AI_ANALYSIS_STARTED lectureId=$lectureId")
-            val result = provider.analyze(content)
-
-            // 保存结果
-            aiResultRepo.saveAnalysis(lectureId, provider.type.name.lowercase(), result)
-
-            // 更新讲座摘要
-            if (result.summary.isNotBlank()) {
-                lectureRepo.updateSummary(lectureId, result.summary)
-            }
-
-            lectureRepo.updateProcessingProgress(lectureId, 90, "AI_COMPLETED", "AI 分析完成")
-            android.util.Log.d(TAG, "AI_SUMMARY_COMPLETED lectureId=$lectureId")
-
-            Result.success(result)
+            return@withContext executeAnalysis(lectureId, provider)
         } catch (e: Exception) {
-            android.util.Log.e(TAG, "AI analysis failed: ${e.message}", e)
+            LogTrack.lectureE(lectureId, LectureSession.AiAnalysisState.AI_ANALYSIS_FAILED,
+                "error=${e.message}", e)
             Result.failure(500, e.message ?: "AI 分析失败")
         }
     }
 
     /**
-     * AI 问答
+     * 使用指定 Provider 重新分析（不重新录制，只用已有 Transcript）
      */
+    suspend fun analyzeWithProvider(
+        lectureId: String,
+        providerType: AiProviderType
+    ): Result<AiAnalysisResult> = withContext(Dispatchers.Default) {
+        try {
+            val provider = providerFor(providerType)
+                ?: return@withContext Result.failure(400, "${providerType.displayName} 暂未实现")
+
+            if (!provider.isConfigured) {
+                LogTrack.lectureI(lectureId, LectureSession.AiAnalysisState.AI_ANALYSIS_WAITING_CONFIG,
+                    "provider=${providerType.displayName}")
+                return@withContext Result.failure(400, "请先配置 ${providerType.displayName} API Key")
+            }
+
+            return@withContext executeAnalysis(lectureId, provider)
+        } catch (e: Exception) {
+            LogTrack.lectureE(lectureId, LectureSession.AiAnalysisState.AI_ANALYSIS_FAILED,
+                "error=${e.message}", e)
+            Result.failure(500, e.message ?: "AI 分析失败")
+        }
+    }
+
+    /**
+     * 核心分析逻辑
+     */
+    private suspend fun executeAnalysis(
+        lectureId: String,
+        provider: AiProvider
+    ): Result<AiAnalysisResult> {
+        // 日志：AI 状态
+        LogTrack.lectureI(lectureId, "AI_PROVIDER",
+            "provider=${provider.type.name.lowercase()} displayName=${provider.type.displayName}")
+        LogTrack.lectureI(lectureId, "AI_MODEL",
+            "model=${provider.model}")
+        LogTrack.lectureI(lectureId, LectureSession.AiAnalysisState.AI_ANALYSIS_RUNNING,
+            "start")
+
+        lectureRepo.updateProcessingProgress(lectureId, 70, "AI_ANALYZING", "AI 分析中")
+
+        // 获取字幕文本（Transcript）
+        val subtitles = subtitleRepo.getSubtitlesByLectureId(lectureId)
+        if (subtitles.isEmpty()) {
+            LogTrack.lectureW(lectureId, "AI_ANALYSIS_NO_TRANSCRIPT",
+                "subtitleCount=0")
+            return Result.failure(400, "没有字幕数据，请先生成字幕")
+        }
+
+        val content = subtitles.joinToString(" ") { it.text }
+        LogTrack.lectureI(lectureId, "AI_TRANSCRIPT_SIZE",
+            "chars=${content.length} subtitleCount=${subtitles.size}")
+
+        // 调用 AI 分析
+        LogTrack.lectureI(lectureId, "AI_ANALYSIS_START",
+            "provider=${provider.type.displayName} transcriptChars=${content.length}")
+        val result = provider.analyze(content)
+
+        // 保存结果
+        aiResultRepo.saveAnalysis(lectureId, provider.type.name.lowercase(), result)
+
+        if (result.summary.isNotBlank()) {
+            lectureRepo.updateSummary(lectureId, result.summary)
+        }
+
+        lectureRepo.updateProcessingProgress(lectureId, 90, "AI_COMPLETED", "AI 分析完成")
+        LogTrack.lectureI(lectureId, LectureSession.AiAnalysisState.AI_ANALYSIS_SUCCESS,
+            "summaryLen=${result.summary.length} keyPoints=${result.keyPoints.size} keywords=${result.keywords.size}")
+
+        return Result.success(result)
+    }
+
     suspend fun askQuestion(lectureId: String, question: String): Result<AiQA> = withContext(Dispatchers.Default) {
         try {
             val provider = getActiveProvider()
@@ -104,9 +167,6 @@ class AiAnalysisUseCase @Inject constructor(
         }
     }
 
-    /**
-     * 获取已保存的分析结果
-     */
     suspend fun getAnalysisResult(lectureId: String): Result<AiAnalysisResult?> = withContext(Dispatchers.IO) {
         try {
             val result = aiResultRepo.getLatestAnalysis(lectureId)
@@ -117,21 +177,50 @@ class AiAnalysisUseCase @Inject constructor(
     }
 
     /**
-     * 配置 API Key
+     * 测试连接：向指定 Provider 发送简单请求以验证 API Key 和网络连通性
+     */
+    suspend fun testConnection(providerType: AiProviderType): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val provider = providerFor(providerType)
+                ?: return@withContext Result.failure(400, "${providerType.displayName} 暂未实现")
+            if (!provider.isConfigured) {
+                return@withContext Result.failure(400, "未配置 API Key")
+            }
+            // 发送简短的测试请求
+            provider.generateSummary("Hello", 10)
+            Result.success("连接成功")
+        } catch (e: Exception) {
+            Result.failure(500, "连接失败: ${e.message}")
+        }
+    }
+
+    /**
+     * 持久化 Provider 的 API Key 到加密存储。
+     *
+     * 🔴 此前调用 provider.configure(apiKey) 只设内存变量：
+     *   - 杀进程即丢，下次启动 isConfigured=false（设置页明明显示已配好）
+     *   - 分析页的“API Key 弹窗”入口只存内存，根本没落盘
+     * 现在统一存进 EncryptedPrefsManager，三个 Provider 已改为请求时实时读取，
+     * 因此无需再调用任何 configure()，保存即生效、重启不丢。
      */
     suspend fun configureProvider(providerType: AiProviderType, apiKey: String): Result<Unit> {
         return withContext(Dispatchers.IO) {
             try {
-                when (providerType) {
-                    AiProviderType.OPEN_AI -> openAiProvider.configure(apiKey)
-                    AiProviderType.CLAUDE -> claudeAiProvider.configure(apiKey)
-                    AiProviderType.GEMINI -> geminiAiProvider.configure(apiKey)
-                }
+                encryptedPrefs.saveApiKey(providerType.name, apiKey)
+                // 不记录 API Key 内容
                 android.util.Log.d(TAG, "API_KEY_CONFIGURED provider=${providerType.displayName}")
                 Result.success(Unit)
             } catch (e: Exception) {
                 Result.failure(500, e.message ?: "配置失败")
             }
         }
+    }
+
+    /** 把枚举映射到已实现的 Provider；未实现的返回 null（不再误映射到 OpenAI） */
+    private fun providerFor(providerType: AiProviderType): AiProvider? = when (providerType) {
+        AiProviderType.OPEN_AI -> openAiProvider
+        AiProviderType.CLAUDE -> claudeAiProvider
+        AiProviderType.GEMINI -> geminiAiProvider
+        else -> null
     }
 }

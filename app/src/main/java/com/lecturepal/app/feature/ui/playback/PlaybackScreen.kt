@@ -13,8 +13,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -28,17 +32,22 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -56,16 +65,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
+import com.lecturepal.app.data.local.PerspectiveCorrector
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlaybackScreen(
     lectureId: String,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onPlayVideo: (String, String, String?) -> Unit = { _, _, _ -> }
 ) {
     val viewModel: PlaybackViewModel = hiltViewModel()
     val uiState by viewModel.uiState.collectAsState()
-    val composeProgress by viewModel.composeProgress.collectAsState()
+    val rebuildProgress by viewModel.rebuildProgress.collectAsState()
     val subtitles by viewModel.subtitles.collectAsState()
     val audioSlices by viewModel.audioSlices.collectAsState()
     val captureImages by viewModel.captureImages.collectAsState()
@@ -98,9 +110,16 @@ fun PlaybackScreen(
         ) {
             when (uiState) {
                 PlaybackViewModel.UiState.Loading -> {
+                    // 原来两个元素都 align(Center)，文字直接压在转圈图标上
                     Box(modifier = Modifier.fillMaxSize()) {
-                        CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-                        Text("加载中...", modifier = Modifier.align(Alignment.Center), fontSize = 18.sp)
+                        Column(
+                            modifier = Modifier.align(Alignment.Center),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            CircularProgressIndicator()
+                            Text("加载中...", fontSize = 18.sp)
+                        }
                     }
                 }
                 is PlaybackViewModel.UiState.Loaded -> {
@@ -136,14 +155,20 @@ fun PlaybackScreen(
                         )
                     }
 
-                    when (activeTab) {
-                        TabType.SESSION -> SessionTab(session, viewModel, lectureId)
-                        TabType.SUBTITLES -> SubtitlesTab(subtitles, viewModel, lectureId)
-                        TabType.SLICES -> SlicesTab(audioSlices, viewModel, lectureId, session.durationMs)
-                        TabType.IMAGES -> ImagesTab(captureImages, viewModel, lectureId)
+                    // 用 weight(1f) 吃掉 TabBar 之外的剩余高度。
+                    // 🔴 原来直接放 fillMaxSize() 的子组件：Column 给子项的是完整高度
+                    // 而非剩余高度，总高会超出一个 TabBar（~56dp），外层又没有
+                    // verticalScroll，导致 SessionTab 底部的操作按钮被推出屏幕。
+                    Box(modifier = Modifier.weight(1f)) {
+                        when (activeTab) {
+                            TabType.SESSION -> SessionTab(session, viewModel, lectureId, onPlayVideo)
+                            TabType.SUBTITLES -> SubtitlesTab(subtitles, viewModel, lectureId)
+                            TabType.SLICES -> SlicesTab(audioSlices, viewModel, lectureId, session.durationMs)
+                            TabType.IMAGES -> ImagesTab(captureImages, viewModel, lectureId)
+                        }
                     }
                 }
-                PlaybackViewModel.UiState.Composing -> {
+                PlaybackViewModel.UiState.Rebuilding -> {
                     Box(modifier = Modifier.fillMaxSize()) {
                         Column(
                             modifier = Modifier.align(Alignment.Center),
@@ -151,14 +176,15 @@ fun PlaybackScreen(
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
                             CircularProgressIndicator()
-                            Text("视频合成中...", fontSize = 18.sp)
-                            Text("进度: ${composeProgress}%", fontSize = 16.sp)
+                            Text("重新生成字幕与摘要中...", fontSize = 18.sp)
+                            Text("进度: ${rebuildProgress}%", fontSize = 16.sp)
                         }
                     }
                 }
                 PlaybackViewModel.UiState.SliceAudio,
                 PlaybackViewModel.UiState.GenerateSubtitles,
-                PlaybackViewModel.UiState.CorrectImages -> {
+                PlaybackViewModel.UiState.CorrectImages,
+                PlaybackViewModel.UiState.Composing -> {
                     Box(modifier = Modifier.fillMaxSize()) {
                         Column(
                             modifier = Modifier.align(Alignment.Center),
@@ -171,6 +197,7 @@ fun PlaybackScreen(
                                     PlaybackViewModel.UiState.SliceAudio -> "音频切片中..."
                                     PlaybackViewModel.UiState.GenerateSubtitles -> "字幕生成中..."
                                     PlaybackViewModel.UiState.CorrectImages -> "图片矫正中..."
+                                    PlaybackViewModel.UiState.Composing -> "视频合成中，进度见通知栏..."
                                     else -> "处理中..."
                                 },
                                 fontSize = 18.sp
@@ -227,16 +254,124 @@ fun TabButton(
 }
 
 @Composable
-fun SessionTab(session: com.lecturepal.app.domain.model.LectureSession, viewModel: PlaybackViewModel, lectureId: String) {
+fun SessionTab(
+    session: com.lecturepal.app.domain.model.LectureSession,
+    viewModel: PlaybackViewModel,
+    lectureId: String,
+    onPlayVideo: (String, String, String?) -> Unit = { _, _, _ -> }
+) {
+    val uiState by viewModel.uiState.collectAsState()
+    var showRenameDialog by remember { mutableStateOf(false) }
+    var newTitle by remember { mutableStateOf("") }
+
+    if (showRenameDialog) {
+        AlertDialog(
+            onDismissRequest = { showRenameDialog = false },
+            title = { Text("重命名讲座") },
+            text = {
+                OutlinedTextField(
+                    value = newTitle,
+                    onValueChange = { newTitle = it },
+                    label = { Text("讲座名称") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (newTitle.isNotBlank()) {
+                            viewModel.updateTitle(lectureId, newTitle.trim())
+                        }
+                        showRenameDialog = false
+                    }
+                ) {
+                    Text("确认")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameDialog = false }) {
+                    Text("取消")
+                }
+            }
+        )
+    }
+
     Column(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            // 摘要可达上千字，没滚动会把下方操作按钮推出屏幕
+            .verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Text(session.title, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Row(
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(session.title, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            IconButton(onClick = {
+                newTitle = session.title
+                showRenameDialog = true
+            }) {
+                Icon(
+                    Icons.Default.Edit,
+                    contentDescription = "重命名",
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurface.copy(0.5f)
+                )
+            }
+        }
         Text("时长: ${formatDuration(session.durationMs)}", fontSize = 18.sp)
-        Text("图片: ${session.imageCount}张", fontSize = 18.sp)
-        Text("字幕: ${viewModel.subtitles.value.size}条", fontSize = 18.sp)
+
+        // 各组件独立状态
+        Card(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ComponentStatusRow(
+                    label = "视频",
+                    success = session.isVideoGenerated && !session.videoPath.isNullOrEmpty(),
+                    detail = when {
+                        session.isComposedVideo -> "已合成"
+                        session.isVideoGenerated -> "已录制 · 待合成"
+                        else -> "待合成"
+                    }
+                )
+                ComponentStatusRow(
+                    label = "音频",
+                    success = session.audioPath.isNotEmpty(),
+                    detail = if (session.audioPath.isNotEmpty()) "已生成" else "缺失"
+                )
+                ComponentStatusRow(
+                    label = "字幕",
+                    success = session.subtitleCueCount > 0,
+                    detail = when {
+                        session.subtitleCueCount > 0 -> "已生成 ${session.subtitleCueCount} 条"
+                        session.transcriptionState == com.lecturepal.app.domain.model.LectureSession.ProcessingSubState.FAILED -> "生成失败"
+                        session.transcriptionState == com.lecturepal.app.domain.model.LectureSession.ProcessingSubState.PENDING -> "处理中"
+                        else -> "暂无"
+                    }
+                )
+                ComponentStatusRow(
+                    label = "PPT",
+                    success = session.imageCount > 0,
+                    detail = "${session.imageCount} 张"
+                )
+                ComponentStatusRow(
+                    label = "AI 分析",
+                    success = session.aiState == com.lecturepal.app.domain.model.LectureSession.ProcessingSubState.SUCCESS,
+                    detail = when (session.aiState) {
+                        com.lecturepal.app.domain.model.LectureSession.ProcessingSubState.SUCCESS -> "已完成"
+                        com.lecturepal.app.domain.model.LectureSession.ProcessingSubState.PENDING,
+                        com.lecturepal.app.domain.model.LectureSession.ProcessingSubState.IN_PROGRESS -> "处理中"
+                        com.lecturepal.app.domain.model.LectureSession.ProcessingSubState.FAILED -> "失败"
+                        com.lecturepal.app.domain.model.LectureSession.ProcessingSubState.SKIPPED_NOT_CONFIGURED -> "未配置"
+                        else -> "待处理"
+                    }
+                )
+            }
+        }
+
         session.summaryText?.let {
             Text("摘要: $it", fontSize = 16.sp, modifier = Modifier.padding(horizontal = 16.dp))
         }
@@ -245,27 +380,48 @@ fun SessionTab(session: com.lecturepal.app.domain.model.LectureSession, viewMode
             modifier = Modifier.fillMaxWidth().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            // 🔴 此前 isVideoGenerated 为 true（录制后即为 true）时合成按钮被 else 分支隐藏，
+            // 用户永远看不到"合成视频"入口。改为：播放和合成按钮都常驻显示，
+            // 合成中禁用按钮并显示进度。
+            val isComposing = uiState is PlaybackViewModel.UiState.Composing
+
             if (session.isVideoGenerated && !session.videoPath.isNullOrEmpty()) {
                 Button(
-                    onClick = {},
-                    modifier = Modifier.fillMaxWidth()
+                    onClick = { onPlayVideo(lectureId, session.videoPath!!, session.subtitleVttPath) },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !isComposing
                 ) {
                     Icon(Icons.Default.PlayArrow, contentDescription = "播放视频")
                     Text("播放视频", modifier = Modifier.padding(start = 8.dp))
                 }
-            } else {
-                Button(
-                    onClick = { viewModel.composeVideo(lectureId) },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.VideoLibrary, contentDescription = "合成视频")
-                    Text("合成视频", modifier = Modifier.padding(start = 8.dp))
-                }
+            }
+
+            Button(
+                onClick = { viewModel.composeVideo(lectureId) },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !isComposing
+            ) {
+                Icon(Icons.Default.VideoLibrary, contentDescription = "合成视频")
+                Text(if (isComposing) "合成中…" else "合成视频", modifier = Modifier.padding(start = 8.dp))
+            }
+
+            if (isComposing) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+
+            Button(
+                onClick = { viewModel.rebuildSubtitlesAndSummary(lectureId) },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !isComposing
+            ) {
+                Icon(Icons.Default.Subtitles, contentDescription = "重新生成字幕与摘要")
+                Text("重新生成字幕与摘要", modifier = Modifier.padding(start = 8.dp))
             }
 
             Button(
                 onClick = { viewModel.generateSubtitles(lectureId) },
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !isComposing
             ) {
                 Icon(Icons.Default.Subtitles, contentDescription = "生成字幕")
                 Text("生成字幕", modifier = Modifier.padding(start = 8.dp))
@@ -273,7 +429,8 @@ fun SessionTab(session: com.lecturepal.app.domain.model.LectureSession, viewMode
 
             Button(
                 onClick = { viewModel.correctImages(lectureId) },
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !isComposing
             ) {
                 Icon(Icons.Default.Image, contentDescription = "矫正图片")
                 Text("矫正图片", modifier = Modifier.padding(start = 8.dp))
@@ -376,9 +533,18 @@ fun ImagesTab(images: List<com.lecturepal.app.domain.model.CaptureImage>, viewMo
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Column(modifier = Modifier.padding(8.dp)) {
-                            val imagePath = image.correctedImagePath ?: image.imagePath
+                            // 只有成功矫正（MODE_CORRECTED）才展示矫正图；低分回退产物是
+                            // 扭曲废片/原图副本，展示原图更诚实（下方仍会标注回退原因）。
+                            val imagePath = if (image.correctionMode == PerspectiveCorrector.MODE_CORRECTED &&
+                                !image.correctedImagePath.isNullOrEmpty()
+                            ) image.correctedImagePath!! else image.imagePath
+                            // 🔴 必须传 File 而非裸路径字符串：imagePath 是 /data/.../foo.jpg
+                            // 这种无 scheme 的绝对路径，Coil 2.x 的 String→Uri 映射对无 scheme
+                            // 的 Uri 不匹配任何 fetcher（FileUriFetcher 只认 file://），会静默
+                            // 加载失败、图片空白——表现为“图片看不了”。传 File 则走 FileUriMapper
+                            // 映射成 file:// Uri，正常加载。
                             AsyncImage(
-                                model = imagePath,
+                                model = File(imagePath),
                                 contentDescription = "抓拍图片",
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -392,7 +558,13 @@ fun ImagesTab(images: List<com.lecturepal.app.domain.model.CaptureImage>, viewMo
                                 modifier = Modifier.padding(top = 8.dp)
                             )
                             if (image.correctedImagePath != null) {
-                                Text("已矫正", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                                val modeText = when (image.correctionMode) {
+                                    PerspectiveCorrector.MODE_CORRECTED -> "已矫正"
+                                    PerspectiveCorrector.MODE_FALLBACK_DETECTION_FAILED -> "未检测到屏幕"
+                                    PerspectiveCorrector.MODE_FALLBACK_LOW_CONFIDENCE -> "置信度不足"
+                                    else -> "保留原图"
+                                }
+                                Text(modeText, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
                             }
                         }
                     }
@@ -426,4 +598,37 @@ private fun formatTime(milliseconds: Long): String {
 
 enum class TabType {
     SESSION, SUBTITLES, SLICES, IMAGES
+}
+
+@Composable
+private fun ComponentStatusRow(
+    label: String,
+    success: Boolean,
+    detail: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            "$label：",
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (success) "\u2713" else "\u2715",
+                color = if (success) Color(0xFF4CAF50) else Color(0xFFF44336),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                detail,
+                fontSize = 13.sp,
+                color = if (success) Color(0xFF4CAF50) else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
 }
