@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 LecturePal is an Android app that records a lecture (audio + periodic PPT captures via CameraX), runs offline ASR (Vosk) to build subtitles, optionally generates an AI summary, and composes a final video with subtitles overlaid (Media3 Transformer). Single-Activity + Jetpack Compose, clean architecture (domain/data/feature layers), Hilt DI, Room v8, WorkManager for post-recording processing. minSdk 29 / targetSdk 35, Kotlin 2.2, Java 17.
 
-The project was migrated from a HarmonyOS/ArkTS codebase and the migration is essentially complete; the old `com.lecturepal.{model,ui,viewmodel,di}` packages have been removed in favor of `com.lecturepal.app.{domain,data,feature}`. **One legacy location survives:** `com.lecturepal.service.{VoskModelAssets,VoskModelManager}` is still imported by `data/local/VoskSubtitleDataSource.kt` — don't delete those files without relocating them first.
+The project was migrated from a HarmonyOS/ArkTS codebase and the migration is essentially complete; the old `com.lecturepal.{model,ui,viewmodel,di}` packages have been removed in favor of `com.lecturepal.app.{domain,data,feature}`. **Two legacy top-level locations survive** (not under `com.lecturepal.app.*`): `com.lecturepal.service.{VoskModelAssets,VoskModelManager}` (imported by `data/local/VoskSubtitleDataSource.kt`) and `com.lecturepal.worker.{LectureProcessingWorker,PptCorrectionWorker}` (imported by `LectureSessionManager`, `RecordViewModel`, `LectureApplication`) — don't delete these without relocating them first. `com.lecturepal.LectureApplication` also lives at the root package.
 
 ## Build & run
 

@@ -3,6 +3,7 @@ package com.lecturepal.app.data.service
 import android.app.Notification
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import androidx.media3.common.util.UnstableApi
 import com.lecturepal.app.core.BaseForegroundService
 import com.lecturepal.app.core.LogTrack
@@ -70,6 +71,11 @@ class ComposeForegroundService : BaseForegroundService() {
         private const val TAG = "ComposeForegroundService"
         // 每张图最短展示时长（毫秒），避免时间戳异常导致 0 时长被跳过
         private const val MIN_IMAGE_DURATION_MS = 1000L
+
+        // 进度平滑回退参数（应对 Media3 1.4.1 getProgress 提前停滞的 #1804）
+        private const val STALL_THRESHOLD_MS = 8000L      // 真实进度停滞多久后开始平滑
+        private const val SMOOTHED_RAMP_MS = 120_000L     // 从停滞点平滑推到上限的时长
+        private const val SMOOTHED_PROGRESS_CAP = 95      // 平滑上限，永不到 100
         // 无有效时间戳时，按音频时长均匀分布
         private const val FALLBACK_TOTAL_MS_PER_IMAGE = 5000L
     }
@@ -278,10 +284,37 @@ class ComposeForegroundService : BaseForegroundService() {
     private fun startProgressPolling(): Job {
         return coroutineScope.launch {
             try {
+                // 🔴 Media3 1.4.1 的 transformer.getProgress() 在部分视频上会提前停在 ~60%
+                // （issue #1804，1.1.1/1.2.1 正常），直到 onCompleted 才跳 100%。表现是进度条
+                // 卡住"像死了"几分钟，最后突然完成。这里加平滑回退：真实进度停滞超过
+                // STALL_THRESHOLD_MS 后，按停滞时长把显示值缓慢推向 SMOOTHED_PROGRESS_CAP
+                // （永不越过真实值、永不到 100，完成仍由 onCompleted 置 100）。真实进度一旦
+                // 恢复更高值则以真实为准。
+                var displayProgress = 0
+                var lastRealProgress = 0
+                var stallStartMs = 0L
                 while (media3ComposeDataSource.isComposing()) {
-                    val p = media3ComposeDataSource.getComposeProgress().value
-                    if (p != currentProgress) {
-                        currentProgress = p
+                    val real = media3ComposeDataSource.getComposeProgress().value
+                    val now = SystemClock.elapsedRealtime()
+                    if (real != lastRealProgress) {
+                        lastRealProgress = real
+                        stallStartMs = 0L
+                    } else if (real < SMOOTHED_PROGRESS_CAP && stallStartMs == 0L) {
+                        stallStartMs = now
+                    }
+
+                    displayProgress = if (stallStartMs != 0L) {
+                        val stalledFor = now - stallStartMs
+                        if (stalledFor > STALL_THRESHOLD_MS) {
+                            // 停滞越久越接近上限，但封顶在 SMOOTHED_PROGRESS_CAP
+                            val smoothed = (real + (SMOOTHED_PROGRESS_CAP - real) *
+                                (stalledFor - STALL_THRESHOLD_MS).toFloat() / SMOOTHED_RAMP_MS).toInt()
+                            maxOf(real, smoothed.coerceAtMost(SMOOTHED_PROGRESS_CAP))
+                        } else real
+                    } else real
+
+                    if (displayProgress != currentProgress) {
+                        currentProgress = displayProgress
                         updateNotification(createNotification())
                     }
                     delay(500)
