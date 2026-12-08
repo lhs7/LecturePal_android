@@ -1,0 +1,121 @@
+<div align="center">
+
+<img src="APP%20ICON.png" width="120" alt="LecturePal logo" />
+
+# LecturePal
+
+**把一堂课,录成一份带字幕的复习视频。**
+
+录课 · 离线转写 · AI 总结 · 合成字幕视频,一站式完成。
+
+[![Platform](https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white)](#)
+[![minSdk](https://img.shields.io/badge/minSdk-29-blue)](#)
+[![targetSdk](https://img.shields.io/badge/targetSdk-35-blue)](#)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white)](#)
+[![Compose](https://img.shields.io/badge/Jetpack%20Compose-BOM%202024.09-4285F4?logo=jetpackcompose&logoColor=white)](#)
+
+</div>
+
+---
+
+## ✨ 它解决什么问题
+
+上课时你忙着听讲和记笔记,很难同时把 PPT 拍全、把老师讲的记下。LecturePal 把这件事自动化:
+
+> 打开 App 点录制 → 它在后台**同步录音频 + 定时抓拍 PPT** → 课后**离线**把语音转成字幕 → 可选让 AI 生成摘要 → 最后**把字幕烧录进视频**,产出一份图文对照的复习视频。
+
+全程**离线转写**,录音不上传云端;AI 摘要是可选项,key 存在本地加密存储里。
+
+## 🚀 核心特性
+
+| | 特性 | 说明 |
+|---|---|---|
+| 🎙️ | **同步录制** | 音频(AAC)+ 定时 PPT 抓拍(CameraX)并行,悬浮停止按钮随时可控 |
+| 🔌 | **完全离线转写** | Vosk 中文模型本地识别,**录音不出设备** |
+| 🧠 | **AI 摘要(可选)** | OpenAI / Claude / Gemini 三家,API Key 本地加密存储 |
+| 🎬 | **字幕视频合成** | Media3 Transformer 把字幕烧录进成片,导出 MP4 |
+| 🖼️ | **PPT 纠偏** | OpenCV 透视校正,斜拍的 PPT 自动拉正 |
+| 🔄 | **断点恢复** | 冷启动自动重启中断的转写任务,失败可降级不崩整条链路 |
+
+## 🛠️ 技术栈
+
+- **语言 / UI:** Kotlin 2.2 · Jetpack Compose · Material 3(自定义「学院笔记本」主题)
+- **架构:** Clean Architecture(domain / data / feature)· MVVM · 单 Activity
+- **DI / 异步:** Hilt 2.58 · Coroutines + Flow
+- **数据:** Room 2.7 · DataStore · EncryptedSharedPreferences
+- **媒体:** Media3 / Transformer 1.4 · CameraX · MediaCodec
+- **AI:** OpenAI / Claude / Gemini REST · Vosk 离线 ASR · OpenCV 4.13
+
+## 🏗️ 录制到成片的流水线
+
+```
+录制            处理(WorkManager)            合成
+─────          ──────────────────          ─────
+音频 ──┐                        ┌── 转写(Vosk)
+       ├─→ LectureSession ──→   ├─ 生成字幕(SRT/VTT)
+PPT ──┘        Manager          ├─ AI 摘要(可选)
+                                └── 合成字幕视频(Media3)
+```
+
+停止录制后进 `LectureProcessingWorker` 逐级处理,**每一步都可降级**——比如没配 AI Key 就跳过摘要,不影响出片。
+
+## 📦 构建与运行
+
+**前置:下载 Vosk 模型**(离线转写模型不入库,首次构建前必须下载):
+
+```bash
+scripts/download_vosk_model.bat
+# 模型会放到 app/src/main/assets/vosk-model-small-cn-0.22
+```
+
+然后标准 Gradle 构建:
+
+```bash
+./gradlew :app:assembleDebug     # Debug APK
+./gradlew :app:bundleRelease     # AAB(发布首选,按 ABI 拆分)
+./gradlew test                   # JVM 单元测试
+```
+
+> 💡 **APK 体积:** Debug APK ~253MB(含 7 个 ABI 的 `.so`)。正式分发请用 `bundleRelease`,bundletool 会按设备下发对应 ABI,**实机安装约 40MB**。
+
+**首次录制需要:**
+1. 授予麦克风 / 相机权限
+2. 在「设置 → 显示在其他应用上层」开启悬浮窗权限(用于录制悬浮停止按钮)
+
+## 📁 项目结构
+
+```
+app/src/main/java/com/lecturepal/app/
+├── core/          # 通用基础:加密存储、日志、结果封装、前台服务基类
+├── data/
+│   ├── ai/        # 三家 AI Provider 实现
+│   ├── local/     # Room、Vosk、CameraX、Media3 数据源
+│   ├── manager/   # LectureSessionManager(录制状态机编排)
+│   ├── repository/# 仓库实现
+│   └── service/   # 前台服务、悬浮窗服务
+├── domain/        # 用例(UseCase)、模型、仓库接口 —— 纯 Kotlin
+└── feature/ui/    # Compose 界面:首页 / 录制 / 回放 / 分析 / 设置
+```
+
+## 🗺️ 路线图
+
+- [x] 录制 + 离线转写 + 字幕生成
+- [x] 三家 AI Provider 接入
+- [x] Media3 字幕视频合成
+- [ ] 真机全链路回归测试
+- [ ] 依赖升级(Media3 1.5 / Room 2.8)
+- [ ] 多语言界面
+
+完整优化清单见 [OPTIMIZATION_TODO.md](OPTIMIZATION_TODO.md)。
+
+## 📄 许可证
+
+本项目暂未设置开源许可证,保留所有权利。如需使用请先联系作者。
+
+---
+
+<div align="center">
+
+**LecturePal** — 让每一堂课都留下可回看的痕迹。
+
+</div>
