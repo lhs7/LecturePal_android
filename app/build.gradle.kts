@@ -72,6 +72,16 @@ android {
         // 纯 Compose 项目，无 res/layout 目录，不需要 viewBinding
     }
 
+    testOptions {
+        unitTests {
+            // 🔴 JVM 单测里 android.util.Log / Uri 等 framework 方法默认未 mock 会直接抛
+            // "not mocked"，导致任何带 Log 的 catch 分支都没法测（LectureManageUseCase.
+            // deleteSession 的 catch 里就有 Log.e）。isReturnDefaultValues 让未 mock 的
+            // framework 方法返回默认值（Log.e 返回 0）而非抛异常。标准做法。
+            isReturnDefaultValues = true
+        }
+    }
+
     // Kotlin 2.x 起 Compose 编译器版本由 kotlin-compose-compiler 插件接管，
     // 在此显式指定（原先锁的 1.5.12 对应 Kotlin 1.9.23）会与编译器版本矩阵冲突。
 
