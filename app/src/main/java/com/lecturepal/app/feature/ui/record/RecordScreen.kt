@@ -32,6 +32,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -283,12 +284,22 @@ fun RecordScreen(
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            FloatingActionButton(onClick = onRecordingComplete) {
+                            // 用标准 Button 而非 FAB——FAB 是圆形单图标容器，塞文字语义不对、
+                            // 宽度无约束，视觉上像补丁；这里和 Home 页按钮风格统一。
+                            Button(
+                                onClick = onRecordingComplete,
+                                shape = RoundedCornerShape(24.dp),
+                                modifier = Modifier.width(120.dp)
+                            ) {
                                 Text("确定")
                             }
-                            FloatingActionButton(onClick = {
-                                viewModel.resetToIdle()
-                            }) {
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.resetToIdle()
+                                },
+                                shape = RoundedCornerShape(24.dp),
+                                modifier = Modifier.width(120.dp)
+                            ) {
                                 Text("新建录制")
                             }
                         }
@@ -308,7 +319,11 @@ fun RecordScreen(
                             fontSize = 18.sp,
                             color = MaterialTheme.colorScheme.error
                         )
-                        FloatingActionButton(onClick = onBack) {
+                        OutlinedButton(
+                            onClick = onBack,
+                            shape = RoundedCornerShape(24.dp),
+                            modifier = Modifier.width(120.dp)
+                        ) {
                             Text("返回")
                         }
                     }
@@ -337,10 +352,18 @@ fun RecordScreen(
                             modifier = Modifier.padding(top = 24.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            FloatingActionButton(onClick = requestRecordingPermissions) {
+                            Button(
+                                onClick = requestRecordingPermissions,
+                                shape = RoundedCornerShape(24.dp),
+                                modifier = Modifier.width(160.dp)
+                            ) {
                                 Text("重试")
                             }
-                            FloatingActionButton(onClick = onBack) {
+                            OutlinedButton(
+                                onClick = onBack,
+                                shape = RoundedCornerShape(24.dp),
+                                modifier = Modifier.width(160.dp)
+                            ) {
                                 Text("返回")
                             }
                         }

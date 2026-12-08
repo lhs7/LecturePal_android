@@ -58,13 +58,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.lecturepal.app.data.local.PerspectiveCorrector
 import java.io.File
 
@@ -169,41 +170,24 @@ fun PlaybackScreen(
                     }
                 }
                 PlaybackViewModel.UiState.Rebuilding -> {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        Column(
-                            modifier = Modifier.align(Alignment.Center),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            CircularProgressIndicator()
-                            Text("重新生成字幕与摘要中...", fontSize = 18.sp)
-                            Text("进度: ${rebuildProgress}%", fontSize = 16.sp)
-                        }
-                    }
+                    // 已知百分比 → determinate 线性进度，比"转圈 + 文字%"更直观
+                    ProcessingState("重新生成字幕与摘要中...", rebuildProgress)
                 }
                 PlaybackViewModel.UiState.SliceAudio,
                 PlaybackViewModel.UiState.GenerateSubtitles,
                 PlaybackViewModel.UiState.CorrectImages,
                 PlaybackViewModel.UiState.Composing -> {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        Column(
-                            modifier = Modifier.align(Alignment.Center),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            CircularProgressIndicator()
-                            Text(
-                                when (uiState) {
-                                    PlaybackViewModel.UiState.SliceAudio -> "音频切片中..."
-                                    PlaybackViewModel.UiState.GenerateSubtitles -> "字幕生成中..."
-                                    PlaybackViewModel.UiState.CorrectImages -> "图片矫正中..."
-                                    PlaybackViewModel.UiState.Composing -> "视频合成中，进度见通知栏..."
-                                    else -> "处理中..."
-                                },
-                                fontSize = 18.sp
-                            )
+                    // 阶段进度未知 → indeterminate 线性进度。这些是长耗时操作，
+                    // 线性条比转圈更能传达"在推进"，减少"卡住了"的错觉。
+                    ProcessingState(
+                        when (uiState) {
+                            PlaybackViewModel.UiState.SliceAudio -> "音频切片中..."
+                            PlaybackViewModel.UiState.GenerateSubtitles -> "字幕生成中..."
+                            PlaybackViewModel.UiState.CorrectImages -> "图片矫正中..."
+                            PlaybackViewModel.UiState.Composing -> "视频合成中，进度见通知栏..."
+                            else -> "处理中..."
                         }
-                    }
+                    )
                 }
                 is PlaybackViewModel.UiState.Failed -> {
                     Box(modifier = Modifier.fillMaxSize()) {
@@ -543,12 +527,19 @@ fun ImagesTab(images: List<com.lecturepal.app.domain.model.CaptureImage>, viewMo
                             // 的 Uri 不匹配任何 fetcher（FileUriFetcher 只认 file://），会静默
                             // 加载失败、图片空白——表现为“图片看不了”。传 File 则走 FileUriMapper
                             // 映射成 file:// Uri，正常加载。
+                            // crossfade + 底色占位：弱网/大图加载时不再白块一闪。
+                            // crossfade 需用 ImageRequest.Builder（model 直接传 File 不带过渡）。
+                            // 底色 background 让加载区显示中性灰而非透明，视觉上更稳。
                             AsyncImage(
-                                model = File(imagePath),
+                                model = ImageRequest.Builder(LocalContext.current)
+                                    .data(File(imagePath))
+                                    .crossfade(220)
+                                    .build(),
                                 contentDescription = "抓拍图片",
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(200.dp)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
                                     .clip(RoundedCornerShape(8.dp)),
                                 contentScale = ContentScale.Crop
                             )
@@ -600,6 +591,33 @@ enum class TabType {
     SESSION, SUBTITLES, SLICES, IMAGES
 }
 
+/** 长耗时处理态：线性进度（已知进度用 determinate，未知用 indeterminate）+ 阶段文案。
+ *  [progress] 传 0~100；为 null 表示进度未知，走 indeterminate。 */
+@Composable
+private fun ProcessingState(title: String, progress: Int? = null) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 48.dp)
+    ) {
+        Column(
+            modifier = Modifier.align(Alignment.Center),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            if (progress != null) {
+                LinearProgressIndicator(
+                    progress = { (progress.coerceIn(0, 100)) / 100f },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            Text(title, fontSize = 16.sp)
+        }
+    }
+}
+
 @Composable
 private fun ComponentStatusRow(
     label: String,
@@ -617,9 +635,12 @@ private fun ComponentStatusRow(
             fontWeight = FontWeight.Medium
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
+            // \ud83d\udd34 \u6b64\u524d\u786c\u7f16\u7801 Material \u9ed8\u8ba4\u7eff/\u7ea2(0xFF4CAF50 / 0xFFF44336)\uff0c\u6df1\u8272\u6a21\u5f0f\u4e0b\u4e0e
+            // \u300c\u5b66\u9662\u7b14\u8bb0\u672c\u300d\u6696\u8c03\u8272\u677f\u6253\u67b6\uff0c\u4e5f\u8fdd\u53cd CLAUDE.md\u300c\u4e0d\u8981\u786c\u7f16\u7801 hex\u300d\u3002
+            // \u6210\u529f\u7528 tertiary(Sage \u7eff\uff0c\u8bed\u4e49\u5373"\u901a\u8fc7")\u3001\u5931\u8d25\u7528 error\uff0c\u5168\u90e8\u8d70\u8bed\u4e49\u8272\u3002
             Text(
                 if (success) "\u2713" else "\u2715",
-                color = if (success) Color(0xFF4CAF50) else Color(0xFFF44336),
+                color = if (success) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold
             )
@@ -627,7 +648,7 @@ private fun ComponentStatusRow(
             Text(
                 detail,
                 fontSize = 13.sp,
-                color = if (success) Color(0xFF4CAF50) else MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (success) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

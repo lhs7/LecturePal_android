@@ -1,5 +1,10 @@
 package com.lecturepal.app.feature.ui.navigation
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -21,9 +26,26 @@ fun AppNavigation(
 ) {
     val navController = rememberNavController()
 
+    // 页面转场：柔和 fade + 短横移，贴合「学院笔记本」的纸感，不做夸张缩放。
+    // 进入（前进）：新页从右侧轻推入 + 淡入；离开：淡出即可（不必横移，避免两页都动显得晃）。
+    // 返回（pop）：新页从左侧轻推入 + 淡入；退出页向右滑出 + 淡出。
+    // 时长压在 220~260ms，短到不拖沓、长到能感知方向。2.7.7 即支持这四个参数，
+    // 无需升级 navigation-compose（预测性返回的默认 crossfade 要 2.8.0+，但自定义转场现在就能用）。
     NavHost(
         navController = navController,
-        startDestination = "home"
+        startDestination = "home",
+        enterTransition = {
+            fadeIn(tween(260)) + slideInHorizontally(tween(260)) { it / 6 }
+        },
+        exitTransition = {
+            fadeOut(tween(200))
+        },
+        popEnterTransition = {
+            fadeIn(tween(260)) + slideInHorizontally(tween(260)) { -it / 6 }
+        },
+        popExitTransition = {
+            fadeOut(tween(200)) + slideOutHorizontally(tween(220)) { it / 6 }
+        }
     ) {
         composable("home") {
             HomeScreen(
