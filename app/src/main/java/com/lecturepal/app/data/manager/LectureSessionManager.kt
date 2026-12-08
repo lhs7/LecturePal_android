@@ -28,6 +28,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -260,8 +261,24 @@ class LectureSessionManager @Inject constructor(
     // ---- 停止录制 (幂等) ----
 
     suspend fun stopRecording(): LectureSession {
-        return sessionMutex.withLock {
-            if (isStopping.get() || _sessionState.value == SessionState.STOPPING_CAPTURE ||
+        // 🔴 整个停止序列必须 NonCancellable。stopRecording 跑在 RecordViewModel 的
+        // viewModelScope 里；点停止后 UI 导航离开录制页 → viewModelScope.cancel() →
+        // 会把还在收尾的协程一并取消。真机复现：音频停了(AUDIO_FINALIZED)后直接抛
+        // JobCancellationException，VIDEO_STOP_REQUESTED 从未打印 → stopVideoRecording()
+        // 不执行 → CameraX 录像以 ERROR_SOURCE_INACTIVE 收尾、视频 0 字节损坏。
+        // NonCancellable 保证一旦开始停止就跑完(音频+视频+相机释放)，不受 scope 取消影响。
+        return withContext(NonCancellable) {
+            sessionMutex.withLock { stopRecordingLocked() }
+        }
+    }
+
+    /**
+     * 停止序列本体（调用方 stopRecording 已持有 sessionMutex）。拆成独立函数是为了让
+     * 内部 return 走普通函数返回——withContext 非 inline，若把函数体留在 withLock
+     * lambda 里，return 无法穿越 withContext 边界（编译报 "'return' is prohibited here"）。
+     */
+    private suspend fun stopRecordingLocked(): LectureSession {
+        if (isStopping.get() || _sessionState.value == SessionState.STOPPING_CAPTURE ||
                 _sessionState.value == SessionState.STOPPING_VIDEO ||
                 _sessionState.value == SessionState.STOPPING_AUDIO ||
                 _sessionState.value == SessionState.FINALIZING_MEDIA) {
@@ -400,7 +417,6 @@ class LectureSessionManager @Inject constructor(
             LogTrack.lectureI(currentLectureId, "LIFECYCLE", "oldState=FINALIZING_MEDIA newState=IDLE sessionId=$currentLectureId generation=$sessionGeneration")
             LogTrack.lectureI(currentLectureId, "SESSION_READY_FOR_NEXT", "sessionId=$currentLectureId generation=$sessionGeneration")
             return session
-        }
     }
 
     // ---- PPT 拍照 ----

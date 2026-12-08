@@ -206,9 +206,13 @@ class VoskSubtitleDataSource @Inject constructor(
                                 // partial 兜底：拿当前进行中的文本，按稳定度/超长切段
                                 val partialJson = recognizer?.partialResult ?: ""
                                 val partialText = parsePartialText(partialJson)
-                                if (partialText != lastPartialText) {
+                                // 🔴 只用非空 partial 更新状态。讲话结束/停顿时 Vosk 会把 partial
+                                // 重置成空，若照搬 `lastPartialText = partialText` 会把还没提交的
+                                // pending 文本清空，收尾 flush 就丢字幕（真机复现：整段讲话最后
+                                // partial 归零 → cueCount=0）。空 partial 不覆盖 pending。
+                                if (partialText.isNotEmpty() && partialText != lastPartialText) {
                                     lastPartialChangeMs = cumulativeTimeMs
-                                    if (lastPartialText.isEmpty() && partialText.isNotEmpty() && pendingStartMs < 0L) {
+                                    if (lastPartialText.isEmpty() && pendingStartMs < 0L) {
                                         pendingStartMs = cumulativeTimeMs
                                     }
                                     lastPartialText = partialText

@@ -260,6 +260,12 @@ class Media3ComposeDataSource @Inject constructor(
                         .build()
                     val editedImageItem = EditedMediaItem.Builder(imageItem)
                         .setDurationUs(input.durationUs)
+                        // 🔴 ImageAssetLoader 构造器有两个 checkState(1.4.1 源码)：
+                        //   checkState(durationUs != TIME_UNSET)  ← 上次已修
+                        //   checkState(frameRate != RATE_UNSET_INT) ← 这个漏了，第 106 行崩这里
+                        // 图片输入必须显式设帧率，否则 frameRate==RATE_UNSET_INT 抛
+                        // IllegalStateException（真机复现：ImageAssetLoader.<init>:106）。
+                        .setFrameRate(30)
                         .setEffects(fitEffects)
                         .build()
                     videoEditedItems.add(editedImageItem)
