@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 启动图标背景层颜色：取自鸿蒙版图标边缘的蓝灰渐变均值(#7C9AB8)。
+     前景层(drawable-{m..xxx}dpi/ic_launcher_foreground.png)是鸿蒙迁移来的完整图标，
+     已按 adaptive icon 安全区缩放(留 ~15% 边距)，背景层只在遮罩外露一点，
+     用与图标边缘协调的纯色即可无缝过渡。 -->
+<resources>
+    <color name="ic_launcher_background">#7C9AB8</color>
+</resources>
