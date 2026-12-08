@@ -247,9 +247,16 @@ class Media3ComposeDataSource @Inject constructor(
                 is MediaInput.Image -> {
                     val imagePath = input.uri.path ?: input.uri.toString()
                     val imageMimeType = getImageMimeType(imagePath)
+                    // 🔴 图片输入的时长必须设在 MediaItem 上(setImageDurationMs)，
+                    // 只在 EditedMediaItem.setDurationUs 设是不够的——Media3 1.4.1 的
+                    // ImageAssetLoader 构造时从 MediaItem 读 imageDurationMs，读不到会
+                    // checkState 失败抛 IllegalStateException（真机已复现：
+                    // ImageAssetLoader.<init> → VIDEO_FINALIZE_ERROR error=4）。
+                    // setImageDurationMs 要求毫秒且 > 0。
                     val imageItem = MediaItem.Builder()
                         .setUri(input.uri)
                         .setMimeType(imageMimeType)
+                        .setImageDurationMs(input.durationUs / 1000)
                         .build()
                     val editedImageItem = EditedMediaItem.Builder(imageItem)
                         .setDurationUs(input.durationUs)
