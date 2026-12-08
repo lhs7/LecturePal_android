@@ -67,7 +67,11 @@
   - ViewModel 层:Turbine + flow test 验证状态流转
   - 工具:MockK + Turbine + JUnit4
 - **工作量:** 大(每周持续投入)
-- **状态:** 🔧 起步(2026-12-08):加了 `mockk` + `kotlinx-coroutines-test` 依赖;写 `AiAnalysisUseCaseTest` 8 个用例全绿,锁定 provider 选择逻辑(未实现 provider 不误映射、getActiveProviderType 优先级/回退)。下一步可扩展到 Repository / ViewModel 层。
+- **状态:** 🔧 高价值部分已覆盖(2026-12-08):加 `mockk` + `kotlinx-coroutines-test` 依赖 + `unitTests.isReturnDefaultValues=true`。三个测试类 21 用例全绿:
+  - `AiAnalysisUseCaseTest`(8):provider 选择逻辑(未实现 provider 不误映射、getActiveProviderType 优先级/回退)——CLAUDE.md 记录的历史 bug 区
+  - `LectureManageUseCaseTest`(8):404 映射、updateSessionTitle、列表 null 降级、删除异常→500
+  - `LocalAiSummaryUseCaseTest`(4):SRT 导出(时间格式 HH:MM:SS,mmm、排序、序号、跨小时进位)
+  - **剩余(边际价值低,暂缓):** AudioSlice/AudioTrim/CapturePpt 多为 MediaCodec/相机 IO 透传,单测只能验证 try/catch 包装,建议留给 instrumented test。下一优先:ViewModel 层(Turbine flow test)或 Repository 层。
 
 ### 6. 升级依赖到最新稳定版
 - **问题:** 部分依赖偏旧(Compose BOM 2024.09.00、Room 2.7.0 等)
