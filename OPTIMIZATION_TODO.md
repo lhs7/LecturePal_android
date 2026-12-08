@@ -67,7 +67,7 @@
   - ViewModel 层:Turbine + flow test 验证状态流转
   - 工具:MockK + Turbine + JUnit4
 - **工作量:** 大(每周持续投入)
-- **状态:** ⬜
+- **状态:** 🔧 起步(2026-12-08):加了 `mockk` + `kotlinx-coroutines-test` 依赖;写 `AiAnalysisUseCaseTest` 8 个用例全绿,锁定 provider 选择逻辑(未实现 provider 不误映射、getActiveProviderType 优先级/回退)。下一步可扩展到 Repository / ViewModel 层。
 
 ### 6. 升级依赖到最新稳定版
 - **问题:** 部分依赖偏旧(Compose BOM 2024.09.00、Room 2.7.0 等)

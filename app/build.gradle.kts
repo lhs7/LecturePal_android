@@ -152,6 +152,11 @@ dependencies {
     ksp(libs.androidx.room.compiler)
 
     testImplementation(libs.junit)
+    // 单元测试：mockk（可 mock final class，Hilt 注入的具体 Provider 类用得上）
+    // + coroutines-test（suspend 方法 / runTest）。逐步给核心业务逻辑补测试，
+    // 优先锁定有历史 bug 的分支（如 AI Provider 选择）。
+    testImplementation(libs.mockk)
+    testImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)
