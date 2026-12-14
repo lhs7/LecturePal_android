@@ -17,9 +17,9 @@ import com.lecturepal.app.data.local.Media3ComposeDataSource
 import com.lecturepal.app.data.local.PerspectiveCorrector
 import com.lecturepal.app.data.local.PptCorrectionProcessor
 import com.lecturepal.app.data.local.ScopedStorageDataSource
-import com.lecturepal.app.data.local.SubtitleGenerator
 import com.lecturepal.app.data.local.TimelineManager
-import com.lecturepal.app.data.local.VoskSubtitleDataSource
+import com.lecturepal.app.data.local.SherpaSubtitleDataSource
+import com.lecturepal.service.SherpaModelManager
 import com.lecturepal.app.data.manager.LectureSessionManager
 import com.lecturepal.app.data.repository.AudioRecordRepoImpl
 import com.lecturepal.app.data.repository.AudioSliceRepoImpl
@@ -116,11 +116,11 @@ object AppGlobalModule {
 
     @Provides
     @Singleton
-    fun provideVoskSubtitleDataSource(
+    fun provideSherpaSubtitleDataSource(
         @ApplicationContext context: Context,
-        scopedStorageDataSource: ScopedStorageDataSource
-    ): VoskSubtitleDataSource {
-        return VoskSubtitleDataSource(context, scopedStorageDataSource)
+        sherpaModelManager: SherpaModelManager
+    ): SherpaSubtitleDataSource {
+        return SherpaSubtitleDataSource(context, sherpaModelManager)
     }
 
     @Provides
@@ -226,12 +226,6 @@ object AppGlobalModule {
             context, cameraXDataSource, audioRecordRepo,
             captureImageRepo, lectureRepo, timelineManager
         )
-    }
-
-    @Provides
-    @Singleton
-    fun provideSubtitleGenerator(@ApplicationContext context: Context): SubtitleGenerator {
-        return SubtitleGenerator(context)
     }
 
     @Provides

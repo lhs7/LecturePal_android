@@ -288,85 +288,110 @@ class AudioRecordDataSource @Inject constructor(
 
                 if (bytesRead > 0) {
                     try {
-                        val inputBufferIndex = codec.dequeueInputBuffer(10000)
-                        if (inputBufferIndex >= 0) {
-                            val inputBuffer = codec.getInputBuffer(inputBufferIndex)
-                            if (inputBuffer != null) {
-                                val availableCapacity = inputBuffer.remaining()
-                                val bytesToPut = bytesRead.coerceAtMost(availableCapacity)
-                                inputBuffer.clear()
-                                inputBuffer.put(pcmBuffer, 0, bytesToPut)
-                                presentationTimeUs += (bytesToPut * 1000000L) / (SAMPLE_RATE * 2)
-                                recordingOffsetUs.set(presentationTimeUs)
-                                codec.queueInputBuffer(inputBufferIndex, 0, bytesToPut, presentationTimeUs, 0)
-
-                                if (bytesRead > bytesToPut) {
-                                    for (offset in bytesToPut until bytesRead step availableCapacity) {
-                                        val remaining = bytesRead - offset
-                                        val chunkSize = remaining.coerceAtMost(availableCapacity)
-                                        val nextBufferIndex = codec.dequeueInputBuffer(10000)
-                                        if (nextBufferIndex >= 0) {
-                                            val nextBuffer = codec.getInputBuffer(nextBufferIndex)
-                                            nextBuffer?.clear()
-                                            nextBuffer?.put(pcmBuffer, offset, chunkSize)
-                                            presentationTimeUs += (chunkSize * 1000000L) / (SAMPLE_RATE * 2)
-                                            recordingOffsetUs.set(presentationTimeUs)
-                                            codec.queueInputBuffer(nextBufferIndex, 0, chunkSize, presentationTimeUs, 0)
-                                        }
-                                    }
-                                }
+                        // 分段入队，直到本次读出的 PCM 全部交给编码器。
+                        // 🔴 dequeueInputBuffer 超时返回 <0 时绝不能跳过——已读出的
+                        // PCM 静默丢弃会造成音频空洞（此前即如此）。超时说明编码器
+                        // 输入缓冲耗尽，先排空输出腾位置再重试；限重试防编码器卡死。
+                        var offset = 0
+                        var retries = 0
+                        while (offset < bytesRead && retries < 200) {
+                            val inputBufferIndex = codec.dequeueInputBuffer(10000)
+                            if (inputBufferIndex < 0) {
+                                retries++
+                                drainEncoderOutput(codec, muxer, bufferInfo)
+                                continue
                             }
+                            retries = 0
+                            val inputBuffer = codec.getInputBuffer(inputBufferIndex) ?: continue
+                            val chunkSize = (bytesRead - offset).coerceAtMost(inputBuffer.remaining())
+                            inputBuffer.clear()
+                            inputBuffer.put(pcmBuffer, offset, chunkSize)
+                            presentationTimeUs += (chunkSize * 1000000L) / (SAMPLE_RATE * 2)
+                            recordingOffsetUs.set(presentationTimeUs)
+                            codec.queueInputBuffer(inputBufferIndex, 0, chunkSize, presentationTimeUs, 0)
+                            offset += chunkSize
                         }
                     } catch (e: IllegalStateException) {
                         break
                     }
                 }
 
-                try {
-                    var outputBufferIndex = codec.dequeueOutputBuffer(bufferInfo, 10000)
-                    while (outputBufferIndex >= 0) {
+                drainEncoderOutput(codec, muxer, bufferInfo)
+            }
+
+            // Drain 残余输出。
+            // 🔴 ByteBuffer 输入的编码器必须用「空输入缓冲 + BUFFER_FLAG_END_OF_STREAM」
+            // 标记流结束；signalEndOfInputStream() 只对 Surface 输入合法，用在这里必抛
+            // IllegalStateException 并被静默吞掉 → drain 从未执行，录音末尾残留在
+            // 编码器里的 AAC 帧丢失（结尾被截）。勿回退。
+            try {
+                val eosIndex = codec.dequeueInputBuffer(10000)
+                val eosQueued = eosIndex >= 0
+                if (eosQueued) {
+                    codec.queueInputBuffer(eosIndex, 0, 0, presentationTimeUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                }
+                var tryAgainCount = 0
+                while (true) {
+                    val outputBufferIndex = codec.dequeueOutputBuffer(bufferInfo, 30000)
+                    if (outputBufferIndex >= 0) {
                         val outputBuffer = codec.getOutputBuffer(outputBufferIndex)
-                        if (!muxerStarted) {
-                            audioTrackIndex = muxer.addTrack(codec.outputFormat)
-                            muxer.start()
-                            muxerStarted = true
-                        }
-                        if (bufferInfo.size > 0 && outputBuffer != null) {
-                            if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
-                                codec.releaseOutputBuffer(outputBufferIndex, false)
-                                outputBufferIndex = codec.dequeueOutputBuffer(bufferInfo, 0)
-                                continue
+                        val isConfig = bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
+                        if (bufferInfo.size > 0 && outputBuffer != null && !isConfig) {
+                            if (!muxerStarted) {
+                                audioTrackIndex = muxer.addTrack(codec.outputFormat)
+                                muxer.start()
+                                muxerStarted = true
                             }
                             muxer.writeSampleData(audioTrackIndex, outputBuffer, bufferInfo)
                         }
                         codec.releaseOutputBuffer(outputBufferIndex, false)
-                        outputBufferIndex = codec.dequeueOutputBuffer(bufferInfo, 0)
+                        if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+                    } else if (outputBufferIndex == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                        // EOS 未入队 → 残余输出已排空，立即退出；
+                        // EOS 已入队 → 编码器收尾可能要几百 ms，30ms（注意超时单位是 µs）
+                        // 无输出不算完，限重试约 2s 防编码器卡死。
+                        if (!eosQueued || ++tryAgainCount > 66) break
                     }
-                } catch (e: IllegalStateException) {
-                    break
-                }
-            }
-
-            // Drain remaining output
-            try {
-                codec.signalEndOfInputStream()
-                var outputBufferIndex = codec.dequeueOutputBuffer(bufferInfo, 30000)
-                while (outputBufferIndex >= 0) {
-                    val outputBuffer = codec.getOutputBuffer(outputBufferIndex)
-                    if (!muxerStarted) {
-                        audioTrackIndex = muxer.addTrack(codec.outputFormat)
-                        muxer.start()
-                        muxerStarted = true
-                    }
-                    if (bufferInfo.size > 0 && outputBuffer != null) {
-                        muxer.writeSampleData(audioTrackIndex, outputBuffer, bufferInfo)
-                    }
-                    codec.releaseOutputBuffer(outputBufferIndex, false)
-                    outputBufferIndex = codec.dequeueOutputBuffer(bufferInfo, 0)
+                    // INFO_OUTPUT_FORMAT_CHANGED 等：继续轮询
                 }
             } catch (e: IllegalStateException) { }
         } catch (e: Exception) {
             android.util.Log.e(TAG, "AUDIO_ENCODE_ERROR: ${e.message}", e)
+        }
+    }
+
+    /**
+     * 排空编码器当前可用的输出并写入 Muxer（不阻塞到 EOS）。
+     * 供录制主循环与输入缓冲耗尽时的腾位重试共用。
+     */
+    private fun drainEncoderOutput(
+        codec: MediaCodec,
+        muxer: MediaMuxer,
+        bufferInfo: MediaCodec.BufferInfo
+    ) {
+        try {
+            var outputBufferIndex = codec.dequeueOutputBuffer(bufferInfo, 10000)
+            while (outputBufferIndex >= 0) {
+                val outputBuffer = codec.getOutputBuffer(outputBufferIndex)
+                if (!muxerStarted) {
+                    audioTrackIndex = muxer.addTrack(codec.outputFormat)
+                    muxer.start()
+                    muxerStarted = true
+                }
+                if (bufferInfo.size > 0 && outputBuffer != null) {
+                    if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
+                        codec.releaseOutputBuffer(outputBufferIndex, false)
+                        outputBufferIndex = codec.dequeueOutputBuffer(bufferInfo, 0)
+                        continue
+                    }
+                    muxer.writeSampleData(audioTrackIndex, outputBuffer, bufferInfo)
+                }
+                codec.releaseOutputBuffer(outputBufferIndex, false)
+                outputBufferIndex = codec.dequeueOutputBuffer(bufferInfo, 0)
+            }
+        } catch (e: IllegalStateException) {
+            // 编码器已停止/出错：吞掉，由下一轮 dequeueInputBuffer 的异常或外层 break 收尾
+            android.util.Log.w(TAG, "AUDIO_DRAIN_CODEC_ERROR: ${e.message}")
         }
     }
 

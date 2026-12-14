@@ -328,9 +328,18 @@ class ComposeForegroundService : BaseForegroundService() {
     private fun cancelCompose() {
         LogTrack.d("Canceling video composition", currentLectureId, "COMPOSE_CANCEL")
         coroutineScope.launch {
+            // 🔴 先完成取消再 stopSelf：此前 launch 后立刻 stopSelf，onDestroy 的
+            // cancelChildren 会把这条取消协程一并杀掉，transformer.cancel() 可能
+            // 从未执行，导出成孤儿（半成品残留、进度停更）。
             media3ComposeDataSource.cancelCompose()
+            // 等合成协程收尾（onError → 删半成品文件），最多 5s，再停服务
+            var waitedMs = 0L
+            while (media3ComposeDataSource.isComposing() && waitedMs < 5000) {
+                delay(100)
+                waitedMs += 100
+            }
+            stopSelf()
         }
-        stopSelf()
     }
 
     private fun notifyFailed(message: String) {
@@ -368,8 +377,13 @@ class ComposeForegroundService : BaseForegroundService() {
     }
 
     override fun onDestroy() {
+        // 🔴 兜底取消正在跑的 Transformer，防止服务被系统销毁/异常停止后导出成孤儿。
+        // 必须走主线程同步入口（onDestroy 就在主线程，满足 Transformer 线程约束）；
+        // 仅靠下面 cancelChildren → suspendCancellableCoroutine 的 invokeOnCancellation
+        // 会在任意线程调 transformer.cancel()，不可靠。两道兜底都保留。
+        media3ComposeDataSource.cancelComposeOnMainThread()
+        coroutineScope.coroutineContext[Job]?.cancelChildren()
         super.onDestroy()
         LogTrack.d("ComposeForegroundService destroyed", currentLectureId, "COMPOSE_DESTROY")
-        coroutineScope.coroutineContext[Job]?.cancelChildren()
     }
 }

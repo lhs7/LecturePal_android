@@ -1,7 +1,7 @@
 package com.lecturepal.app.domain.usecase
 
 import com.lecturepal.app.core.Result
-import com.lecturepal.app.data.local.VoskSubtitleDataSource
+import com.lecturepal.app.data.local.SherpaSubtitleDataSource
 import com.lecturepal.app.domain.model.Subtitle
 import com.lecturepal.app.domain.repository.ILectureRepo
 import com.lecturepal.app.domain.repository.ISubtitleRepo
@@ -13,7 +13,7 @@ import java.util.UUID
 class LocalAiSummaryUseCase @Inject constructor(
     private val subtitleRepo: ISubtitleRepo,
     private val lectureRepo: ILectureRepo,
-    private val voskSubtitleDataSource: VoskSubtitleDataSource
+    private val sherpaSubtitleDataSource: SherpaSubtitleDataSource
 ) {
 
     suspend fun generateSummary(lectureId: String): Result<String> {
@@ -50,10 +50,10 @@ class LocalAiSummaryUseCase @Inject constructor(
                     return@withContext Result.failure(400, "无音频源可用")
                 }
 
-                val subtitleResults = voskSubtitleDataSource.recognizeAudio(actualAudioPath)
+                val subtitleResults = sherpaSubtitleDataSource.recognizeAudio(actualAudioPath)
 
                 if (subtitleResults.isEmpty()) {
-                    android.util.Log.w("LocalAiSummaryUseCase", "Vosk returned no results, model may not be loaded")
+                    android.util.Log.w("LocalAiSummaryUseCase", "Sherpa returned no results, model may not be loaded")
                     lectureRepo.updateProcessingProgress(lectureId, 40, "SUBTITLE", "未识别到语音内容")
                     return@withContext Result.failure(400, "未识别到语音内容")
                 }
@@ -71,9 +71,12 @@ class LocalAiSummaryUseCase @Inject constructor(
                     )
                 }
 
-                subtitles.forEach { subtitleRepo.saveSubtitle(it) }
+                // 🔴 必须原子替换而非逐条插入：UI 的「重新生成字幕」会再走这条路，
+                // saveSubtitle 逐条 upsert 不删旧行，每点一次整套字幕重复入库。
+                // （Worker 路径早已用 replaceSubtitles，此处曾是漏网之鱼。）
+                subtitleRepo.replaceSubtitles(lectureId, subtitles)
 
-                android.util.Log.d("LocalAiSummaryUseCase", "Generated ${subtitles.size} subtitles using Vosk")
+                android.util.Log.d("LocalAiSummaryUseCase", "Generated ${subtitles.size} subtitles using Sherpa")
 
                 lectureRepo.updateProcessingProgress(lectureId, 40, "SUBTITLE", "字幕生成完成")
 

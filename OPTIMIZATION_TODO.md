@@ -45,12 +45,12 @@
 - **附带观察:** 用户离开录制页 → Activity stop → CameraX 解绑 → PPT 截图停止,音频靠 microphone FGS 继续。这是"录制时需停留页面"的合理行为,若将来要"退到后台仍抓拍 PPT",才需重新评估 camera 类型。
 - **状态:** ✅ 核查完成,确认无需改动
 
-### 4. Vosk 资源释放核查(结论:识别器无泄漏,模型常驻是有意缓存)
+### 4. ASR 资源释放核查(结论:识别器无泄漏,模型常驻是有意缓存) — 2026-12-09 引擎已迁移 Sherpa
 - **初判:** 担心 Model/Recognizer 未释放 → 多次录制后 OOM
 - **核查后(2026-12-08):** 
-  - **Recognizer:** `recognizeAudio` 的 `finally` 块(`VoskSubtitleDataSource.kt:271-276`)每轮都 `recognizer?.close()` + 置 null —— **无泄漏**
-  - **Model:** `VoskSubtitleDataSource` 是 `@Singleton`(`AppGlobalModule.kt:118`),`model` 首次加载后常驻内存(~60MB),`release()`(`:463`)定义了但从未被调用
-- **结论:** 不是 bug。recognizer 每轮正确释放;model 常驻是**有意的缓存取舍**——省去每次转写重载 60MB 的耗时,代价是占用内存直到进程结束。强行在 worker 转写后调 `release()` 会让下次录制重新加载模型(几秒卡顿),属性能回归。
+  - **Recognizer:** `recognizeAudio` 的 `finally` 块每轮都释放 stream/codec/extractor —— **无泄漏**
+  - **Model:** `SherpaModelManager` 是 `@Singleton`,`OnlineRecognizer` 首次加载后常驻内存(~95MB),`release()` 定义了但未被调用
+- **结论:** 不是 bug。stream 每轮正确释放;recognizer 常驻是**有意的缓存取舍**——省去每次转写重载 95MB 的耗时,代价是占用内存直到进程结束。强行在 worker 转写后调 `release()` 会让下次录制重新加载模型(几秒卡顿),属性能回归。
 - **可选优化(非必须):** 若内存敏感(低配机多任务),可在 `LectureProcessingWorker` 转写步骤完成后调 `release()`,用 CPU 时间换内存。默认保持常驻即可。
 - **状态:** ✅ 核查完成,确认无泄漏,保持现状
 
@@ -103,6 +103,147 @@
 
 ---
 
+## 📅 2026-12-14 网络调研新增(Tavily,按建议执行顺序排列)
+
+> 当日环境变化:本机已有 Android SDK(`D:\android_SDK`,platforms 35/37),`assembleDebug`/`testDebugUnitTest` 均可本地跑。
+> Sherpa 模型 4 文件已从 hf-mirror.com 下载入 assets(GitHub 直连超时,镜像可用),编译 ✅、21 单测全绿 ✅。
+
+### 8. Sherpa-ONNX v2.0.3 → 2.0.4(顺手升)
+- **依据:** 2.0.4 发布于 2026-12-09;且 **v2.0.1 起修复"静音音频产生幻觉识别"** —— 录课场景大量静音/翻页间隙,直接相关
+- **方案:** `libs.versions.toml` 改 `sherpaOnnx = "v2.0.4"`(JitPack 坐标带 v 前缀),跑一次 `assembleDebug` + 单测
+- **工作量:** 小(10 分钟 + 构建)
+- **状态:** ⬜
+
+### 9. Media3 1.4.1 → 1.9.x(最新 1.9.3,2026-03)⭐ 核心 pipeline 受益最大
+- **依据:** 
+  - **1.5.0 起 `ImageAssetLoader` 不再抛 `IllegalStateException`,改为 `AssetLoader.onError` 优雅上报** —— 正是 #2 真机踩过的崩溃根因,升级后同类输入问题从"崩溃"降级为"可处理错误"
+  - 1.5.0 起官方**强制** `MediaItem.Builder.setImageDurationMs` —— 我们 #2 的修复方向与官方演进一致,等于提前对齐
+- **风险:** 跨 5 个大版本,Transformer API 有 breaking change;必须真机回归录制→合成全链路(含 #810 H.264+overlay)
+- **工作量:** 中(适配 2-4 小时 + 真机回归)
+- **状态:** ⬜(建议排在 #2 真机实测之后,或合并做)
+
+### 10. security-crypto 已停止维护 → 中期迁 DataStore + Keystore/Tink
+- **依据:** `EncryptedSharedPreferences` 自 1.1.0-alpha07 起 deprecated;**2025-07 发布 1.1.0 稳定版即宣布终止支持,不会再有新版**(当前锁 1.1.0-alpha06 停在废弃前)。官方推荐 DataStore + 直接用 Android Keystore(或 Tink)
+- **现状:** #1 已做 Keystore 崩溃容错,短期不紧迫
+- **方案:** DataStore 做持久化 + Keystore AES/GCM 直接加密(或引 Tink);迁移时需读旧 EncryptedSharedPreferences 数据写入新存储后再删
+- **工作量:** 中(半天)
+- **状态:** ⬜
+
+### 11. CameraX 1.4.0 → 1.6.2(稳定版,2026-08)
+- **依据:** 
+  - 1.5 起 `ImageAnalysis` **支持直接输出 NV21**(`setOutputImageFormat`)—— 喂 OpenCV 透视矫正可省一次 YUV 转换
+  - SessionConfig API 简化绑定;低光增强(教室暗光拍 PPT 有用)
+- **工作量:** 中(API 适配 + 真机验抓拍)
+- **状态:** ⬜
+
+### 12. Room 2.7.0 → 2.8.5 / WorkManager 2.8.1 → 2.12.0
+- **依据:** 
+  - Room 2.8.4 加预编译语句缓存,重复 SQL 提速;2.8.5(2026-09)为 2.x 最新
+  - **Room 3.0 已稳定(2026-07)但换包名 `androidx.room3`、主打 KMP、迁移 API 全变 —— 不建议现在跳**
+  - WorkManager 2.11 修 Android 15+ 网络约束误判(AI 摘要走网络约束时受益);2.12.0(2026-09)最新稳定
+- **注意:** Room 升级必须跑 androidTest 里的 MigrationTestHelper 迁移测试
+- **工作量:** 小-中
+- **状态:** ⬜
+
+### 13. Compose BOM 2024.09 → 2026.x —— ❌ 被 AGP 卡死,暂缓
+- **依据:** Compose 1.12 起要求 **AGP 9.2+ 且 compileSdk 37**;当前 AGP 8.7.3 不满足
+- **结论:** 顺序必须是先 AGP 9.x 迁移,Compose 跟着走;不单独动
+
+### 14. AGP 升级的正确姿势(吸取 2026-12-14 教训)
+- **事件:** AS 弹「AGP 8.7.3 有更新」提示,升级助手一度把构建切到 **AGP 8.13.2** → 立即挂:`InternalProblems` 是 Gradle 9.6 移除的内部 API,AGP 8.x 全系列与 Gradle ≥9.6 不兼容(本机 wrapper 已是 9.9.3)。回退 8.7.3 后编译+单测恢复全绿
+- **结论:** 
+  - **不要点 AS 的 AGP 升级弹窗** —— 它升到的 8.13.x 恰好在不兼容区间
+  - 将来升级路径:AGP 8.7.3 → **9.x**(为 Gradle 9.6+ 设计),作为独立任务规划,带着 #13 Compose 一起
+  - 当前 8.7.3 + Gradle 9.9.3 是已验证可用组合,不动
+- **状态:** ⬜(长期规划项)
+
+---
+
+## 📅 2026-12-14 代码扫描新增(只读代理全库扫描,Top3 已人工复核确认)
+
+### 🔴 高优先级
+
+### 15. 录音结尾 AAC 帧丢失:ByteBuffer 编码器误用 `signalEndOfInputStream()` ✅已复核
+- **位置:** `data/local/AudioRecordDataSource.kt:352`
+- **问题:** `signalEndOfInputStream()` 只对 **Surface 输入**的编码器合法;本类用 ByteBuffer 输入,必抛 `IllegalStateException` 并被 :367 的空 catch 吞掉 → drain 循环从未执行,**录音末尾残留在编码器里的 AAC 帧丢失(结尾被截)**
+- **方案:** 改用 `queueInputBuffer` 送一个带 `BUFFER_FLAG_END_OF_STREAM` 的空输入缓冲,再排空输出
+- **附带:** :291 `dequeueInputBuffer` 超时返回 <0 时已读出的 pcmBuffer 数据被静默丢弃(无重试)→ 偶发音频空洞
+- **状态:** ✅ 完成(2026-12-14:drain 改为空输入缓冲 + `BUFFER_FLAG_END_OF_STREAM`,轮询至 EOS 旗标(限 ~2s 防卡死);输入入队改为「超时→排空输出腾位→重试」分段循环,不再丢 PCM;输出排空提取为 `drainEncoderOutput` 复用。编译+21 单测通过)
+
+### 16. 字幕重复入库:UI 重新生成字幕不删旧行 ✅已复核
+- **位置:** `domain/usecase/LocalAiSummaryUseCase.kt:74`
+- **问题:** `subtitles.forEach { subtitleRepo.saveSubtitle(it) }` 逐条插入、不删旧行、无事务;PlaybackScreen「生成字幕/重新生成字幕与摘要」走这条路,**每点一次整套字幕重复入库**(Worker 路径已用 `replaceSubtitles`,这里漏了)
+- **方案:** 改 `subtitleRepo.replaceSubtitles(lectureId, subtitles)`
+- **状态:** ✅ 完成(2026-12-14:`LocalAiSummaryUseCase` 改用 `replaceSubtitles` 原子替换,编译+单测通过)
+
+### 17. SubtitleGenerator 是把压缩 AAC 当 PCM 喂 ASR 的死代码 ✅已复核
+- **位置:** `data/local/SubtitleGenerator.kt:187-231`(`extractPcm`)
+- **问题:** `MediaExtractor.readSampleData` 读出的是**压缩 AAC 帧**,未经 MediaCodec 解码就写进 ".pcm";:77 `pcmFile.readBytes()` 整文件读进内存(1 小时≈115MB,OOM 风险)再当 16kHz PCM 喂 `acceptWaveform` → 识别必乱码。且临时文件写 **cacheDir**(违反存储不变量)。全项目无调用方(仅 DI provider + `SubtitleGenerateUseCase` 空壳),是带雷死代码
+- **方案:** 删除 `SubtitleGenerator` + `SubtitleGenerateUseCase` + DI provider;或改为复用 `SherpaSubtitleDataSource.recognizeAudio` 的解码流式路径
+- **状态:** ✅ 完成(2026-12-14:已删 `SubtitleGenerator.kt` + `SubtitleGenerateUseCase.kt` + `AppGlobalModule.provideSubtitleGenerator`;全库仅这 3 处引用,编译+单测通过)
+
+### 18. ComposeForegroundService 取消/销毁时 Transformer 成孤儿
+- **位置:** `data/service/ComposeForegroundService.kt:328-334, 370-374`
+- **问题:** `cancelCompose()` 先 launch 取消协程再立即 `stopSelf()`,`onDestroy` 的 `cancelChildren()` 会把取消协程一并杀掉 → 通知栏点「取消」后 Transformer 很可能仍在跑;服务被系统销毁时 `onDestroy` 不调 `media3ComposeDataSource.cancelCompose()`,导出成孤儿(进度停更、DB 不回写、半成品残留)
+- **方案:** `onDestroy` 中同步调 `cancelCompose()`;取消完成后再 `stopSelf()`
+- **状态:** ✅ 完成(2026-12-14:`Media3ComposeDataSource` 新增 `cancelComposeOnMainThread()`(Transformer 有主线程约束,cancelChildren→invokeOnCancellation 路径在任意线程调 cancel 不可靠);Service `onDestroy` 先同步取消再 cancelChildren 双兜底;`cancelCompose()` 改为等取消+半成品清理完(限 5s)再 stopSelf)
+
+### 🟡 中优先级
+
+### 19. 录制通知 1Hz 全量重建 + 重复启动叠加刷新循环
+- **位置:** `data/service/RecordForegroundService.kt:97-107`
+- **问题:** 每次 `onStartCommand` 都起一条自链 `postDelayed` 1Hz 循环,重复启动会叠加多条;每条每秒重建整个 Notification(1 小时 = 3600+ 次)
+- **方案:** Runnable 提成字段做重入守卫;或 `NotificationCompat.setUsesChronometer(true)` 去掉刷新循环
+- **状态:** ⬜
+
+### 20. WakeLock 无超时兜底
+- **位置:** `data/service/RecordForegroundService.kt:53-59`
+- **问题:** `wakeLock.acquire()` 无 timeout,异常路径 `onDestroy` 未执行时 PARTIAL_WAKE_LOCK 只能等进程死才释放
+- **方案:** `acquire(timeoutMs)` 兜底(如 3 小时上限),release 前判 `isHeld`
+- **状态:** ⬜
+
+### 21. RecordScreen 每秒 10 次全树重组
+- **位置:** `feature/ui/record/RecordScreen.kt:74` + `RecordViewModel.kt:406-411`
+- **问题:** `recordedDuration` 每 100ms 更新且在 Screen 顶层 `collectAsState` → 整棵 Compose 树(Scaffold/TopAppBar/控制面板)10Hz 重组,整场录制持续
+- **方案:** duration 的 collect 下沉到 RecordingControlPanel 内部,或量化到 1s
+- **状态:** ⬜
+
+### 22. PerspectiveCorrector 每张图 13 轮检测无早退
+- **位置:** `data/local/PerspectiveCorrector.kt:116-163`
+- **问题:** 每张抓拍跑 3 尺度 × 2 核 × 2 策略 + Hough 共 13 轮完整检测(每轮含 resize/gray/blur/Canny/findContours),无早退;5s 一张连拍下 CPU 可观
+- **方案:** 某轮 score 明显超阈值即跳过后续;或 0.5x 粗筛命中后再精修
+- **状态:** ⬜
+
+### 23. AI 分析 4 次 HTTP 串行
+- **位置:** `data/ai/OpenAiProvider.kt:107-114`(Claude/Gemini 大概率同模式)
+- **问题:** 摘要→重点→图谱→关键词 4 次请求串行,总延迟 = 4 RTT
+- **方案:** `async` 并发 + `awaitAll`(注意 Prompt 间无依赖才可并发)
+- **状态:** ⬜
+
+### 🟢 低优先级
+
+### 24. Media3ComposeDataSource 进度轮询 scope 泄漏隐患
+- **位置:** `data/local/Media3ComposeDataSource.kt:358` —— `startProgressPolling()` 每次新建 `CoroutineScope(Dispatchers.Main)`,只取消 job 不取消 scope
+- **方案:** 单个 SupervisorJob scope 复用,或并入 composeWithTransformer 结构化协程
+- **状态:** ✅ 完成(2026-12-14:改共用 `pollingScope`(SupervisorJob+Main),修 #18 时顺手)
+
+### 25. CameraX takePicture 错误路径线程泄漏
+- **位置:** `data/local/CameraXDataSource.kt:219` —— `cameraExecutor ?: Executors.newSingleThreadExecutor()`,为 null 时孤儿 executor 永不 shutdown
+- **方案:** 为 null 直接走失败分支,不创建孤儿 executor
+- **状态:** ⬜
+
+### 26. SherpaSubtitleDataSource 重采样只降不升 + release() 双重所有权
+- **位置:** `data/local/SherpaSubtitleDataSource.kt:345-349, 414-417` —— 源 <16kHz 会按错误采样率喂模型;`release()` 会释放 `SherpaModelManager` 持有的单例 recognizer(当前无调用方,是地雷)
+- **方案:** 不支持上采样就显式拒绝+记日志;`release()` 只清本地引用或删除
+- **状态:** ⬜
+
+### 27. PlaybackViewModel 合成完成靠 1s 轮询 DB(最多 900 次)
+- **位置:** `feature/ui/playback/PlaybackViewModel.kt:218-238` —— 轮询等 videoPath,`attempts > 30` 启发式慢设备可能误判
+- **方案:** 改 collect Room 会话 Flow,或服务完成时广播/回调
+- **状态:** ⬜
+
+---
+
 ## 记录
 
 - 2026-12-08: 创建清单,基于版本调研(Tavily)+ 代码核验
@@ -111,3 +252,12 @@
   - `app/src/main/java/com/lecturepal/app/data/service/ComposeForegroundService.kt`(进度平滑回退)
   - `CLAUDE.md`(补两个 legacy 顶层包)
   - 三次 `compileDebugKotlin` 均通过。#3/#4 为核查项,确认无需改代码。
+- 2026-12-14: 本机 SDK 就位(`D:\android_SDK`)。Sherpa 模型经 hf-mirror 下载入 assets(GitHub 直连超时);`compileDebugKotlin` ✅、`testDebugUnitTest` 21 用例全绿 ✅。新增 #8~#14(网络调研)、#15~#27(只读代理全库代码扫描,Top3 #15/#16/#17 已人工复核确认)。教训:AGP 8.13.2+Gradle 9.9.3 不兼容,见 #14。扫描已核查无问题区域:HomeScreen/HomeViewModel、AiAnalysisViewModel、DAO 索引、悬浮窗服务释放、LectureProcessingWorker、proguard 规则。
+- 2026-12-14: 完成 #15 / #16 / #17 / #18 / #24(全部高优先级 + 顺手一个低优先级)。改动文件:
+  - `data/local/AudioRecordDataSource.kt`(EOS drain 修复 + 输入入队重试 + `drainEncoderOutput` 提取)
+  - `domain/usecase/LocalAiSummaryUseCase.kt`(字幕改 `replaceSubtitles`)
+  - 删除 `data/local/SubtitleGenerator.kt`、`domain/usecase/SubtitleGenerateUseCase.kt`(死代码)
+  - `di/AppGlobalModule.kt`(移除 SubtitleGenerator provider)
+  - `data/local/Media3ComposeDataSource.kt`(`cancelComposeOnMainThread` + 共用 pollingScope)
+  - `data/service/ComposeForegroundService.kt`(onDestroy 兜底取消 + cancelCompose 先取消后 stopSelf)
+  - `compileDebugKotlin` ✅、`testDebugUnitTest` 全绿 ✅。#15/#18 涉及录制/合成真机行为,下次真机 Pass1/Pass2 时回归验证。

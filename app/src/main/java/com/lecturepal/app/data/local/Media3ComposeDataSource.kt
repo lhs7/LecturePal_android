@@ -23,8 +23,10 @@ import com.google.common.collect.ImmutableList
 import com.lecturepal.app.domain.model.Subtitle
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -52,6 +54,10 @@ class Media3ComposeDataSource @Inject constructor(
     private var transformer: Transformer? = null
     private var progressJob: Job? = null
 
+    // 进度轮询共用的 scope。此前 startProgressPolling 每次新建 CoroutineScope，
+    // 只 cancel job 不 cancel scope，每趟合成泄漏一个 scope（#24）。
+    private val pollingScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+
     // 单趟 Transformer 最长允许 15 分钟。讲座可能很长，两趟合成（幻灯片 + 字幕烧录）
     // 各自占用一个 withTimeout 窗口；此前 5 分钟对长讲座偏紧。
     private val composeTimeoutMs = 900_000L
@@ -67,11 +73,18 @@ class Media3ComposeDataSource @Inject constructor(
     fun isComposing(): Boolean = isComposing.get()
 
     suspend fun cancelCompose() {
+        withContext(Dispatchers.Main) { cancelComposeOnMainThread() }
+    }
+
+    /**
+     * 同步版取消，**必须在主线程调用**（Transformer 只允许在其创建线程操作）。
+     * 供 ComposeForegroundService.onDestroy 兜底用——服务被系统销毁时没有协程
+     * 可借，而 onDestroy 本身运行在主线程，恰好满足线程约束。
+     */
+    fun cancelComposeOnMainThread() {
         isCancelled.set(true)
-        withContext(Dispatchers.Main) {
-            progressJob?.cancel()
-            transformer?.cancel()
-        }
+        progressJob?.cancel()
+        transformer?.cancel()
     }
 
     /**
@@ -355,7 +368,7 @@ class Media3ComposeDataSource @Inject constructor(
     }
 
     private fun startProgressPolling() {
-        progressJob = kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch {
+        progressJob = pollingScope.launch {
             val progressHolder = ProgressHolder()
             android.util.Log.d(TAG, "Progress polling started")
             try {
