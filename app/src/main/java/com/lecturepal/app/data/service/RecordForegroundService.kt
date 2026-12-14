@@ -35,10 +35,31 @@ class RecordForegroundService : BaseForegroundService() {
     private var currentLectureId = ""
     private var recordingDurationMs = 0L
 
+    // 时长刷新循环（1Hz）。🔴 此前 updateRecordingDuration() 每次 onStartCommand
+    // 都 new Handler + 匿名 Runnable 起一条自链循环，重复启动会叠加多条，每条
+    // 每秒重建整个 Notification。提成字段 + 重入守卫，保证全局只有一条。
+    private val durationHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var durationUpdaterRunning = false
+    private val durationUpdater = object : Runnable {
+        override fun run() {
+            if (lectureSessionManager.isRecording()) {
+                recordingDurationMs = lectureSessionManager.getCurrentRecordingOffsetUs() / 1000
+                updateNotification(createNotification())
+                durationHandler.postDelayed(this, 1000)
+            } else {
+                durationUpdaterRunning = false
+            }
+        }
+    }
+
     companion object {
         const val EXTRA_LECTURE_ID = "lecture_id"
         const val ACTION_STOP_RECORDING = "stop_recording"
         const val ACTION_CAPTURE_IMAGE = "capture_image"
+
+        // WakeLock 超时兜底（3 小时）：此前 acquire() 无 timeout，异常路径
+        // onDestroy 未执行时 PARTIAL_WAKE_LOCK 只能等进程死才释放，一直耗电。
+        private const val WAKELOCK_TIMEOUT_MS = 3 * 60 * 60 * 1000L
     }
 
     override fun getNotificationId(): Int = NOTIFICATION_ID_RECORD
@@ -55,7 +76,7 @@ class RecordForegroundService : BaseForegroundService() {
             PowerManager.PARTIAL_WAKE_LOCK,
             "LecturePal::RecordingWakeLock"
         ).apply {
-            acquire()
+            acquire(WAKELOCK_TIMEOUT_MS)
         }
     }
 
@@ -95,15 +116,10 @@ class RecordForegroundService : BaseForegroundService() {
     }
 
     private fun updateRecordingDuration() {
-        android.os.Handler(android.os.Looper.getMainLooper()).post(object : Runnable {
-            override fun run() {
-                if (lectureSessionManager.isRecording()) {
-                    recordingDurationMs = lectureSessionManager.getCurrentRecordingOffsetUs() / 1000
-                    updateNotification(createNotification())
-                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(this, 1000)
-                }
-            }
-        })
+        // 重入守卫：已在跑的循环不叠加第二条
+        if (durationUpdaterRunning) return
+        durationUpdaterRunning = true
+        durationHandler.post(durationUpdater)
     }
 
     override fun createNotification(): Notification {
@@ -119,8 +135,11 @@ class RecordForegroundService : BaseForegroundService() {
         super.onDestroy()
         LogTrack.d("RecordForegroundService destroyed", currentLectureId, "FOREGROUND_DESTROY")
 
+        durationHandler.removeCallbacks(durationUpdater)
+        durationUpdaterRunning = false
+
         try {
-            if (this::wakeLock.isInitialized) {
+            if (this::wakeLock.isInitialized && wakeLock.isHeld) {
                 wakeLock.release()
             }
         } catch (e: Exception) {

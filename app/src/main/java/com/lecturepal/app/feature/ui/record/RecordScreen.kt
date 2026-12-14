@@ -54,6 +54,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.navigation.compose.hiltViewModel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import android.Manifest
 import android.content.Intent
 import android.net.Uri
@@ -71,7 +73,9 @@ fun RecordScreen(
 ) {
     val viewModel: RecordViewModel = hiltViewModel()
     val uiState = viewModel.uiState.collectAsState()
-    val duration = viewModel.recordedDuration.collectAsState()
+    // 🔴 recordedDuration 不在 Screen 顶层 collect——它每 100ms 更新，顶层订阅会让
+    // 整棵树（Scaffold/TopAppBar/相机预览容器）10Hz 重组。订阅下沉到
+    // RecordingControlPanel 内部并量化到 1s（见该函数注释）。
     val imageCount = viewModel.imageCount.collectAsState()
     val processingProgress = viewModel.processingProgress.collectAsState()
     val processingStage = viewModel.processingStage.collectAsState()
@@ -240,7 +244,7 @@ fun RecordScreen(
                         } else {
                             // Recording：底部控制面板
                             RecordingControlPanel(
-                                durationMs = duration.value,
+                                durationFlow = viewModel.recordedDuration,
                                 imageCount = imageCount.value,
                                 isCapturingPpt = isCapturingPpt.value,
                                 lastCaptureFailed = lastPptCaptureResult.value == PptCaptureResult.FAILED,
@@ -277,7 +281,8 @@ fun RecordScreen(
                         } else {
                             Text("录制完成", fontSize = 20.sp)
                         }
-                        Text("时长: ${formatDuration(duration.value)}", fontSize = 16.sp)
+                        // Completed 后时长不再变化，一次性读取即可，不订阅
+                        Text("时长: ${formatDuration(viewModel.recordedDuration.value)}", fontSize = 16.sp)
                         Text("图片: ${imageCount.value}张", fontSize = 16.sp)
                         Spacer(modifier = Modifier.height(16.dp))
                         // 允许立即开始新录制
@@ -449,7 +454,7 @@ private fun RecordIdleHero(
 /** 录制中底部控制面板：计时胶囊（含呼吸红点）+ 抓拍计数胶囊 + 抓拍/停止按钮。 */
 @Composable
 private fun RecordingControlPanel(
-    durationMs: Long,
+    durationFlow: kotlinx.coroutines.flow.StateFlow<Long>,
     imageCount: Int,
     isCapturingPpt: Boolean,
     lastCaptureFailed: Boolean,
@@ -457,6 +462,11 @@ private fun RecordingControlPanel(
     onCapture: () -> Unit,
     onStop: () -> Unit
 ) {
+    // 订阅下沉 + 量化：源每 100ms 更新，显示精度只有秒，
+    // map 到秒级 + distinctUntilChanged，重组从 10Hz 降到 1Hz 且仅限本面板。
+    val durationSec by remember(durationFlow) {
+        durationFlow.map { it / 1000 }.distinctUntilChanged()
+    }.collectAsState(initial = 0L)
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.Bottom,
@@ -483,7 +493,7 @@ private fun RecordingControlPanel(
                     LiveRecDot()
                     Spacer(modifier = Modifier.width(12.dp))
                     Text(
-                        formatDuration(durationMs),
+                        formatDuration(durationSec * 1000),
                         fontSize = 32.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 2.sp,

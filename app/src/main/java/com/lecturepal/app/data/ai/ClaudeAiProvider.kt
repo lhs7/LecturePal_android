@@ -7,6 +7,7 @@ import com.lecturepal.app.domain.ai.AiProviderType
 import com.lecturepal.app.domain.ai.AiQA
 import com.lecturepal.app.domain.ai.KnowledgeGraph
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -65,11 +66,17 @@ class ClaudeAiProvider @Inject constructor(
     }
 
     override suspend fun analyze(content: String): AiAnalysisResult = withContext(Dispatchers.IO) {
-        val summary = generateSummary(content)
-        val keyPoints = extractKeyPoints(content, 5)
-        val keywords = extractKeywords(content, 10)
+        // 三个分析项相互独立，并发发出，总延迟从 3 RTT 降为约 1 RTT（见 OpenAiProvider）
+        val summaryDeferred = async { generateSummary(content) }
+        val keyPointsDeferred = async { extractKeyPoints(content, 5) }
+        val keywordsDeferred = async { extractKeywords(content, 10) }
         android.util.Log.d(TAG, "AI_SUMMARY_COMPLETED")
-        AiAnalysisResult(summary = summary, keyPoints = keyPoints, keywords = keywords, rawContent = content)
+        AiAnalysisResult(
+            summary = summaryDeferred.await(),
+            keyPoints = keyPointsDeferred.await(),
+            keywords = keywordsDeferred.await(),
+            rawContent = content
+        )
     }
 
     private suspend fun callApi(prompt: String): String = withContext(Dispatchers.IO) {

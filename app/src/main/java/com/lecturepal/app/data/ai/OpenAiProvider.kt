@@ -9,6 +9,7 @@ import com.lecturepal.app.domain.ai.KnowledgeEdge
 import com.lecturepal.app.domain.ai.KnowledgeGraph
 import com.lecturepal.app.domain.ai.KnowledgeNode
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -105,12 +106,17 @@ class OpenAiProvider @Inject constructor(
     }
 
     override suspend fun analyze(content: String): AiAnalysisResult = withContext(Dispatchers.IO) {
-        val summary = generateSummary(content)
-        val keyPoints = extractKeyPoints(content)
-        val knowledgeGraph = generateKnowledgeGraph(content)
-        val keywords = extractKeywords(content)
+        // 四个分析项的 Prompt 相互独立（都只依赖 content），并发发出，
+        // 总延迟从 4 RTT 降为约 1 RTT。任一失败即整体失败，与串行语义一致。
+        val summaryDeferred = async { generateSummary(content) }
+        val keyPointsDeferred = async { extractKeyPoints(content) }
+        val knowledgeGraphDeferred = async { generateKnowledgeGraph(content) }
+        val keywordsDeferred = async { extractKeywords(content) }
         android.util.Log.d(TAG, "AI_SUMMARY_COMPLETED")
-        AiAnalysisResult(summary, keyPoints, knowledgeGraph, keywords, content)
+        AiAnalysisResult(
+            summaryDeferred.await(), keyPointsDeferred.await(),
+            knowledgeGraphDeferred.await(), keywordsDeferred.await(), content
+        )
     }
 
     private suspend fun callApi(prompt: String): String = withContext(Dispatchers.IO) {

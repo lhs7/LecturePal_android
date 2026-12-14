@@ -54,6 +54,12 @@ class PerspectiveCorrector {
         // （不是 PPT 屏幕），矫正出来是扭曲废片。实测正确 PPT 检测 score ≥ 8.2，
         // 错误检测 score 在 5~7 区间。提到 7.5：低于此分回退原图，不产出扭曲结果。
         private const val MIN_SCORE = 7.5
+        // 🔴 早退阈值：某轮已出 ≥ 此值的候选即跳过后续所有轮次。
+        // 实测正确 PPT 检测 score ≥ 8.2、错误检测在 5~7（见 MIN_SCORE 注释），
+        // 取 8.5 只放行「明显正确」的情形；拿不准的（7.5~8.5）照旧跑满全部轮次。
+        // 此前每张图无条件跑满 3 尺度 × 2 核 × 2 策略 + Hough 共 13 轮完整检测，
+        // 5s 一张连拍下 CPU 可观。
+        private const val EARLY_EXIT_SCORE = 8.5
         // 多尺度检测的缩放级别
         private val SCALES = doubleArrayOf(0.5, 0.75, 1.0)
         // 形态学核大小
@@ -111,6 +117,7 @@ class PerspectiveCorrector {
         try {
             // 收集所有候选四边形
             val allCandidates = mutableListOf<QuadCandidate>()
+            var earlyExit = false
 
             // Strategy A: Canny + contour + approxPolyDP（多尺度 + 多核）
             for (scale in SCALES) {
@@ -132,35 +139,49 @@ class PerspectiveCorrector {
                         "rejAngle=${stats.rejectedByAngle} " +
                         "rejBorder=${stats.rejectedByBorder} " +
                         "final=${stats.finalCandidateCount}")
+                    if (hasEarlyExitCandidate(allCandidates, "canny", scale, kernelSize)) {
+                        earlyExit = true
+                        break
+                    }
                 }
+                if (earlyExit) break
             }
 
             // Strategy B: adaptiveThreshold + morphology + contour（多尺度）
-            for (scale in SCALES) {
-                for (kernelSize in KERNEL_SIZES) {
-                    val (candidates, stats) = detectCandidatesAtScale(
-                        srcMat, scale, kernelSize, imgWidth, imgHeight, "adaptive"
-                    )
-                    allCandidates.addAll(candidates)
-                    Log.d(TAG, "CORRECT_SCALE strategy=adaptive scale=${"%.2f".format(scale)} kernel=${kernelSize}x${kernelSize} " +
-                        "candidates=${candidates.size} " +
-                        "threshNonZero=${stats.thresholdNonZero} " +
-                        "contourCount=${stats.contourCount} " +
-                        "polygonCount=${stats.polygonCount} " +
-                        "quadCount=${stats.quadrilateralCount} " +
-                        "rejArea=${stats.rejectedByArea} " +
-                        "rejAspect=${stats.rejectedByAspect} " +
-                        "rejConvex=${stats.rejectedByConvex} " +
-                        "rejAngle=${stats.rejectedByAngle} " +
-                        "rejBorder=${stats.rejectedByBorder} " +
-                        "final=${stats.finalCandidateCount}")
+            if (!earlyExit) {
+                for (scale in SCALES) {
+                    for (kernelSize in KERNEL_SIZES) {
+                        val (candidates, stats) = detectCandidatesAtScale(
+                            srcMat, scale, kernelSize, imgWidth, imgHeight, "adaptive"
+                        )
+                        allCandidates.addAll(candidates)
+                        Log.d(TAG, "CORRECT_SCALE strategy=adaptive scale=${"%.2f".format(scale)} kernel=${kernelSize}x${kernelSize} " +
+                            "candidates=${candidates.size} " +
+                            "threshNonZero=${stats.thresholdNonZero} " +
+                            "contourCount=${stats.contourCount} " +
+                            "polygonCount=${stats.polygonCount} " +
+                            "quadCount=${stats.quadrilateralCount} " +
+                            "rejArea=${stats.rejectedByArea} " +
+                            "rejAspect=${stats.rejectedByAspect} " +
+                            "rejConvex=${stats.rejectedByConvex} " +
+                            "rejAngle=${stats.rejectedByAngle} " +
+                            "rejBorder=${stats.rejectedByBorder} " +
+                            "final=${stats.finalCandidateCount}")
+                        if (hasEarlyExitCandidate(allCandidates, "adaptive", scale, kernelSize)) {
+                            earlyExit = true
+                            break
+                        }
+                    }
+                    if (earlyExit) break
                 }
             }
 
             // Strategy C: HoughLinesP 直线检测（仅在 1.0x 尺度）
-            val houghCandidates = detectHoughLines(srcMat, imgWidth, imgHeight)
-            allCandidates.addAll(houghCandidates)
-            Log.d(TAG, "CORRECT_SCALE strategy=hough candidates=${houghCandidates.size}")
+            if (!earlyExit) {
+                val houghCandidates = detectHoughLines(srcMat, imgWidth, imgHeight)
+                allCandidates.addAll(houghCandidates)
+                Log.d(TAG, "CORRECT_SCALE strategy=hough candidates=${houghCandidates.size}")
+            }
 
             Log.d(TAG, "CORRECT_TOTAL_CANDIDATES total=${allCandidates.size}")
 
@@ -279,6 +300,24 @@ class PerspectiveCorrector {
             srcMat.release()
             return CorrectionResult(bitmap, MODE_FALLBACK_DETECTION_FAILED, 0.0, null, null)
         }
+    }
+
+    /**
+     * 早退检查：当前候选里已有明显高分（≥ [EARLY_EXIT_SCORE]）即不再跑后续轮次。
+     */
+    private fun hasEarlyExitCandidate(
+        allCandidates: List<QuadCandidate>,
+        strategy: String,
+        scale: Double,
+        kernelSize: Int
+    ): Boolean {
+        val best = allCandidates.maxOfOrNull { it.score } ?: return false
+        if (best >= EARLY_EXIT_SCORE) {
+            Log.d(TAG, "CORRECT_EARLY_EXIT score=${"%.3f".format(best)} after strategy=$strategy " +
+                "scale=${"%.2f".format(scale)} kernel=$kernelSize")
+            return true
+        }
+        return false
     }
 
     /**

@@ -194,31 +194,31 @@
 - **位置:** `data/service/RecordForegroundService.kt:97-107`
 - **问题:** 每次 `onStartCommand` 都起一条自链 `postDelayed` 1Hz 循环,重复启动会叠加多条;每条每秒重建整个 Notification(1 小时 = 3600+ 次)
 - **方案:** Runnable 提成字段做重入守卫;或 `NotificationCompat.setUsesChronometer(true)` 去掉刷新循环
-- **状态:** ⬜
+- **状态:** ✅ 完成(2026-12-14:Handler+Runnable 提成字段 + `durationUpdaterRunning` 重入守卫,onDestroy removeCallbacks)
 
 ### 20. WakeLock 无超时兜底
 - **位置:** `data/service/RecordForegroundService.kt:53-59`
 - **问题:** `wakeLock.acquire()` 无 timeout,异常路径 `onDestroy` 未执行时 PARTIAL_WAKE_LOCK 只能等进程死才释放
 - **方案:** `acquire(timeoutMs)` 兜底(如 3 小时上限),release 前判 `isHeld`
-- **状态:** ⬜
+- **状态:** ✅ 完成(2026-12-14:`acquire(3h)` 超时兜底 + release 前判 `isHeld`)
 
 ### 21. RecordScreen 每秒 10 次全树重组
 - **位置:** `feature/ui/record/RecordScreen.kt:74` + `RecordViewModel.kt:406-411`
 - **问题:** `recordedDuration` 每 100ms 更新且在 Screen 顶层 `collectAsState` → 整棵 Compose 树(Scaffold/TopAppBar/控制面板)10Hz 重组,整场录制持续
 - **方案:** duration 的 collect 下沉到 RecordingControlPanel 内部,或量化到 1s
-- **状态:** ⬜
+- **状态:** ✅ 完成(2026-12-14:两者都做——订阅下沉到 RecordingControlPanel 内部 + `map{it/1000}.distinctUntilChanged()` 量化到 1Hz;Completed 分支改一次性 `.value` 读取)
 
 ### 22. PerspectiveCorrector 每张图 13 轮检测无早退
 - **位置:** `data/local/PerspectiveCorrector.kt:116-163`
 - **问题:** 每张抓拍跑 3 尺度 × 2 核 × 2 策略 + Hough 共 13 轮完整检测(每轮含 resize/gray/blur/Canny/findContours),无早退;5s 一张连拍下 CPU 可观
 - **方案:** 某轮 score 明显超阈值即跳过后续;或 0.5x 粗筛命中后再精修
-- **状态:** ⬜
+- **状态:** ✅ 完成(2026-12-14:每轮后查当前最优分,≥ 8.5(`EARLY_EXIT_SCORE`,实测正确检测 ≥8.2、错误 5~7)即跳过后续轮次;7.5~8.5 拿不准的照旧跑满)
 
 ### 23. AI 分析 4 次 HTTP 串行
 - **位置:** `data/ai/OpenAiProvider.kt:107-114`(Claude/Gemini 大概率同模式)
 - **问题:** 摘要→重点→图谱→关键词 4 次请求串行,总延迟 = 4 RTT
 - **方案:** `async` 并发 + `awaitAll`(注意 Prompt 间无依赖才可并发)
-- **状态:** ⬜
+- **状态:** ✅ 完成(2026-12-14:三家 Provider 的 `analyze()` 全改 `async`+`await`(各 Prompt 只依赖 content,相互独立);OpenAI 4 并发、Claude/Gemini 3 并发;失败语义不变——任一失败整体失败)
 
 ### 🟢 低优先级
 
@@ -261,3 +261,10 @@
   - `data/local/Media3ComposeDataSource.kt`(`cancelComposeOnMainThread` + 共用 pollingScope)
   - `data/service/ComposeForegroundService.kt`(onDestroy 兜底取消 + cancelCompose 先取消后 stopSelf)
   - `compileDebugKotlin` ✅、`testDebugUnitTest` 全绿 ✅。#15/#18 涉及录制/合成真机行为,下次真机 Pass1/Pass2 时回归验证。
+- 2026-12-14: 完成 #19~#23(中优先级全部) + #24(顺手)。改动文件:
+  - `data/service/RecordForegroundService.kt`(#19 通知刷新循环重入守卫 + #20 WakeLock 3h 超时)
+  - `data/ai/OpenAiProvider.kt` / `ClaudeAiProvider.kt` / `GeminiAiProvider.kt`(#23 analyze 并发化)
+  - `feature/ui/record/RecordScreen.kt`(#21 duration 订阅下沉 + 1s 量化)
+  - `data/local/PerspectiveCorrector.kt`(#22 EARLY_EXIT_SCORE=8.5 早退)
+  - `compileDebugKotlin` ✅、`testDebugUnitTest` 全绿 ✅。**本批尚未 commit**。#21/#22 需真机回归(录制页 UI、PPT 矫正效果)。
+  - 剩余:依赖升级 #8~#12(建议顺序 #8→#9→#10→#11/#12,见各条)、低优先级 #25/#26/#27、AGP/Compose 长期规划 #13/#14。
