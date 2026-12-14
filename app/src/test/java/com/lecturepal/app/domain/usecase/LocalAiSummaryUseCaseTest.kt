@@ -1,6 +1,6 @@
 package com.lecturepal.app.domain.usecase
 
-import com.lecturepal.app.data.local.VoskSubtitleDataSource
+import com.lecturepal.app.data.local.SherpaSubtitleDataSource
 import com.lecturepal.app.domain.model.Subtitle
 import com.lecturepal.app.domain.repository.ILectureRepo
 import com.lecturepal.app.domain.repository.ISubtitleRepo
@@ -28,15 +28,15 @@ class LocalAiSummaryUseCaseTest {
 
     private lateinit var subtitleRepo: ISubtitleRepo
     private lateinit var lectureRepo: ILectureRepo
-    private lateinit var vosk: VoskSubtitleDataSource
+    private lateinit var sherpa: SherpaSubtitleDataSource
     private lateinit var useCase: LocalAiSummaryUseCase
 
     @Before
     fun setUp() {
         subtitleRepo = mockk()
         lectureRepo = mockk(relaxed = true)
-        vosk = mockk()
-        useCase = LocalAiSummaryUseCase(subtitleRepo, lectureRepo, vosk)
+        sherpa = mockk()
+        useCase = LocalAiSummaryUseCase(subtitleRepo, lectureRepo, sherpa)
     }
 
     private fun subtitle(startMs: Long, endMs: Long, text: String) = Subtitle(

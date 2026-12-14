@@ -15,7 +15,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.lecturepal.app.core.FileUtils
 import com.lecturepal.app.core.LogTrack
-import com.lecturepal.app.data.local.VoskSubtitleDataSource
+import com.lecturepal.app.data.local.SherpaSubtitleDataSource
 import com.lecturepal.app.domain.model.LectureSession
 import com.lecturepal.app.domain.model.LectureSession.ProcessingStatus
 import com.lecturepal.app.domain.repository.ILectureRepo
@@ -35,13 +35,13 @@ import kotlinx.coroutines.withContext
  * 输入：lectureId, videoUri, audioUri
  * 流程：
  *   1. 提取音频（如需要）
- *   2. ASR 语音识别（Vosk）
+ *   2. ASR 语音识别（Sherpa-ONNX）
  *   3. 生成字幕
  *   4. AI 总结
  *   5. 更新数据库状态
  *
  * 降级策略：
- *   - Vosk 模型不可用 → transcriptionState = UNAVAILABLE，录制仍为 SUCCESS
+ *   - Sherpa 模型不可用 → transcriptionState = UNAVAILABLE，录制仍为 SUCCESS
  *   - ASR 返回空结果 → transcriptionState = EMPTY
  *   - AI 未配置 → aiState = SKIPPED_NOT_CONFIGURED
  *   - 处理失败不影响录制成功状态
@@ -52,7 +52,7 @@ class LectureProcessingWorker @AssistedInject constructor(
     @Assisted workerParams: WorkerParameters,
     private val lectureRepo: ILectureRepo,
     private val subtitleRepo: ISubtitleRepo,
-    private val voskSubtitleDataSource: VoskSubtitleDataSource,
+    private val sherpaSubtitleDataSource: SherpaSubtitleDataSource,
     private val localAiSummaryUseCase: LocalAiSummaryUseCase
 ) : CoroutineWorker(appContext, workerParams) {
 
@@ -266,11 +266,11 @@ class LectureProcessingWorker @AssistedInject constructor(
      */
     private suspend fun performAsr(
         audioUri: String, lectureId: String
-    ): List<VoskSubtitleDataSource.SubtitleResult> {
+    ): List<SherpaSubtitleDataSource.SubtitleResult> {
         return try {
             android.util.Log.d(TAG, "ASR_STARTED lectureId=$lectureId")
             setProgress(workDataOf("progress" to PROGRESS_EXTRACT_AUDIO, "stage" to "ASR_STARTED"))
-            val records = voskSubtitleDataSource.recognizeAudio(audioUri)
+            val records = sherpaSubtitleDataSource.recognizeAudio(audioUri)
             android.util.Log.d(TAG, "ASR_FINISHED lectureId=$lectureId words=${records.size}")
 
             if (records.isEmpty()) {
@@ -280,7 +280,7 @@ class LectureProcessingWorker @AssistedInject constructor(
                     processingStage = "ASR_EMPTY",
                     processingStageDetail = "语音识别完成，未识别到文字"
                 )
-                emptyList<VoskSubtitleDataSource.SubtitleResult>()
+                emptyList<SherpaSubtitleDataSource.SubtitleResult>()
             } else {
                 updateSessionState(lectureId,
                     transcriptionState = LectureSession.ProcessingSubState.SUCCESS,
@@ -290,17 +290,17 @@ class LectureProcessingWorker @AssistedInject constructor(
                 )
             }
             records
-        } catch (e: VoskSubtitleDataSource.ModelUnavailableException) {
-            // Vosk 模型缺失/损坏 → 预期内的降级，不算处理失败。
+        } catch (e: SherpaSubtitleDataSource.ModelUnavailableException) {
+            // Sherpa 模型缺失/损坏 → 预期内的降级，不算处理失败。
             // 🔴 此前只靠字符串匹配判断，而 VoskSubtitleDataSource 模型缺失时
             // 静默返回空列表，导致这个分支实际不可达、降级策略形同虚设。
-            LogTrack.lectureW(lectureId, "ASR_MODEL_UNAVAILABLE", "Vosk 模型不可用，跳过转写")
+            LogTrack.lectureW(lectureId, "ASR_MODEL_UNAVAILABLE", "Sherpa 模型不可用，跳过转写")
             updateSessionState(lectureId,
                 transcriptionState = LectureSession.ProcessingSubState.UNAVAILABLE,
                 processingStage = "ASR_UNAVAILABLE",
-                processingStageDetail = "Vosk 模型不可用"
+                processingStageDetail = "Sherpa 模型不可用"
             )
-            emptyList<VoskSubtitleDataSource.SubtitleResult>()
+            emptyList<SherpaSubtitleDataSource.SubtitleResult>()
         } catch (e: Exception) {
             android.util.Log.e(TAG, "ASR_FAILED: ${e.message}", e)
             updateSessionState(lectureId,
@@ -308,12 +308,12 @@ class LectureProcessingWorker @AssistedInject constructor(
                 processingStage = "ASR_FAILED",
                 processingStageDetail = "语音识别失败: ${e.message}"
             )
-            emptyList<VoskSubtitleDataSource.SubtitleResult>()
+            emptyList<SherpaSubtitleDataSource.SubtitleResult>()
         }
     }
 
     private suspend fun generateSubtitles(
-        records: List<VoskSubtitleDataSource.SubtitleResult>,
+        records: List<SherpaSubtitleDataSource.SubtitleResult>,
         lectureId: String
     ): Int {
         if (records.isEmpty()) return 0

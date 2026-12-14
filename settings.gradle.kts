@@ -19,6 +19,14 @@ dependencyResolutionManagement {
     repositories {
         mavenCentral()
         google()
+        // Sherpa-ONNX 官方 Android AAR 通过 Jitpack 发布
+        // (com.github.k2-fsa.sherpa-onnx:sherpa-onnx)。
+        // 仅此一项走 Jitpack，其余依赖仍从 google()/mavenCentral() 解析。
+        maven("https://jitpack.io") {
+            content {
+                includeGroup("com.github.k2-fsa.sherpa-onnx")
+            }
+        }
     }
 }
 

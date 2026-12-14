@@ -12,7 +12,7 @@ android {
     compileSdk = 35
 
     // 项目没有任何 native 编译步骤（无 jniLibs / CMakeLists / externalNativeBuild），
-    // 所有 .so 均来自 AAR（opencv / vosk-android / camera image_processing），
+    // 所有 .so 均来自 AAR（opencv / sherpa-onnx / camera image_processing），
     // 因此不需要指定 ndkVersion——它既不影响构建也不影响上游预编译库。
     //
     // ⚠️ 已知问题：debug APK 约 253MB，其中 .so 179.5MB 覆盖 7 个 ABI
@@ -21,7 +21,7 @@ android {
     // 因此这里暂不做过滤。解决方向（二选一）：
     //   A. 升级 AGP 后加回 ndk { abiFilters("arm64-v8a", "armeabi-v7a") }
     //   B. 发布走 AAB（bundleRelease），由 bundletool 按设备 ABI 下发，
-    //      实际安装体积约 40MB——这对含 OpenCV/Vosk 的 App 是标准做法
+    //      实际安装体积约 40MB——这对含 OpenCV/Sherpa 的 App 是标准做法
 
     defaultConfig {
         applicationId = "com.lecturepal.app"
@@ -42,7 +42,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
-                // 不用 -optimize 变体：OpenCV / Vosk 通过 JNI 反射调用，
+                // 不用 -optimize 变体：OpenCV / Sherpa-ONNX 通过 JNI 反射调用，
                 // 激进内联与重排类容易误伤，先用保守的默认配置
                 getDefaultProguardFile("proguard-android.txt"),
                 "proguard-rules.pro"
@@ -97,24 +97,24 @@ android {
 }
 
 
-// 预构建检查：Vosk 模型 assets 是否存在
-tasks.register("checkVoskModel") {
+// 预构建检查：Sherpa 模型 assets 是否存在
+tasks.register("checkSherpaModel") {
     doLast {
-        val modelDir = file("src/main/assets/vosk-model-small-cn-0.22")
-        val confDir = file("$modelDir/conf")
-        val amDir = file("$modelDir/am")
-        if (!confDir.exists() || !amDir.exists()) {
+        val modelDir = file("src/main/assets/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20")
+        val tokensFile = file("$modelDir/tokens.txt")
+        val encoderFile = file("$modelDir/encoder-epoch-99-avg-1.int8.onnx")
+        if (!tokensFile.exists() || !encoderFile.exists()) {
             logger.warn("============================================")
-            logger.warn("  VOSK 模型文件缺失!")
-            logger.warn("  请运行 scripts/download_vosk_model.bat")
-            logger.warn("  或从 https://alphacephei.com/vosk/models 下载")
-            logger.warn("  vosk-model-small-cn-0.22 并解压到:")
+            logger.warn("  SHERPA 模型文件缺失!")
+            logger.warn("  请运行 scripts/download_sherpa_model.bat")
+            logger.warn("  或从 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/")
+            logger.warn("  sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20.tar.bz2 下载解压到:")
             logger.warn("  $modelDir")
             logger.warn("============================================")
         }
     }
 }
-tasks.named("preBuild") { dependsOn("checkVoskModel") }
+tasks.named("preBuild") { dependsOn("checkSherpaModel") }
 
 
 
@@ -149,7 +149,7 @@ dependencies {
     // guava 已移除：全项目仅 2 处用了 ImmutableList（已改为 listOf()），
     // 换来 3MB+ 的 JRE 变体 jar 与 failureaccess 传递依赖不值得
     implementation(libs.opencv.android)
-    implementation(libs.vosk.android)
+    implementation(libs.sherpa.onnx)
     implementation(libs.coil.compose)
     implementation(libs.androidx.security.crypto)
 

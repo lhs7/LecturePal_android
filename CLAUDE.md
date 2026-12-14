@@ -4,9 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-LecturePal is an Android app that records a lecture (audio + periodic PPT captures via CameraX), runs offline ASR (Vosk) to build subtitles, optionally generates an AI summary, and composes a final video with subtitles overlaid (Media3 Transformer). Single-Activity + Jetpack Compose, clean architecture (domain/data/feature layers), Hilt DI, Room v8, WorkManager for post-recording processing. minSdk 29 / targetSdk 35, Kotlin 2.2, Java 17.
+LecturePal is an Android app that records a lecture (audio + periodic PPT captures via CameraX), runs offline ASR (Sherpa-ONNX) to build subtitles, optionally generates an AI summary, and composes a final video with subtitles overlaid (Media3 Transformer). Single-Activity + Jetpack Compose, clean architecture (domain/data/feature layers), Hilt DI, Room v8, WorkManager for post-recording processing. minSdk 29 / targetSdk 35, Kotlin 2.2, Java 17.
 
-The project was migrated from a HarmonyOS/ArkTS codebase and the migration is essentially complete; the old `com.lecturepal.{model,ui,viewmodel,di}` packages have been removed in favor of `com.lecturepal.app.{domain,data,feature}`. **Two legacy top-level locations survive** (not under `com.lecturepal.app.*`): `com.lecturepal.service.{VoskModelAssets,VoskModelManager}` (imported by `data/local/VoskSubtitleDataSource.kt`) and `com.lecturepal.worker.{LectureProcessingWorker,PptCorrectionWorker}` (imported by `LectureSessionManager`, `RecordViewModel`, `LectureApplication`) — don't delete these without relocating them first. `com.lecturepal.LectureApplication` also lives at the root package.
+The project was migrated from a HarmonyOS/ArkTS codebase and the migration is essentially complete; the old `com.lecturepal.{model,ui,viewmodel,di}` packages have been removed in favor of `com.lecturepal.app.{domain,data,feature}`. **Two legacy top-level locations survive** (not under `com.lecturepal.app.*`): `com.lecturepal.service.{SherpaModelAssets,SherpaModelManager}` (imported by `data/local/SherpaSubtitleDataSource.kt` and `data/local/SubtitleGenerator.kt`) and `com.lecturepal.worker.{LectureProcessingWorker,PptCorrectionWorker}` (imported by `LectureSessionManager`, `RecordViewModel`, `LectureApplication`) — don't delete these without relocating them first. `com.lecturepal.LectureApplication` also lives at the root package.
 
 ## Build & run
 
@@ -19,14 +19,16 @@ Standard Gradle wrapper on Windows (use `./gradlew` in this bash shell; `gradlew
 ./gradlew test                        # JVM unit tests
 ./gradlew connectedAndroidTest       # instrumented tests (needs device/emulator)
 ./gradlew :app:testDebugUnitTest --tests "com.lecturepal.SomeClass"   # single test class
-./gradlew checkVoskModel              # verifies Vosk model assets present (runs in preBuild)
+./gradlew checkSherpaModel            # verifies Sherpa model assets present (runs in preBuild)
 ```
 
 No custom lint config beyond AGP defaults. There is no `lint` task tuning — `./gradlew :app:lintDebug` works as standard.
 
-## Vosk model dependency (hard prerequisite)
+**AGP/Gradle are pinned — do not accept Android Studio's AGP upgrade prompt.** AGP 8.7.3 + Gradle 9.9.3 is the verified-working combo. The AS Upgrade Assistant offers 8.13.x, which fails at plugin apply on Gradle ≥9.6 (`InternalProblems` internal API removed). The only future path is a deliberate AGP 8.7.3 → 9.x migration (see `OPTIMIZATION_TODO.md` #13/#14).
 
-The offline ASR model is **not** committed. `app/src/main/assets/vosk-model-small-cn-0.22` must contain `am/` and `conf/` subdirs. Run `scripts/download_vosk_model.bat` to fetch it from alphacephei.com. `preBuild` depends on `checkVoskModel` and only *warns* on missing — the build succeeds but the app crashes at first ASR use. If ASR-related work fails, verify the model dir first.
+## Sherpa model dependency (hard prerequisite)
+
+The offline ASR model is **not** committed. `app/src/main/assets/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20` must contain `tokens.txt` + `encoder-epoch-99-avg-1.int8.onnx` + `decoder-epoch-99-avg-1.onnx` + `joiner-epoch-99-avg-1.int8.onnx`. Run `scripts/download_sherpa_model.bat` to fetch it from k2-fsa GitHub releases; **if GitHub direct download stalls (common on CN networks), download the same 4 files from `hf-mirror.com`** (the .bat documents the mirror URLs). `preBuild` depends on `checkSherpaModel` and only *warns* on missing — the build succeeds but the app crashes at first ASR use. If ASR-related work fails, verify the model dir first. Migration details & API reference: `docs/ASR-Sherpa-ONNX-Migration.md`.
 
 ## Architecture: the recording → processing pipeline
 
@@ -34,7 +36,7 @@ This is the core flow that spans multiple files and is not obvious from any sing
 
 1. **RecordScreen / RecordViewModel** → starts `RecordForegroundService` (foregroundServiceType=`microphone`, holds WakeLock) and `RecordFloatButtonService` (overlay, see next section).
 2. **`LectureSessionManager`** (`data/manager`, `@Singleton`) is the orchestrator. It owns the session state machine, drives `AudioRecordDataSource` (audio: AudioRecord→MediaCodec AAC→MediaMuxer, 16kHz/mono/16-bit, 1280-byte = 40ms slices) and `CameraXDataSource` (periodic PPT capture + `PerspectiveCorrector`/`PptCorrectionProcessor` via OpenCV). Start/stop are idempotent; stop order is fixed: PPT scheduler → video stop → audio stop → verify → DB → WorkManager enqueue.
-3. On stop, a **`LectureProcessingWorker`** (`@HiltWorker`, `worker/`) is enqueued as unique work `lecture_processing_{lectureId}`. Pipeline: validate video → extract audio → ASR (Vosk) → generate subtitles (SRT/VTT) → AI summary → update DB. Each component has its own success/failure flag; **failures are degraded, not fatal** — e.g. Vosk unavailable → `transcriptionState=UNAVAILABLE` but recording stays SUCCESS.
+3. On stop, a **`LectureProcessingWorker`** (`@HiltWorker`, `worker/`) is enqueued as unique work `lecture_processing_{lectureId}`. Pipeline: validate video → extract audio → ASR (Sherpa-ONNX) → generate subtitles (SRT/VTT) → AI summary → update DB. Each component has its own success/failure flag; **failures are degraded, not fatal** — e.g. Sherpa unavailable → `transcriptionState=UNAVAILABLE` but recording stays SUCCESS.
 4. Results land in Room (`lecture_sessions`, `capture_images`, `audio_slices`, `subtitles`, `ai_results`, `app_config` tables).
 
 **Recovery on cold start:** `LectureApplication.onCreate()` queries for sessions stuck in `PENDING`/`IN_PROGRESS` and re-enqueues their workers (FAILED sessions are deliberately *not* retried, to avoid infinite loops). Any change to the processing-status string values must keep `LectureSessionDao.getInterruptedSessions()` SQL `IN(...)` matching exactly — it does prefix-free exact match, so a status like `"PROCESSING"` (vs `"PROCESSING_IN_PROGRESS"`) silently orphans the session forever. This has bitten before.
@@ -76,10 +78,11 @@ All media is written under `context.filesDir/lecture/{lectureId}/` (audio `.aac`
 
 ## Known issues / not yet actioned
 
-- **APK size:** debug APK ~253MB, 179.5MB of `.so` across 7 ABIs (OpenCV + Vosk + CameraX image_processing). Current AGP removed `android.ndk.abiFilters`; `splits.abi` doesn't apply when disabled. Resolution is **AAB release** (`bundleRelease`) — bundletool delivers per-device ABI, ~40MB installed. Noted in `app/build.gradle.kts`.
-- **Uncommitted refactor:** the old `com.lecturepal.*` package tree was deleted and replaced by `com.lecturepal.app.*` clean architecture; this large change is sitting in the working tree unstaged as of the last inspection.
+- **`OPTIMIZATION_TODO.md` is the live optimization roadmap** — 27 prioritized items (dependency upgrades, verified bugs like `AudioRecordDataSource` trailing-frame loss, dead code to delete). Check it before planning fix/refactor work.
+- **APK size:** debug APK ~253MB, 179.5MB of `.so` across 7 ABIs (OpenCV + Sherpa-ONNX + CameraX image_processing). Current AGP removed `android.ndk.abiFilters`; `splits.abi` doesn't apply when disabled. Resolution is **AAB release** (`bundleRelease`) — bundletool delivers per-device ABI, ~40MB installed. Noted in `app/build.gradle.kts`.
+- **Uncommitted work:** the Vosk → Sherpa-ONNX ASR migration (new `SherpaSubtitleDataSource`, `SherpaModelManager`/`SherpaModelAssets`, deleted Vosk files) plus `OPTIMIZATION_TODO.md` updates are sitting in the working tree unstaged.
 
 ## Code conventions
 
 - Inline comments are dense and often document *why a previous approach failed* (look for 🔴 / ⚠️ markers and "此前…" / "原先…" phrasing). These encode real bug history — preserve them when editing the surrounding code, and match the style for new hard-won decisions.
-- ProGuard (`app/proguard-rules.pro`) keeps OpenCV/Vosk/MediaCodec classes intact due to JNI reflection — release minify uses `proguard-android.txt` (not `-optimize`) deliberately to avoid breaking JNI. Don't switch to aggressive optimization without testing native calls.
+- ProGuard (`app/proguard-rules.pro`) keeps OpenCV/Sherpa-ONNX/MediaCodec classes intact due to JNI reflection — release minify uses `proguard-android.txt` (not `-optimize`) deliberately to avoid breaking JNI. Don't switch to aggressive optimization without testing native calls.

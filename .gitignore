@@ -32,3 +32,6 @@ local.properties
 # IDE 检查配置
 /.idea/inspectionProfiles/
 
+
+# Sherpa-ONNX 离线 ASR 模型（~190MB，勿入库 —— CLAUDE.md 硬前置，用 scripts/download_sherpa_model.bat 或 hf-mirror 拉取）
+/app/src/main/assets/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20/

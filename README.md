@@ -31,7 +31,7 @@
 | | 特性 | 说明 |
 |---|---|---|
 | 🎙️ | **同步录制** | 音频(AAC)+ 定时 PPT 抓拍(CameraX)并行,悬浮停止按钮随时可控 |
-| 🔌 | **完全离线转写** | Vosk 中文模型本地识别,**录音不出设备** |
+| 🔌 | **完全离线转写** | Sherpa-ONNX 中英双语模型本地识别,**录音不出设备** |
 | 🧠 | **AI 摘要(可选)** | OpenAI / Claude / Gemini 三家,API Key 本地加密存储 |
 | 🎬 | **字幕视频合成** | Media3 Transformer 把字幕烧录进成片,导出 MP4 |
 | 🖼️ | **PPT 纠偏** | OpenCV 透视校正,斜拍的 PPT 自动拉正 |
@@ -44,14 +44,14 @@
 - **DI / 异步:** Hilt 2.58 · Coroutines + Flow
 - **数据:** Room 2.7 · DataStore · EncryptedSharedPreferences
 - **媒体:** Media3 / Transformer 1.4 · CameraX · MediaCodec
-- **AI:** OpenAI / Claude / Gemini REST · Vosk 离线 ASR · OpenCV 4.13
+- **AI:** OpenAI / Claude / Gemini REST · Sherpa-ONNX 离线 ASR · OpenCV 4.13
 
 ## 🏗️ 录制到成片的流水线
 
 ```
 录制            处理(WorkManager)            合成
 ─────          ──────────────────          ─────
-音频 ──┐                        ┌── 转写(Vosk)
+音频 ──┐                        ┌── 转写(Sherpa)
        ├─→ LectureSession ──→   ├─ 生成字幕(SRT/VTT)
 PPT ──┘        Manager          ├─ AI 摘要(可选)
                                 └── 合成字幕视频(Media3)
@@ -61,11 +61,11 @@ PPT ──┘        Manager          ├─ AI 摘要(可选)
 
 ## 📦 构建与运行
 
-**前置:下载 Vosk 模型**(离线转写模型不入库,首次构建前必须下载):
+**前置:下载 Sherpa 模型**(离线转写模型不入库,首次构建前必须下载):
 
 ```bash
-scripts/download_vosk_model.bat
-# 模型会放到 app/src/main/assets/vosk-model-small-cn-0.22
+scripts/download_sherpa_model.bat
+# 模型会放到 app/src/main/assets/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20
 ```
 
 然后标准 Gradle 构建:
@@ -89,7 +89,7 @@ app/src/main/java/com/lecturepal/app/
 ├── core/          # 通用基础:加密存储、日志、结果封装、前台服务基类
 ├── data/
 │   ├── ai/        # 三家 AI Provider 实现
-│   ├── local/     # Room、Vosk、CameraX、Media3 数据源
+│   ├── local/     # Room、Sherpa、CameraX、Media3 数据源
 │   ├── manager/   # LectureSessionManager(录制状态机编排)
 │   ├── repository/# 仓库实现
 │   └── service/   # 前台服务、悬浮窗服务

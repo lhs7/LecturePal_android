@@ -26,7 +26,7 @@ composeFoundation = "1.6.0"
 hilt = "2.58"
 guava = "33.2.1-jre"
 opencv = "4.13.0"
-vosk = "0.3.75"
+sherpaOnnx = "v2.0.3"
 coil = "2.6.0"
 securityCrypto = "1.1.0-alpha06"
 mockk = "1.13.13"
@@ -79,7 +79,7 @@ androidx-hilt-work = { group = "androidx.hilt", name = "hilt-work", version = "1
 androidx-hilt-compiler = { group = "androidx.hilt", name = "hilt-compiler", version = "1.2.0" }
 guava = { group = "com.google.guava", name = "guava", version.ref = "guava" }
 opencv-android = { group = "org.opencv", name = "opencv", version.ref = "opencv" }
-vosk-android = { group = "com.alphacephei", name = "vosk-android", version.ref = "vosk" }
+sherpa-onnx = { group = "com.github.k2-fsa.sherpa-onnx", name = "sherpa-onnx", version.ref = "sherpaOnnx" }
 coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coil" }
 androidx-security-crypto = { group = "androidx.security", name = "security-crypto", version.ref = "securityCrypto" }
 

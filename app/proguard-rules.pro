@@ -16,9 +16,9 @@
 -keep class org.opencv.android.** { *; }
 -dontwarn org.opencv.**
 
-# --- Vosk：JNI 库 + JSON 解析回调 ---
--keep class org.vosk.** { *; }
--dontwarn org.vosk.**
+# --- Sherpa-ONNX：JNI 库 + Kotlin 配置 data class（反射创建 native 指针） ---
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-dontwarn com.k2fsa.sherpa.onnx.**
 
 # --- MediaCodec / MediaExtractor / MediaMuxer 反射探测 ---
 -keep class android.media.** { *; }
