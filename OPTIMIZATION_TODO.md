@@ -120,7 +120,9 @@
   - 1.5.0 起官方**强制** `MediaItem.Builder.setImageDurationMs` —— 我们 #2 的修复方向与官方演进一致,等于提前对齐
 - **风险:** 跨 5 个大版本,Transformer API 有 breaking change;必须真机回归录制→合成全链路(含 #810 H.264+overlay)
 - **工作量:** 中(适配 2-4 小时 + 真机回归)
-- **状态:** ⬜(建议排在 #2 真机实测之后,或合并做)
+- **版本天花板(2026-12-15 查 Google Maven):** 已升到 **1.9.4**(1.9.x 最新)。**1.10.0+ 要求 `compileSdk 36`**(AAR metadata `minCompileSdk=36`),与 #11 CameraX 1.6.2 同一条锁——被 AGP 8.7.3 + compileSdk 35 卡住,只能等 #14 的 AGP 9.x 迁移一起升。
+- **状态:** ✅ 代码层完成(2026-12-15:`libs.versions.toml` media3 1.4.1→1.9.4;适配 3 处 breaking change:①`EditedMediaItemSequence(List)` 构造器改 private → 改走 `Builder(Set)`+`addItems`(连旧的 `Builder(List/vararg)` 都已 @Deprecated);②`OverlaySettings` 从 `effect` 包移到 `common` 且**变成接口**,原 `OverlaySettings.Builder` 删除 → `SubtitleOverlay` 改用实现类 `StaticOverlaySettings.Builder`(逐帧 `getOverlaySettings` 回调仍保留,按帧切 alpha 不受影响);③`setImageDurationMs` 官方强制化,我们早已设置,无需改动。编译+21 单测全绿。**剩余:真机回归 Pass1/Pass2 导出(含字幕烧录位置/尺寸)**)
+  - 顺带发现(未做,可选):1.9 新增 `DefaultEncoderFactory.setEnableCodecDbLite(true)`,按芯片型号优化编码参数,默认关闭;若要开需在 Transformer.Builder 上换 encoderFactory 并在真机对比导出速度/画质。
 
 ### 10. security-crypto 已停止维护 → 中期迁 DataStore + Keystore/Tink
 - **依据:** `EncryptedSharedPreferences` 自 1.1.0-alpha07 起 deprecated;**2025-07 发布 1.1.0 稳定版即宣布终止支持,不会再有新版**(当前锁 1.1.0-alpha06 停在废弃前)。官方推荐 DataStore + 直接用 Android Keystore(或 Tink)
@@ -293,3 +295,9 @@
   - 注意:androidTest 打 APK 与 KSP 重生成 schema JSON 存在任务顺序问题,实体改动后**需跑两次** connectedDebugAndroidTest(第一次可能打包旧 JSON)。
   - 设备真实库验证:启动无崩溃,user_version=9,speakerLabel 已补,数据完好。
   - vivo 真机注意:USB 安装弹窗超时极短,253MB APK 上传未完弹窗已自动拒绝 → 需在开发者选项开「USB 安装」或盯屏手点。
+- 2026-12-15: 完成 #9(Media3 1.4.1 → **1.9.4**)。改动文件:
+  - `gradle/libs.versions.toml`(media3 版本)
+  - `data/local/Media3ComposeDataSource.kt`(三处 `EditedMediaItemSequence(...)` → `Builder(emptySet<Int>()).addItems(...)`,抽了 `newSequence()` 小工具;List/vararg 构造器在 1.9 已 @Deprecated)
+  - `data/local/SubtitleOverlay.kt`(`OverlaySettings` 包迁移 effect→common 且变接口,Builder 用 `StaticOverlaySettings.Builder`;注释记录原因)
+  - `compileDebugKotlin` ✅、`testDebugUnitTest` 21 用例全绿 ✅。**剩余:真机回归 Pass1/Pass2(含字幕烧录位置/尺寸——1.4.0 起 overlay 矩阵有坐标翻转调整,我们 x=0 不受影响,但需肉眼确认字幕在底部居中)**
+- 2026-12-15: 依赖天花板调研(Google Maven 实测 aar-metadata):**core-ktx 最新 1.19.1 需 compileSdk 37 + AGP 9.1.0;activity 1.13.0 需 compileSdk 36 + AGP 8.9.1** → 均被 AGP 8.7.3 锁死。lifecycle 2.11.1 / navigation 2.10.2 的 `-android` aar 只要求 compileSdk 34,理论可单独升,但会连带拉高 Compose 版本,建议与 #13/#14 一起做。结论:**当前技术栈下依赖升级已到天花板,只剩 AGP 9.x 一条路。**

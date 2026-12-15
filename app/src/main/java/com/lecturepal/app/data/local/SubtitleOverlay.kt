@@ -1,8 +1,9 @@
 package com.lecturepal.app.data.local
 
 import android.text.SpannableString
+import androidx.media3.common.OverlaySettings
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.effect.OverlaySettings
+import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.effect.TextOverlay
 import com.lecturepal.app.domain.model.Subtitle
 
@@ -69,7 +70,11 @@ class SubtitleOverlay private constructor(
 
     override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
         val visible = activeCue(presentationTimeUs) != null
-        return OverlaySettings.Builder()
+        // ⚠️ Media3 1.9 起：OverlaySettings 变成 androidx.media3.common 里的**接口**，
+        // 原来的 effect.OverlaySettings.Builder 已删除；逐帧设置改由实现类
+        // StaticOverlaySettings.Builder 构造（TextureOverlay.getOverlaySettings
+        // 每帧仍会被回调，所以按帧切 alpha 的做法不受影响）。
+        return StaticOverlaySettings.Builder()
             // backgroundFrameAnchor: 锚在画面下方居中（y=-1 为底边，-0.88 留一点底边距）
             .setBackgroundFrameAnchor(0f, -0.88f)
             // overlayFrameAnchor: 用叠加层自身的底边中央去对齐（y=-1）

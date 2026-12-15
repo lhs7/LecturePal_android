@@ -193,7 +193,11 @@ class Media3ComposeDataSource @Inject constructor(
         val editedItem = EditedMediaItem.Builder(mediaItem)
             .setEffects(effects)
             .build()
-        val composition = Composition.Builder(listOf(EditedMediaItemSequence(listOf(editedItem)))).build()
+        // ⚠️ Media3 1.5+ 起 EditedMediaItemSequence(List) 构造器改为 private，
+        // 必须走 Builder（升级 1.4.1→1.9.4 时编译报错处）。
+        val composition = Composition.Builder(
+            listOf(newSequence(editedItem))
+        ).build()
 
         withTimeout(composeTimeoutMs) {
             composeWithTransformer(composition, outputPath)
@@ -238,6 +242,16 @@ class Media3ComposeDataSource @Inject constructor(
             android.util.Log.d(TAG, "Background music: ${file.name}")
         }
     }
+
+    /**
+     * 单 item 序列。Media3 1.9 起 `EditedMediaItemSequence.Builder(List)` 与
+     * `Builder(vararg)` 均标记 @Deprecated，唯一推荐入口是 `Builder(Set<Integer>)`
+     * （参数是「要移除的效果类型」，留空即不移除任何效果）+ `addItems`。
+     */
+    private fun newSequence(vararg items: EditedMediaItem): EditedMediaItemSequence =
+        EditedMediaItemSequence.Builder(emptySet<Int>())
+            .addItems(items.toList())
+            .build()
 
     private fun buildComposition(mediaInputs: List<MediaInput>, backgroundMusicUri: Uri?): Composition {
         android.util.Log.d(TAG, "Building composition with ${mediaInputs.size} media items")
@@ -299,14 +313,16 @@ class Media3ComposeDataSource @Inject constructor(
             throw Exception("No video items created from media inputs")
         }
 
-        val videoSequence = EditedMediaItemSequence(videoEditedItems.toList())
+        val videoSequence = EditedMediaItemSequence.Builder(emptySet<Int>())
+            .addItems(videoEditedItems.toList())
+            .build()
         val sequences = mutableListOf<EditedMediaItemSequence>()
         sequences.add(videoSequence)
 
         if (backgroundMusicUri != null) {
             val audioItem = MediaItem.fromUri(backgroundMusicUri)
             val editedAudioItem = EditedMediaItem.Builder(audioItem).build()
-            val audioSequence = EditedMediaItemSequence(listOf(editedAudioItem))
+            val audioSequence = newSequence(editedAudioItem)
             sequences.add(audioSequence)
             android.util.Log.d(TAG, "Added background music sequence")
         }
