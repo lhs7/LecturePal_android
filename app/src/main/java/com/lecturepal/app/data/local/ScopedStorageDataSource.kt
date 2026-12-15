@@ -83,6 +83,23 @@ class ScopedStorageDataSource @Inject constructor(
         return file.absolutePath
     }
 
+    /**
+     * 找这次讲座的**原始摄像头录像**（`video_<ts>.mp4`）。
+     *
+     * 🔴 合成成功后 `lecture_sessions.videoPath` 会被改写成 `final_*.mp4`，
+     * 原始录像的路径就不在库里了。用户明确要求「原视频也保留」，所以这里
+     * 按文件名前缀从会话目录反查——比再加一个 DB 列（要配一次 Room 迁移
+     * + schema JSON + 迁移测试）成本低得多。
+     */
+    fun findRawVideoPath(lectureId: String): String? {
+        val dir = File(context.filesDir, "$APP_DIR/$lectureId")
+        if (!dir.isDirectory) return null
+        return dir.listFiles()
+            ?.filter { it.isFile && it.name.startsWith("video_") && it.name.endsWith(".mp4") }
+            ?.maxByOrNull { it.length() }
+            ?.absolutePath
+    }
+
     fun createAudioSliceFile(lectureId: String): String {
         val dir = getLectureDir(lectureId)
         val timestamp = System.currentTimeMillis()

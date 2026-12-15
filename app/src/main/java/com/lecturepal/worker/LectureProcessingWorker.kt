@@ -2,6 +2,7 @@ package com.lecturepal.worker
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -9,6 +10,7 @@ import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.net.Uri
 import android.provider.MediaStore
+import androidx.core.content.ContextCompat
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
@@ -16,6 +18,7 @@ import androidx.work.workDataOf
 import com.lecturepal.app.core.FileUtils
 import com.lecturepal.app.core.LogTrack
 import com.lecturepal.app.data.local.SherpaSubtitleDataSource
+import com.lecturepal.app.data.service.ComposeForegroundService
 import com.lecturepal.app.domain.model.LectureSession
 import com.lecturepal.app.domain.model.LectureSession.ProcessingStatus
 import com.lecturepal.app.domain.repository.ILectureRepo
@@ -240,6 +243,12 @@ class LectureProcessingWorker @AssistedInject constructor(
             LogTrack.lectureI(lectureId, "PROCESSING_COMPLETED",
                 "video=$videoSuccess audio=$audioSuccess subtitle=$subtitleSuccess ai=$aiSuccess")
             LogTrack.lectureWorker(lectureId, "WORKER_PROCESS_SUCCESS", id.toString())
+
+            // 自动合成：后处理（ASR/字幕/AI）跑完就排队合成「矫正图幻灯片 + 音频 +
+            // 烧录字幕」，用户不用再手动点「合成视频」。合成跑在
+            // ComposeForegroundService（前台通知），失败时播放页仍保留手动重试入口。
+            startAutoCompose(lectureId)
+
             return partialSuccess(lectureId, videoSuccess, audioSuccess, subtitleSuccess, aiSuccess, subtitleCount)
 
         } catch (e: Exception) {
@@ -777,6 +786,27 @@ class LectureProcessingWorker @AssistedInject constructor(
         val updateValues = ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }
         applicationContext.contentResolver.update(uri, updateValues, null, null)
         return uri.toString()
+    }
+
+    /**
+     * 处理完成后自动触发视频合成。
+     *
+     * 🔴 Android 12+ 有「后台启动前台服务」限制，Worker 里直接
+     * `startForegroundService` 可能抛 `ForegroundServiceStartNotAllowedException`。
+     * 所以这里只做**尽力而为**：失败只记日志，播放页打开时还有一次机会
+     * （`PlaybackViewModel.loadSession()` 里会补一次，那时应用在前台）。
+     */
+    private fun startAutoCompose(lectureId: String) {
+        try {
+            val intent = Intent(applicationContext, ComposeForegroundService::class.java).apply {
+                action = ComposeForegroundService.ACTION_START_COMPOSE
+                putExtra(ComposeForegroundService.EXTRA_LECTURE_ID, lectureId)
+            }
+            ContextCompat.startForegroundService(applicationContext, intent)
+            LogTrack.lectureI(lectureId, "COMPOSE_AUTO_ENQUEUED", "trigger=processing_completed")
+        } catch (e: Exception) {
+            LogTrack.lectureW(lectureId, "COMPOSE_AUTO_ENQUEUE_FAILED", "reason=${e.message}")
+        }
     }
 
     private fun partialSuccess(

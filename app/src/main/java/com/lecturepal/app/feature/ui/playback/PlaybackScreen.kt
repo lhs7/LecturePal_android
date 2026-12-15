@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
@@ -38,10 +40,12 @@ import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -58,6 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -124,7 +129,8 @@ fun PlaybackScreen(
                     }
                 }
                 is PlaybackViewModel.UiState.Loaded -> {
-                    val session = (uiState as PlaybackViewModel.UiState.Loaded).session
+                    val loaded = uiState as PlaybackViewModel.UiState.Loaded
+                    val session = loaded.session
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -162,7 +168,9 @@ fun PlaybackScreen(
                     // verticalScroll，导致 SessionTab 底部的操作按钮被推出屏幕。
                     Box(modifier = Modifier.weight(1f)) {
                         when (activeTab) {
-                            TabType.SESSION -> SessionTab(session, viewModel, lectureId, onPlayVideo)
+                            TabType.SESSION -> SessionTab(
+                                session, viewModel, lectureId, onPlayVideo, loaded.rawVideoPath
+                            )
                             TabType.SUBTITLES -> SubtitlesTab(subtitles, viewModel, lectureId)
                             TabType.SLICES -> SlicesTab(audioSlices, viewModel, lectureId, session.durationMs)
                             TabType.IMAGES -> ImagesTab(captureImages, viewModel, lectureId)
@@ -242,7 +250,9 @@ fun SessionTab(
     session: com.lecturepal.app.domain.model.LectureSession,
     viewModel: PlaybackViewModel,
     lectureId: String,
-    onPlayVideo: (String, String, String?) -> Unit = { _, _, _ -> }
+    onPlayVideo: (String, String, String?) -> Unit = { _, _, _ -> },
+    /** 原始摄像头录像路径；合成后用于「改看原始录像」入口。 */
+    rawVideoPath: String? = null
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var showRenameDialog by remember { mutableStateOf(false) }
@@ -362,63 +372,95 @@ fun SessionTab(
 
         Column(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // 🔴 此前 isVideoGenerated 为 true（录制后即为 true）时合成按钮被 else 分支隐藏，
-            // 用户永远看不到"合成视频"入口。改为：播放和合成按钮都常驻显示，
-            // 合成中禁用按钮并显示进度。
+            // 🔴 这里原来是 5 个 fillMaxWidth 的实心 Button 竖排——全是最高权重，
+            // 没有主次，也看不出哪项做过没有，整屏像个 demo。按 Material 3 的
+            // 权重分级重做（一个界面只允许一个 filled）：
+            //   filled   → 播放（唯一主操作）
+            //   text     → 「改看原始录像」这类备选入口
+            //   tonal    → 合成（强次级，且要显示进度）
+            //   outlined → 生成字幕 / 矫正图片 / 重跑（工具类，带状态副标题）
             val isComposing = uiState is PlaybackViewModel.UiState.Composing
+            val canPlay = session.isVideoGenerated && !session.videoPath.isNullOrEmpty()
 
-            if (session.isVideoGenerated && !session.videoPath.isNullOrEmpty()) {
+            // ---- 主操作：播放 ----
+            if (canPlay) {
                 Button(
                     onClick = { onPlayVideo(lectureId, session.videoPath!!, session.subtitleVttPath) },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !isComposing
+                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                    enabled = !isComposing,
+                    shape = RoundedCornerShape(16.dp)
                 ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = "播放视频")
-                    Text("播放视频", modifier = Modifier.padding(start = 8.dp))
+                    Icon(Icons.Default.PlayArrow, contentDescription = null)
+                    Text(
+                        if (session.isComposedVideo) "播放合成视频" else "播放原始录像",
+                        modifier = Modifier.padding(start = 8.dp),
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                // 合成后原片仍在（video_*.mp4 从不删），给一个最低权重的备选入口
+                if (session.isComposedVideo && !rawVideoPath.isNullOrEmpty()) {
+                    TextButton(
+                        // 原片本身没有烧录字幕，这里挂软字幕轨正好（播放页会显示 CC 开关）
+                        onClick = { onPlayVideo(lectureId, rawVideoPath, session.subtitleVttPath) },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !isComposing
+                    ) {
+                        Text("改看原始录像（摄像头画面）", fontSize = 14.sp)
+                    }
                 }
             }
 
-            Button(
+            // ---- 次级：合成 ----
+            FilledTonalButton(
                 onClick = { viewModel.composeVideo(lectureId) },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !isComposing
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                enabled = !isComposing,
+                shape = RoundedCornerShape(16.dp)
             ) {
-                Icon(Icons.Default.VideoLibrary, contentDescription = "合成视频")
-                Text(if (isComposing) "合成中…" else "合成视频", modifier = Modifier.padding(start = 8.dp))
+                Icon(Icons.Default.VideoLibrary, contentDescription = null, modifier = Modifier.size(20.dp))
+                Text(
+                    when {
+                        isComposing -> "合成中…"
+                        session.isComposedVideo -> "重新合成视频"
+                        else -> "合成视频"
+                    },
+                    modifier = Modifier.padding(start = 8.dp)
+                )
             }
-
             if (isComposing) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
 
-            Button(
-                onClick = { viewModel.rebuildSubtitlesAndSummary(lectureId) },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !isComposing
-            ) {
-                Icon(Icons.Default.Subtitles, contentDescription = "重新生成字幕与摘要")
-                Text("重新生成字幕与摘要", modifier = Modifier.padding(start = 8.dp))
+            // ---- 工具类：两列网格 + 状态副标题 ----
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ActionTile(
+                    icon = Icons.Default.Subtitles,
+                    title = "生成字幕",
+                    subtitle = if (session.subtitleCueCount > 0) "${session.subtitleCueCount} 条" else "未生成",
+                    modifier = Modifier.weight(1f),
+                    enabled = !isComposing,
+                    onClick = { viewModel.generateSubtitles(lectureId) }
+                )
+                ActionTile(
+                    icon = Icons.Default.Image,
+                    title = "矫正图片",
+                    subtitle = "${session.imageCount} 张",
+                    modifier = Modifier.weight(1f),
+                    enabled = !isComposing,
+                    onClick = { viewModel.correctImages(lectureId) }
+                )
             }
-
-            Button(
-                onClick = { viewModel.generateSubtitles(lectureId) },
+            ActionTile(
+                icon = Icons.Default.Subtitles,
+                title = "重新生成字幕与摘要",
+                subtitle = "重跑语音识别与 AI 分析",
                 modifier = Modifier.fillMaxWidth(),
-                enabled = !isComposing
-            ) {
-                Icon(Icons.Default.Subtitles, contentDescription = "生成字幕")
-                Text("生成字幕", modifier = Modifier.padding(start = 8.dp))
-            }
-
-            Button(
-                onClick = { viewModel.correctImages(lectureId) },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !isComposing
-            ) {
-                Icon(Icons.Default.Image, contentDescription = "矫正图片")
-                Text("矫正图片", modifier = Modifier.padding(start = 8.dp))
-            }
+                enabled = !isComposing,
+                onClick = { viewModel.rebuildSubtitlesAndSummary(lectureId) }
+            )
         }
     }
 }
@@ -614,6 +656,43 @@ private fun ProcessingState(title: String, progress: Int? = null) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
             Text(title, fontSize = 16.sp)
+        }
+    }
+}
+
+/**
+ * 工具类操作按钮（outlined 权重）。
+ *
+ * 用「图标 + 标题 + 状态副标题」两行替代原来的单行实心药丸：一眼能看出
+ * 这项做过没有、有多少，不必再回头去状态卡片里找。放在两列网格里还能
+ * 把 5 个同权重按钮压成 1 主 + 1 次级 + 3 工具，整屏不再全是蓝色实心块。
+ */
+@Composable
+private fun ActionTile(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 64.dp),
+        enabled = enabled,
+        shape = RoundedCornerShape(16.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+    ) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+        Spacer(modifier = Modifier.width(8.dp))
+        Column(modifier = Modifier.weight(1f, fill = false)) {
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            Text(
+                subtitle,
+                fontSize = 12.sp,
+                maxLines = 1,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

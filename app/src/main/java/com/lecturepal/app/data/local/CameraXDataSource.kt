@@ -5,11 +5,11 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.media.ExifInterface
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.os.Build
-import android.util.Size
 import android.view.Surface
 import android.view.WindowManager
 import androidx.annotation.RequiresApi
@@ -18,6 +18,8 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FileOutputOptions
 import androidx.camera.video.Quality
@@ -40,6 +42,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.ExecutorService
@@ -98,8 +101,8 @@ class CameraXDataSource @Inject constructor(
 
     companion object {
         private const val TAG = "LecturePal_Camera"
-        private const val VIDEO_TARGET_WIDTH = 1280
-        private const val VIDEO_TARGET_HEIGHT = 720
+        // 录像分辨率由 QualitySelector.from(Quality.HD)（1280x720）决定；
+        // 抓拍分辨率走 ResolutionSelector 的 16:9 策略，见 initializeCamera。
         private const val MIN_MP4_FILE_SIZE = 1024L
     }
 
@@ -150,7 +153,20 @@ class CameraXDataSource @Inject constructor(
             preview = Preview.Builder().build()
             imageCapture = ImageCapture.Builder()
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                .setTargetResolution(Size(VIDEO_TARGET_WIDTH, VIDEO_TARGET_HEIGHT))
+                // 🔴 不要用 setTargetResolution(Size(1280,720)) 选抓拍分辨率。
+                // CameraX 选流前会先把目标尺寸按 targetRotation 旋进 sensor 坐标系：
+                // 竖屏（targetRotation=ROTATION_0）时 1280x720 被旋成 720x1280 的
+                // 竖幅请求，而设备没有 4.7MP 的竖幅 JPEG，于是退回**正方形**
+                // 2176x2176（真机日志：`ImageCapture: primaryStreamSpec =
+                // StreamSpec{resolution=2176x2176}`），画面左右被裁掉一截。
+                // 改用宽高比策略后，选流与屏幕方向无关，稳定拿到 16:9 的 2176x1224。
+                .setResolutionSelector(
+                    ResolutionSelector.Builder()
+                        .setAspectRatioStrategy(
+                            AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
+                        )
+                        .build()
+                )
                 .setTargetRotation(initialRotation)
                 .build()
 
@@ -331,6 +347,17 @@ class CameraXDataSource @Inject constructor(
                                         val rotationDegrees = image.imageInfo.rotationDegrees
                                         val buffer = image.planes[0].buffer
                                         val bytes = ByteArray(buffer.remaining()).also { buffer.get(it) }
+                                        // CameraX 给的 rotationDegrees 是**残差**
+                                        // （requestRotation - HAL 已经写进 JPEG 的 EXIF 旋转，
+                                        // 见 ProcessingInput2Packet.createPacketWithHalRotation），
+                                        // 所以必须把原始 EXIF 一起记下来，才能判断方向对不对。
+                                        val exifOrientation = try {
+                                            ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(
+                                                ExifInterface.TAG_ORIENTATION, -1
+                                            )
+                                        } catch (e: Exception) {
+                                            -1
+                                        }
                                         val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                                             ?: throw IllegalStateException("JPEG decode failed")
                                         val upright = if (rotationDegrees % 360 != 0) {
@@ -348,7 +375,9 @@ class CameraXDataSource @Inject constructor(
                                         if (upright !== decoded) decoded.recycle()
                                         upright.recycle()
                                         LogTrack.lectureCapture(lectureId, "CAPTURE_ROTATION", "camera",
-                                            "displayRot=$displayRotation rotationDegrees=$rotationDegrees out=${outW}x${outH}")
+                                            "displayRot=$displayRotation targetRotation=${ic.targetRotation} " +
+                                                "rotationDegrees=$rotationDegrees buffer=${image.width}x${image.height} " +
+                                                "exifOrientation=$exifOrientation out=${outW}x${outH}")
 
                                         _cameraState.value = CameraState.READY
                                         captureInProgress.set(false)

@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lecturepal.app.core.Result
 import com.lecturepal.app.data.local.Media3ComposeDataSource
+import com.lecturepal.app.data.local.ScopedStorageDataSource
 import com.lecturepal.app.data.service.ComposeForegroundService
 import com.lecturepal.app.domain.model.AudioSlice
 import com.lecturepal.app.domain.model.CaptureImage
@@ -35,6 +36,7 @@ class PlaybackViewModel @Inject constructor(
     private val audioSliceUseCase: AudioSliceUseCase,
     private val capturePptUseCase: CapturePptUseCase,
     private val media3ComposeDataSource: Media3ComposeDataSource,
+    private val scopedStorageDataSource: ScopedStorageDataSource,
     @ApplicationContext private val context: Context
 ) : ViewModel() {
 
@@ -53,9 +55,32 @@ class PlaybackViewModel @Inject constructor(
     private val _captureImages = MutableStateFlow<List<CaptureImage>>(emptyList())
     val captureImages: StateFlow<List<CaptureImage>> = _captureImages
 
+    /**
+     * 已经自动触发过合成的会话。防止「合成失败 → 刷新页面 → 再触发」的死循环：
+     * 同一个 ViewModel 实例内每场讲座只自动补一次，之后只留手动按钮。
+     */
+    private val autoComposeAttempted = mutableSetOf<String>()
+
+    /** 这些处理终态代表「抓拍图 + 音频已经就绪」，可以拿去合成。 */
+    private val composableStates = setOf(
+        LectureSession.ProcessingStatus.COMPLETED,
+        LectureSession.ProcessingStatus.PARTIAL_AI_FAILED,
+        LectureSession.ProcessingStatus.PARTIAL_SUBTITLE_FAILED
+    )
+
     sealed class UiState {
         object Loading : UiState()
-        data class Loaded(val session: LectureSession) : UiState()
+        data class Loaded(
+            val session: LectureSession,
+            /**
+             * 原始摄像头录像路径（`video_*.mp4`）。
+             *
+             * 合成成功后 [LectureSession.videoPath] 会被改写成 `final_*.mp4`，
+             * 原片路径就不再出现在库表里；用户要求「合成版为主、原片也保留可看」，
+             * 所以由 ViewModel 单独反查并随状态一起下发。
+             */
+            val rawVideoPath: String? = null
+        ) : UiState()
         object Rebuilding : UiState()
         data class Failed(val message: String) : UiState()
         object SliceAudio : UiState()
@@ -68,10 +93,14 @@ class PlaybackViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             val result = lectureManageUseCase.getSessionById(lectureId)
             if (result.isSuccess && result.data != null) {
-                _uiState.value = UiState.Loaded(result.data)
+                _uiState.value = UiState.Loaded(
+                    session = result.data,
+                    rawVideoPath = scopedStorageDataSource.findRawVideoPath(lectureId)
+                )
                 loadSubtitles(lectureId)
                 loadAudioSlices(lectureId)
                 loadCaptureImages(lectureId)
+                autoComposeIfNeeded(result.data)
             } else {
                 _uiState.value = UiState.Failed(result.message)
             }
@@ -177,6 +206,43 @@ class PlaybackViewModel @Inject constructor(
                 loadSession(lectureId)
             } else {
                 _uiState.value = UiState.Failed(result.message)
+            }
+        }
+    }
+
+    /**
+     * 处理已完成、但还没合成时，进入本页自动补一次合成。
+     *
+     * 与 `LectureProcessingWorker.startAutoCompose()` 互补：Android 12+ 不允许
+     * 后台启动前台服务，Worker 里那一次可能被系统拒绝；用户打开这一页时应用在
+     * 前台，一定能启动。
+     *
+     * 🔴 刻意不复用 [composeVideo]：那个方法会把 uiState 置成 Composing 并阻塞
+     * 轮询最长 15 分钟，用户一进页面就看不到内容。这里只启动服务 + 安静轮询，
+     * 完成后再刷新数据。
+     */
+    private fun autoComposeIfNeeded(session: LectureSession) {
+        if (session.isComposedVideo || session.imageCount <= 0) return
+        if (session.processingStatus !in composableStates) return
+        if (media3ComposeDataSource.isComposing()) return
+        if (!autoComposeAttempted.add(session.lectureId)) return
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val originalVideoPath = session.videoPath ?: ""
+            val intent = Intent(context, ComposeForegroundService::class.java).apply {
+                action = ComposeForegroundService.ACTION_START_COMPOSE
+                putExtra(ComposeForegroundService.EXTRA_LECTURE_ID, session.lectureId)
+            }
+            try {
+                context.startForegroundService(intent)
+                val finished = withTimeoutOrNull(900_000L) {
+                    awaitComposeFinished(session.lectureId, originalVideoPath)
+                }
+                if (finished == true) {
+                    loadSession(session.lectureId)
+                }
+            } catch (_: Exception) {
+                // 启动失败就退回手动「合成视频」按钮，不打扰用户
             }
         }
     }
