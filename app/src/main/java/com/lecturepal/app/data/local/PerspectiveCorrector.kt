@@ -351,6 +351,8 @@ class PerspectiveCorrector {
         Imgproc.cvtColor(scaled, gray, Imgproc.COLOR_RGBA2GRAY)
         stats.grayWidth = gray.cols()
         stats.grayHeight = gray.rows()
+        // 亮度先验的基准：投影幕通常明显亮于周围环境
+        val grayMean = Core.mean(gray).`val`[0]
 
         val blurred = Mat()
         Imgproc.GaussianBlur(gray, blurred, Size(3.0, 3.0), 0.0)
@@ -454,7 +456,7 @@ class PerspectiveCorrector {
                         continue
                     }
 
-                    val score = scoreCandidate(mappedPoints, area, areaRatio, origWidth, origHeight, contour)
+                    val score = scoreCandidate(mappedPoints, area, areaRatio, origWidth, origHeight, contour, gray, grayMean)
                     if (score > 0) {
                         val rect = Imgproc.boundingRect(contour)
                         val rectArea = rect.width.toDouble() * rect.height.toDouble()
@@ -490,7 +492,7 @@ class PerspectiveCorrector {
                     val pts5 = quad.toArray()
                     val best4 = extractBestQuadFrom5(pts5, origWidth, origHeight, scale)
                     if (best4 != null) {
-                        val score = scoreCandidate(best4, area, areaRatio, origWidth, origHeight, contour)
+                        val score = scoreCandidate(best4, area, areaRatio, origWidth, origHeight, contour, gray, grayMean)
                         if (score > 0) {
                             candidates.add(QuadCandidate(
                                 points = best4,
@@ -686,7 +688,9 @@ class PerspectiveCorrector {
         areaRatio: Double,
         imgWidth: Int,
         imgHeight: Int,
-        contour: MatOfPoint
+        contour: MatOfPoint,
+        gray: Mat,
+        grayMean: Double
     ): Double {
         var score = 0.0
 
@@ -725,17 +729,24 @@ class PerspectiveCorrector {
         score += positionScore * 0.8
 
         // 5. 宽高比得分
+        // 🔴 原来给 0.7~1.5（接近正方形）最高分，对「投影幕 / 笔记本屏」是反的：
+        // 屏幕普遍 16:9(1.78) / 16:10(1.6)，而黑板边框、纸张、键盘区这些干扰
+        // 项反而更接近正方形。真机日志里被选中的候选 aspectRatio=0.98（正方），
+        // 真正那块屏幕被压到 0.7 分。改为对 16:9/16:10 加权，同时保留竖屏
+        // 屏幕（0.55~0.8）的合理分数。
         val sorted = orderPoints(points.map { Point(it.x, it.y) }.toTypedArray())
         val w = max(distance(sorted[0], sorted[1]), distance(sorted[2], sorted[3]))
         val h = max(distance(sorted[0], sorted[3]), distance(sorted[1], sorted[2]))
         val aspectRatio = if (h > 0) w / h else 0.0
         val aspectScore = when {
-            aspectRatio in 0.7..1.5 -> 1.0
-            aspectRatio in 0.5..2.0 -> 0.7
-            aspectRatio in 0.3..3.0 -> 0.3
+            aspectRatio in 1.3..2.2 -> 1.0   // 16:9 / 16:10 横屏幕
+            aspectRatio in 1.0..1.3 || aspectRatio in 2.2..2.7 -> 0.75
+            aspectRatio in 0.55..0.80 -> 0.6 // 竖屏屏幕
+            aspectRatio in 0.80..1.0 -> 0.45 // 接近正方形：多为干扰项
+            aspectRatio in 0.3..0.55 -> 0.25
             else -> 0.1
         }
-        score += aspectScore * 1.2
+        score += aspectScore * 1.8
 
         // 6. 边缘覆盖分
         val edgeCoverageScore = scoreEdgeCoverage(points, imgWidth, imgHeight)
@@ -745,7 +756,47 @@ class PerspectiveCorrector {
         val perspectiveScore = scorePerspectiveDistortion(points)
         score += perspectiveScore * 0.5
 
+        // 8. 亮度先验：投影幕 / 笔记本屏普遍明显亮于环境（教室墙面、桌面、人）。
+        //    这是最便宜也最有效的判别项 —— 真机里大量失败候选是墙缝、桌沿、键盘区，
+        //    它们在几何上都能凑出四边形，但都比屏幕暗得多。
+        if (grayMean > 1.0) {
+            val inside = meanBrightnessInsideQuad(gray, sorted)
+            val ratio = inside / grayMean
+            val brightnessScore = ((ratio - 1.0) / 0.6).coerceIn(0.0, 1.0)
+            score += brightnessScore * 1.2
+        }
+
         return score
+    }
+
+    /**
+     * 用四边形内部 6x6 采样点的平均灰度近似「这块区域有多亮」。
+     *
+     * 不走 `Core.mean(gray, mask)` 建掩膜：候选有几十个，每个都 fillPoly 一次太慢，
+     * 而判断「亮 vs 不亮」这个量级用 25 个双线性采样点足够。
+     *
+     * @param sorted 已按 TL→TR→BR→BL 排序的四个角点
+     */
+    private fun meanBrightnessInsideQuad(gray: Mat, sorted: Array<Point>): Double {
+        if (gray.empty() || sorted.size != 4) return 0.0
+        var sum = 0.0
+        var n = 0
+        val steps = 6
+        for (i in 1 until steps) {
+            for (j in 1 until steps) {
+                val u = i.toDouble() / steps
+                val v = j.toDouble() / steps
+                val x = (1 - u) * (1 - v) * sorted[0].x + u * (1 - v) * sorted[1].x +
+                    u * v * sorted[2].x + (1 - u) * v * sorted[3].x
+                val y = (1 - u) * (1 - v) * sorted[0].y + u * (1 - v) * sorted[1].y +
+                    u * v * sorted[2].y + (1 - u) * v * sorted[3].y
+                val px = x.toInt().coerceIn(0, gray.cols() - 1)
+                val py = y.toInt().coerceIn(0, gray.rows() - 1)
+                sum += gray.get(py, px)[0]
+                n++
+            }
+        }
+        return if (n > 0) sum / n else 0.0
     }
 
     /**

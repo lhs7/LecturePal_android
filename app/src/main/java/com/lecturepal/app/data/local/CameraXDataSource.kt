@@ -2,15 +2,21 @@ package com.lecturepal.app.data.local
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.os.Build
 import android.util.Size
+import android.view.Surface
+import android.view.WindowManager
 import androidx.annotation.RequiresApi
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FileOutputOptions
@@ -35,6 +41,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -200,6 +207,32 @@ class CameraXDataSource @Inject constructor(
 
     // ---- 拍照 (幂等保护 + 状态机) ----
 
+    /**
+     * 取「此刻」屏幕的旋转角（`Surface.ROTATION_0/90/180/270`）。
+     *
+     * 🔴 不要在初始化时把旋转角存成常量：本页 Activity 声明了 `configChanges`，
+     * 旋转时 **不会重建**，`initializeCamera` 也就不会再跑一次，存下来的旧角度
+     * 会一直用到录制结束。真机复现（vivo V2057A）：竖屏开始录、中途横过来，
+     * 之后拍到的 PPT 全部方向错乱。每次拍照/开录前现取一次才准。
+     *
+     * 优先 `context.display`（API 30+，跟随当前窗口），否则退回
+     * `WindowManager.defaultDisplay`（API 29）。
+     */
+    private fun currentDisplayRotation(): Int {
+        val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                context.display?.rotation ?: wm?.defaultDisplay?.rotation ?: Surface.ROTATION_0
+            } else {
+                @Suppress("DEPRECATION")
+                wm?.defaultDisplay?.rotation ?: Surface.ROTATION_0
+            }
+        } catch (e: Exception) {
+            LogTrack.w("CAPTURE_ROTATION_FALLBACK", "reason=${e.message}")
+            Surface.ROTATION_0
+        }
+    }
+
     private fun logCaptureState(lectureId: String, oldState: CaptureSubState, newState: CaptureSubState, reason: String = "") {
         LogTrack.lectureCapture(lectureId, "CAPTURE_STATE", "camera",
             "old=$oldState new=$newState reason=$reason")
@@ -238,8 +271,11 @@ class CameraXDataSource @Inject constructor(
                     captureSubState = CaptureSubState.CAPTURE_IN_PROGRESS
                     _cameraState.value = CameraState.CAPTURING
                     val imageFile = scopedStorageDataSource.createImageFile(lectureId)
-                    val outputFileOptions = ImageCapture.OutputFileOptions.Builder(imageFile).build()
                     val gen = cameraGeneration
+
+                    // 🔴 每次拍照前刷新 targetRotation（旋转不重建 Activity，见 currentDisplayRotation）。
+                    val displayRotation = currentDisplayRotation()
+                    imageCapture?.targetRotation = displayRotation
 
                     return@withContext suspendCancellableCoroutine { continuation ->
                         continuation.invokeOnCancellation {
@@ -263,21 +299,74 @@ class CameraXDataSource @Inject constructor(
                             continuation.resumeWith(Result.failure(IllegalStateException("相机未初始化，无法抓拍")))
                             return@suspendCancellableCoroutine
                         }
-                        val result = imageCapture?.takePicture(outputFileOptions, executor,
-                            object : ImageCapture.OnImageSavedCallback {
-                                override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
-                                    if (!continuation.isActive) return
-                                    // Stale callback 保护
-                                    if (cameraGeneration != gen) {
-                                        LogTrack.lectureCapture(lectureId, "STALE_CALLBACK_IGNORED", "camera",
-                                            "callbackGeneration=$gen currentGeneration=$cameraGeneration type=ImageCapture.onImageSaved")
-                                        return
+                        // 🔴 改用 OnImageCapturedCallback 自己落盘，而不是让
+                        // OutputFileOptions 直写文件。原因：vivo V2057A 的相机 HAL
+                        // 会往 JPEG 里写 `Orientation=0`（EXIF 规范里 0 是非法值），
+                        // CameraX 的补丁也没纠正过来，下游 ExifInterface 读到 0 就
+                        // 当成「不旋转」→ 抓拍的 PPT 全躺着，透视矫正再基于躺着的
+                        // 图跑，输出 180° 倒置、识别率也崩。
+                        // ImageProxy.imageInfo.rotationDegrees 是 CameraX 给的权威
+                        // 「让这张图正过来需要顺时针转多少度」，自己转完再存，
+                        // 产物方向就是确定的（EXIF 归一为 1）。
+                        val ic = imageCapture ?: run {
+                            _cameraState.value = CameraState.READY
+                            captureInProgress.set(false)
+                            logCaptureState(lectureId, captureSubState, CaptureSubState.CAPTURE_FAILED,
+                                "imageCapture became null before takePicture")
+                            captureSubState = CaptureSubState.CAPTURE_FAILED
+                            continuation.resumeWith(Result.failure(IllegalStateException("ImageCapture is null")))
+                            return@suspendCancellableCoroutine
+                        }
+                        ic.takePicture(executor,
+                            object : ImageCapture.OnImageCapturedCallback() {
+                                override fun onCaptureSuccess(image: ImageProxy) {
+                                    try {
+                                        if (!continuation.isActive) return
+                                        // Stale callback 保护
+                                        if (cameraGeneration != gen) {
+                                            LogTrack.lectureCapture(lectureId, "STALE_CALLBACK_IGNORED", "camera",
+                                                "callbackGeneration=$gen currentGeneration=$cameraGeneration type=ImageCapture.onCaptureSuccess")
+                                            return
+                                        }
+                                        val rotationDegrees = image.imageInfo.rotationDegrees
+                                        val buffer = image.planes[0].buffer
+                                        val bytes = ByteArray(buffer.remaining()).also { buffer.get(it) }
+                                        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                            ?: throw IllegalStateException("JPEG decode failed")
+                                        val upright = if (rotationDegrees % 360 != 0) {
+                                            Bitmap.createBitmap(
+                                                decoded, 0, 0, decoded.width, decoded.height,
+                                                Matrix().apply { postRotate(rotationDegrees.toFloat()) },
+                                                true
+                                            )
+                                        } else decoded
+                                        FileOutputStream(imageFile).use { out ->
+                                            upright.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                                        }
+                                        val outW = upright.width
+                                        val outH = upright.height
+                                        if (upright !== decoded) decoded.recycle()
+                                        upright.recycle()
+                                        LogTrack.lectureCapture(lectureId, "CAPTURE_ROTATION", "camera",
+                                            "displayRot=$displayRotation rotationDegrees=$rotationDegrees out=${outW}x${outH}")
+
+                                        _cameraState.value = CameraState.READY
+                                        captureInProgress.set(false)
+                                        logCaptureState(lectureId, captureSubState, CaptureSubState.CAPTURE_SUCCESS, "image saved")
+                                        captureSubState = CaptureSubState.CAPTURE_SUCCESS
+                                        continuation.resumeWith(Result.success(imageFile.absolutePath))
+                                    } catch (e: Exception) {
+                                        LogTrack.lectureCapture(lectureId, "CAPTURE_ROTATE_FAILED", "camera",
+                                            "error=${e.message}")
+                                        _cameraState.value = CameraState.READY
+                                        captureInProgress.set(false)
+                                        logCaptureState(lectureId, captureSubState, CaptureSubState.CAPTURE_FAILED,
+                                            "rotate/save error=${e.message}")
+                                        captureSubState = CaptureSubState.CAPTURE_FAILED
+                                        continuation.resumeWith(Result.failure(e))
+                                    } finally {
+                                        image.close()
                                     }
-                                    _cameraState.value = CameraState.READY
-                                    captureInProgress.set(false)
-                                    logCaptureState(lectureId, captureSubState, CaptureSubState.CAPTURE_SUCCESS, "image saved")
-                                    captureSubState = CaptureSubState.CAPTURE_SUCCESS
-                                    continuation.resumeWith(Result.success(imageFile.absolutePath))
                                 }
                                 override fun onError(exception: ImageCaptureException) {
                                     if (!continuation.isActive) return
@@ -296,14 +385,6 @@ class CameraXDataSource @Inject constructor(
                                 }
                             }
                         )
-                        if (result == null) {
-                            _cameraState.value = CameraState.READY
-                            captureInProgress.set(false)
-                            logCaptureState(lectureId, captureSubState, CaptureSubState.CAPTURE_FAILED,
-                                "takePicture returned null")
-                            captureSubState = CaptureSubState.CAPTURE_FAILED
-                            continuation.resumeWith(Result.failure(IllegalStateException("ImageCapture is null")))
-                        }
                     }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -344,6 +425,11 @@ class CameraXDataSource @Inject constructor(
                 val gen = cameraGeneration
                 LogTrack.lectureI(lectureId, "VIDEO_START_REQUESTED", "path=$videoFilePath generation=$gen")
                 LogTrack.lectureI(lectureId, "VIDEO_START", "path=$videoFilePath")
+
+                // 开录前把旋转角刷新到当前屏幕方向（同上：旋转不重建 Activity）。
+                val displayRotation = currentDisplayRotation()
+                videoCapture?.targetRotation = displayRotation
+                LogTrack.lectureI(lectureId, "VIDEO_START_ROTATION", "displayRot=$displayRotation")
 
                 val recording = r.prepareRecording(context, outputOptions)
                     .withAudioEnabled()

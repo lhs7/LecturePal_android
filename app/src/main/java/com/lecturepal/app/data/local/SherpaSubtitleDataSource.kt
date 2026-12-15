@@ -156,6 +156,13 @@ class SherpaSubtitleDataSource @Inject constructor(
                 var totalPcmBytes = 0L
                 var cumulativeTimeMs = 0L
                 var lastProgressLog = 0L
+                // 🔴 result.timestamps 是**相对当前 stream** 的时间（每次 reset 归零），
+                // 不是相对整段音频。此前直接拿它当绝对时间写进 SRT，于是每段都从
+                // 0.1~0.4s 开始、彼此重叠 —— 真机字幕全挤在开头，和音频完全对不上。
+                // sherpa 官方示例也只做 segment 编号、不管绝对时间（见
+                // k2-fsa/sherpa-onnx c-api-examples/streaming-zipformer-c-api.c）。
+                // 这里自己累计：每 reset 一次，就把「当前已解码的音频时长」记为下一段起点。
+                var segmentStartMs = 0L
 
                 while (!outputDone) {
                     // 输入：从 MediaExtractor 读取压缩数据送入解码器
@@ -201,10 +208,12 @@ class SherpaSubtitleDataSource @Inject constructor(
                             if (rec.isEndpoint(activeStream)) {
                                 val result = rec.getResult(activeStream)
                                 if (result.text.isNotBlank()) {
-                                    emitCue(results, result.text, result.timestamps, cumulativeTimeMs)
+                                    emitCue(results, result.text, result.timestamps, cumulativeTimeMs, segmentStartMs)
                                     android.util.Log.d(TAG, "SUBTITLE_ASR_PROGRESS cue=${result.text.take(30)}")
                                 }
                                 rec.reset(activeStream)
+                                // reset 后 timestamps 从 0 重新计，记录下一段的绝对起点
+                                segmentStartMs = cumulativeTimeMs
                             }
 
                             if (cumulativeTimeMs - lastProgressLog > 10000) {
@@ -226,7 +235,7 @@ class SherpaSubtitleDataSource @Inject constructor(
                 }
                 val finalResult = rec.getResult(activeStream)
                 if (finalResult.text.isNotBlank()) {
-                    emitCue(results, finalResult.text, finalResult.timestamps, cumulativeTimeMs)
+                    emitCue(results, finalResult.text, finalResult.timestamps, cumulativeTimeMs, segmentStartMs)
                     android.util.Log.d(TAG, "SUBTITLE_ASR_PROGRESS cue=final: ${finalResult.text.take(30)}")
                 }
 
@@ -255,15 +264,22 @@ class SherpaSubtitleDataSource @Inject constructor(
         out: MutableList<SubtitleResult>,
         text: String,
         timestamps: FloatArray,
-        currentTimeMs: Long
+        currentTimeMs: Long,
+        segmentStartMs: Long
     ) {
         val cleaned = cleanChineseText(text)
         if (cleaned.isEmpty()) return
 
-        val startMs = if (timestamps.isNotEmpty()) (timestamps.first() * 1000).toLong() else 0L
+        // timestamps 相对本段起点 → 加上 segmentStartMs 得到整段音频里的绝对时间。
+        // 少了这一步，每段字幕都会落在音频开头并互相重叠（真机已复现）。
+        val startMs = if (timestamps.isNotEmpty()) {
+            (segmentStartMs + (timestamps.first() * 1000).toLong()).coerceAtLeast(0L)
+        } else {
+            segmentStartMs.coerceAtLeast(0L)
+        }
         val endMs = if (timestamps.isNotEmpty()) {
-            ((timestamps.last() * 1000).toLong() + ENDING_PADDING_MS)
-                .coerceAtMost(currentTimeMs.coerceAtLeast(0L))
+            (segmentStartMs + (timestamps.last() * 1000).toLong() + ENDING_PADDING_MS)
+                .coerceAtMost(currentTimeMs.coerceAtLeast(startMs))
                 .coerceAtLeast(startMs)
         } else {
             currentTimeMs.coerceAtLeast(startMs)

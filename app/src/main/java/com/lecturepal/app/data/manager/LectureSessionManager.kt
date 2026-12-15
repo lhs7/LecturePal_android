@@ -278,6 +278,17 @@ class LectureSessionManager @Inject constructor(
      * lambda 里，return 无法穿越 withContext 边界（编译报 "'return' is prohibited here"）。
      */
     private suspend fun stopRecordingLocked(): LectureSession {
+        // 🔴 已经正常停完的会话再来一次 stop，必须直接返回既有结果，不能重跑停止序列。
+        // 真机复现（session 13f92c14）：悬浮面板的停止按钮点了之后面板自动收起，
+        // 录制页的 Compose 停止按钮又露出来，用户再点一下 → 第二次 stop 进来时
+        // activeRecording 已是 null → stopVideoRecording() 返回空串 → 判定
+        // VIDEO_STOP_FAILED，**把上一次 RECORDING_SUCCESS 的结果整个覆盖掉**，
+        // 连带 111MB 的原始录像被当成「没有视频」，合成退化成 PPT 图片幻灯片。
+        if (!isRunning.get() && currentSession?.isCompleted == true) {
+            LogTrack.lectureW(currentLectureId, "SESSION_STOP_IGNORED",
+                "already completed — returning previous result state=${currentSession?.recordingState}")
+            return currentSession!!
+        }
         if (isStopping.get() || _sessionState.value == SessionState.STOPPING_CAPTURE ||
                 _sessionState.value == SessionState.STOPPING_VIDEO ||
                 _sessionState.value == SessionState.STOPPING_AUDIO ||
