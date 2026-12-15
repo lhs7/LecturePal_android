@@ -127,7 +127,7 @@
 - **现状:** #1 已做 Keystore 崩溃容错,短期不紧迫
 - **方案:** DataStore 做持久化 + Keystore AES/GCM 直接加密(或引 Tink);迁移时需读旧 EncryptedSharedPreferences 数据写入新存储后再删
 - **工作量:** 中(半天)
-- **状态:** ⬜
+- **状态:** ✅ 代码层完成(2026-12-15:`EncryptedPrefsManager` 重写为 **Keystore AES/GCM(值加密)+ 普通 SharedPreferences(持久化)**,公开 API 与调用契约(同步 getter 实时读盘)零改动。**有意偏离原方案的 DataStore**——Provider 的 apiKey/model 是非 suspend getter,DataStore 只能 runBlocking/内存缓存,会破坏契约,持久化层保持 SharedPreferences(安全性等价)。首启动自动迁移旧 `lecturepal_secure_prefs` 数据并删旧文件;security-crypto 依赖暂保留仅供迁移路径,确认无旧版残留后可移除。容错沿用 #1:Keystore 失效→删 alias 清文件重建;单值解密失败→按未配置返回 null。编译+21 单测全绿。**剩余:真机验证(加解密往返 + 旧数据迁移 + 设置页保存/读取),Keystore 无法单测**)
 
 ### 11. CameraX 1.4.0 → 1.6.2(稳定版,2026-08)
 - **依据:** 
@@ -280,3 +280,7 @@
   - `LectureApplication.kt`(适配 2.12 breaking change:`Configuration.Provider` 方法→属性 `workManagerConfiguration`)
   - 官方确认版本(2026-12-15 查 developer.android.com):Room 最新稳定 2.8.5、WorkManager 2.12.0(minSdk 升 24,本项目 29 无影响)。
   - Room 编译器重新导出的 schema JSON 与 v8 无 diff;`compileDebugKotlin` ✅、`testDebugUnitTest` 全绿 ✅。androidTest 迁移测试需真机/模拟器,与真机回归合并跑。
+- 2026-12-15: 完成 #10(security-crypto → Keystore AES/GCM 直加密)。改动文件:
+  - `core/EncryptedPrefsManager.kt`(整体重写;公开 API 不变;首启动迁移旧数据;security-crypto 依赖保留仅供迁移)
+  - 踩坑:迁移跑在 `prefs` 属性初始化器内,此时 `this.prefs` 为 null,迁移写入必须显式传 store 参数,否则被静默丢弃。
+  - `compileDebugKotlin` ✅、`testDebugUnitTest` 全绿 ✅。**Keystore 行为需真机验证(加解密往返/旧数据迁移/设置页)。**
