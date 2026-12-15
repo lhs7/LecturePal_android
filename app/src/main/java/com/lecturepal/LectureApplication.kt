@@ -41,17 +41,19 @@ class LectureApplication : Application(), Configuration.Provider {
 
     private val applicationScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
-    override fun getWorkManagerConfiguration(): Configuration {
-        return Configuration.Builder()
+    // 🔴 WorkManager 2.12 起 Configuration.Provider 由方法改为属性
+    // （getWorkManagerConfiguration() 已移除，override 旧签名会编译失败）。
+    // 保持 getter 内实时 build：onCreate() 中调用时 Hilt 已注入 workerFactory。
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder()
             .setWorkerFactory(workerFactory)
             .build()
-    }
 
     override fun onCreate() {
         super.onCreate()
         // 手动初始化 WorkManager —— 必须在 super.onCreate() 之后，
         // 因为 Hilt 注入在 Hilt_LectureApplication.onCreate() 中完成
-        WorkManager.initialize(this, getWorkManagerConfiguration())
+        WorkManager.initialize(this, workManagerConfiguration)
         initOpenCV()
         recoverInterruptedSessions()
     }

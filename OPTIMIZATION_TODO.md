@@ -143,7 +143,7 @@
   - WorkManager 2.11 修 Android 15+ 网络约束误判(AI 摘要走网络约束时受益);2.12.0(2026-09)最新稳定
 - **注意:** Room 升级必须跑 androidTest 里的 MigrationTestHelper 迁移测试
 - **工作量:** 小-中
-- **状态:** ⬜
+- **状态:** ✅ 代码层完成(2026-12-15:Room 2.7.0→2.8.5 + WorkManager 2.8.1→2.12.0。唯一 breaking change:`Configuration.Provider.getWorkManagerConfiguration()` 方法改属性 `workManagerConfiguration`,`LectureApplication` 已适配;Room schema JSON 导出无变化,编译+21 单测全绿。**剩余:androidTest 迁移测试需真机/模拟器,与真机回归合并跑**)
 
 ### 13. Compose BOM 2024.09 → 2026.x —— ❌ 被 AGP 卡死,暂缓
 - **依据:** Compose 1.12 起要求 **AGP 9.2+ 且 compileSdk 37**;当前 AGP 8.7.3 不满足
@@ -275,3 +275,8 @@
   - `gradle/libs.versions.toml`(#8 sherpaOnnx v2.0.3→v2.0.4)
   - `compileDebugKotlin` ✅、`testDebugUnitTest` 全绿 ✅。
   - **代码问题已全部清零(#15~#27)。剩余:依赖升级 #9~#12(#9 Media3 跨 5 大版本需真机回归、#10 DataStore 迁移半天)、#13/#14 AGP/Compose 长期规划、#2/#5 的尾巴(真机导出复测 / 单测继续覆盖)。**
+- 2026-12-15: 完成 #12(Room 2.7.0→2.8.5 + WorkManager 2.8.1→2.12.0)。改动文件:
+  - `gradle/libs.versions.toml`(room/workManager 版本)
+  - `LectureApplication.kt`(适配 2.12 breaking change:`Configuration.Provider` 方法→属性 `workManagerConfiguration`)
+  - 官方确认版本(2026-12-15 查 developer.android.com):Room 最新稳定 2.8.5、WorkManager 2.12.0(minSdk 升 24,本项目 29 无影响)。
+  - Room 编译器重新导出的 schema JSON 与 v8 无 diff;`compileDebugKotlin` ✅、`testDebugUnitTest` 全绿 ✅。androidTest 迁移测试需真机/模拟器,与真机回归合并跑。
