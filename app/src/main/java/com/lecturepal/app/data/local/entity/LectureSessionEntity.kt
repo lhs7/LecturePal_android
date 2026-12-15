@@ -1,5 +1,6 @@
 package com.lecturepal.app.data.local.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
@@ -23,11 +24,13 @@ data class LectureSessionEntity(
     val lastError: String = "",
     val errorCode: Int = 0,
     val createTime: Long = System.currentTimeMillis(),
-    val recordingState: String = "RECORDING_IDLE",
-    val pptState: String = "IDLE",
-    val transcriptionState: String = "IDLE",
-    val aiState: String = "IDLE",
+    // 🔴 以下 5 列由 MIGRATION_6_7 以 NOT NULL DEFAULT 加入；@ColumnInfo(defaultValue)
+    // 必须与迁移 SQL 一致，否则 MigrationTestHelper 的 defaultValue 严格比对失败
+    @ColumnInfo(defaultValue = "'RECORDING_IDLE'") val recordingState: String = "RECORDING_IDLE",
+    @ColumnInfo(defaultValue = "'IDLE'") val pptState: String = "IDLE",
+    @ColumnInfo(defaultValue = "'IDLE'") val transcriptionState: String = "IDLE",
+    @ColumnInfo(defaultValue = "'IDLE'") val aiState: String = "IDLE",
     val subtitleSrtPath: String? = null,
     val subtitleVttPath: String? = null,
-    val subtitleCueCount: Int = 0
+    @ColumnInfo(defaultValue = "0") val subtitleCueCount: Int = 0
 )

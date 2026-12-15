@@ -1,5 +1,6 @@
 package com.lecturepal.app.data.local.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -26,6 +27,6 @@ data class SubtitleEntity(
     val confidence: Float = -1f,
     val orderIndex: Int = 0,
     val createTime: Long = System.currentTimeMillis(),
-    /** 说话人标签（diarization 产出，未分析为空串）。v9 新增。 */
-    val speakerLabel: String = ""
+    /** 说话人标签（diarization 产出，未分析为空串）。v9 新增（MIGRATION_8_9 补列）。 */
+    @ColumnInfo(defaultValue = "''") val speakerLabel: String = ""
 )

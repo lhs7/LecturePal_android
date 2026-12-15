@@ -143,7 +143,7 @@
   - WorkManager 2.11 修 Android 15+ 网络约束误判(AI 摘要走网络约束时受益);2.12.0(2026-09)最新稳定
 - **注意:** Room 升级必须跑 androidTest 里的 MigrationTestHelper 迁移测试
 - **工作量:** 小-中
-- **状态:** ✅ 代码层完成(2026-12-15:Room 2.7.0→2.8.5 + WorkManager 2.8.1→2.12.0。唯一 breaking change:`Configuration.Provider.getWorkManagerConfiguration()` 方法改属性 `workManagerConfiguration`,`LectureApplication` 已适配;Room schema JSON 导出无变化,编译+21 单测全绿。**剩余:androidTest 迁移测试需真机/模拟器,与真机回归合并跑**)
+- **状态:** ✅ 完成(2026-12-15:Room 2.7.0→2.8.5 + WorkManager 2.8.1→2.12.0;适配 2.12 的 `Configuration.Provider` 属性化。**真机(vivo V2057A, Android 10)跑通 MigrationTestHelper,6 用例全绿**——并借此揪出三个历史性迁移 bug:①历史迁移 SQL 系统性把实体非空列加成可空带默认值(Room 校验必炸,此前从未真机跑过这套测试);②`speakerLabel` 加了实体却漏升版本号,两种 v8 库并存 → 升 v9 + `MIGRATION_8_9` 防御性补列;③`ai_results` 索引只在迁移里建、实体没声明,新装库缺索引 → 实体补 `indices`。固化规则见 LectureDatabase.kt 尾部注释与 CLAUDE.md)
 
 ### 13. Compose BOM 2024.09 → 2026.x —— ❌ 被 AGP 卡死,暂缓
 - **依据:** Compose 1.12 起要求 **AGP 9.2+ 且 compileSdk 37**;当前 AGP 8.7.3 不满足
@@ -285,3 +285,11 @@
   - 踩坑:迁移跑在 `prefs` 属性初始化器内,此时 `this.prefs` 为 null,迁移写入必须显式传 store 参数,否则被静默丢弃。
   - `compileDebugKotlin` ✅、`testDebugUnitTest` 全绿 ✅。**Keystore 行为需真机验证(加解密往返/旧数据迁移/设置页)。**
 - 2026-12-15: #11 部分完成(CameraX 1.4.0→**1.5.3**;1.6.2 要求 AGP ≥8.9.1+compileSdk 36,被 #14 的 AGP 锁定卡死,待 AGP 9.x 时一起)。仅改 `gradle/libs.versions.toml`,无 API 适配工作量。编译+21 单测全绿。NV21 直出(`setOutputImageFormat`)属行为变更,留待真机验证后启用。
+- 2026-12-15: **真机迁移测试首跑(vivo V2057A, Android 10),揪出并修复三个历史迁移 bug,6 用例全绿:**
+  - 历史迁移 SQL(1_2~7_8)系统性把实体非空列写成「可空 + DEFAULT」→ Room 校验「期望非空 vs 实际可空」必炸。修复:全部改 `NOT NULL DEFAULT`,并在实体加 `@ColumnInfo(defaultValue)` 与 SQL 三方对齐(LectureSessionEntity/CaptureImageEntity/AiResultEntity/SubtitleEntity)。
+  - `SubtitleEntity.speakerLabel` 注释标「v9 新增」但 `@Database` 一直没升版本 → 两种 v8 库并存。修复:升 v9 + `MIGRATION_8_9`(先 PRAGMA 查列存在再 ALTER,兼容已有列的 v8 库)。
+  - `ai_results` 的 `index_ai_results_lectureId` 只在 5_6 迁移里建、实体未声明 → 新装库缺索引。修复:`AiResultEntity` 补 `indices = [Index("lectureId")]`。
+  - 测试侧:`CURRENT_VERSION` 升 9;`emptySet()` 显式类型参数;capture_images fixture 补回 DROP TABLE 连带删掉的两个索引。
+  - 注意:androidTest 打 APK 与 KSP 重生成 schema JSON 存在任务顺序问题,实体改动后**需跑两次** connectedDebugAndroidTest(第一次可能打包旧 JSON)。
+  - 设备真实库验证:启动无崩溃,user_version=9,speakerLabel 已补,数据完好。
+  - vivo 真机注意:USB 安装弹窗超时极短,253MB APK 上传未完弹窗已自动拒绝 → 需在开发者选项开「USB 安装」或盯屏手点。

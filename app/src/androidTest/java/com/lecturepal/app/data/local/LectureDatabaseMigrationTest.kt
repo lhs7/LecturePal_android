@@ -27,7 +27,7 @@ class LectureDatabaseMigrationTest {
     // Room 2.7 已不再暴露 RoomDatabase.VERSION 常量，所以这里只能硬编码；
     // 若忘了同步，下面的测试会因为 schema JSON 缺失而直接失败。
     private companion object {
-        const val CURRENT_VERSION = 8
+        const val CURRENT_VERSION = 9
     }
 
     private val dbName = "migration_test.db"
@@ -75,6 +75,10 @@ class LectureDatabaseMigrationTest {
         val db = helper.createDatabase(dbName, 4)
         db.execSQL("DROP TABLE capture_images")
         db.execSQL(captureImagesMissingCorrectionColumns())
+        // DROP TABLE 会连带删掉索引；真实老库的表是 MIGRATION_3_4 建的、带这两个索引，
+        // 所以 fixture 必须补回，否则校验时「期望有索引 vs 实际无索引」失败
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_capture_images_lectureId ON capture_images(lectureId)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_capture_images_audioTimestampUs ON capture_images(audioTimestampUs)")
 
         val dbAfter = helper.runMigrationsAndValidate(
             dbName,
@@ -110,7 +114,7 @@ class LectureDatabaseMigrationTest {
             "subtitleSrtPath", "subtitleVttPath", "subtitleCueCount"
         )
         val missing = required - columns
-        assertEquals("lecture_sessions 缺列: $missing", emptySet(), missing)
+        assertEquals("lecture_sessions 缺列: $missing", emptySet<String>(), missing)
     }
 
     private fun captureImageColumns(db: SupportSQLiteDatabase): Set<String> =
@@ -140,8 +144,8 @@ class LectureDatabaseMigrationTest {
             imagePath TEXT NOT NULL,
             audioTimestampUs INTEGER NOT NULL,
             correctedImagePath TEXT,
-            orderIndex INTEGER DEFAULT 0,
-            createTime INTEGER DEFAULT 0,
+            orderIndex INTEGER NOT NULL,
+            createTime INTEGER NOT NULL,
             FOREIGN KEY(lectureId) REFERENCES lecture_sessions(lectureId) ON DELETE CASCADE
         )
     """.trimIndent()

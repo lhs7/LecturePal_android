@@ -24,7 +24,7 @@ import com.lecturepal.app.data.local.entity.SubtitleEntity
         AppConfigEntity::class,
         com.lecturepal.app.data.local.entity.AiResultEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = true
 )
 abstract class LectureDatabase : RoomDatabase() {
@@ -39,16 +39,20 @@ abstract class LectureDatabase : RoomDatabase() {
     companion object {
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE lectures ADD COLUMN processingStatus TEXT DEFAULT 'PROCESSING_NONE'")
-                db.execSQL("ALTER TABLE lectures ADD COLUMN lastError TEXT DEFAULT ''")
+                // 🔴 NOT NULL DEFAULT 是铁律：实体字段是非空类型，迁移加的列必须
+                // 同为 NOT NULL（带 DEFAULT 兼容存量行），否则 Room onOpen 校验
+                // 「期望非空 vs 实际可空」直接抛 IllegalStateException。
+                // 本文件历史上系统性地写成了可空带默认值，2026-12-15 由真机迁移测试揪出。
+                db.execSQL("ALTER TABLE lectures ADD COLUMN processingStatus TEXT NOT NULL DEFAULT 'PROCESSING_NONE'")
+                db.execSQL("ALTER TABLE lectures ADD COLUMN lastError TEXT NOT NULL DEFAULT ''")
             }
         }
 
         private val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE lectures ADD COLUMN processingProgress INTEGER DEFAULT 0")
-                db.execSQL("ALTER TABLE lectures ADD COLUMN processingStage TEXT DEFAULT ''")
-                db.execSQL("ALTER TABLE lectures ADD COLUMN processingStageDetail TEXT DEFAULT ''")
+                db.execSQL("ALTER TABLE lectures ADD COLUMN processingProgress INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE lectures ADD COLUMN processingStage TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE lectures ADD COLUMN processingStageDetail TEXT NOT NULL DEFAULT ''")
             }
         }
 
@@ -67,13 +71,13 @@ abstract class LectureDatabase : RoomDatabase() {
                         summaryText TEXT,
                         isCompleted INTEGER NOT NULL,
                         isVideoGenerated INTEGER NOT NULL,
-                        processingStatus TEXT DEFAULT 'PROCESSING_NONE',
-                        processingProgress INTEGER DEFAULT 0,
-                        processingStage TEXT DEFAULT '',
-                        processingStageDetail TEXT DEFAULT '',
-                        lastError TEXT DEFAULT '',
-                        errorCode INTEGER DEFAULT 0,
-                        createTime INTEGER DEFAULT 0
+                        processingStatus TEXT NOT NULL DEFAULT 'PROCESSING_NONE',
+                        processingProgress INTEGER NOT NULL DEFAULT 0,
+                        processingStage TEXT NOT NULL DEFAULT '',
+                        processingStageDetail TEXT NOT NULL DEFAULT '',
+                        lastError TEXT NOT NULL DEFAULT '',
+                        errorCode INTEGER NOT NULL DEFAULT 0,
+                        createTime INTEGER NOT NULL DEFAULT 0
                     )
                 """.trimIndent())
 
@@ -84,8 +88,8 @@ abstract class LectureDatabase : RoomDatabase() {
                         imagePath TEXT NOT NULL,
                         audioTimestampUs INTEGER NOT NULL,
                         correctedImagePath TEXT,
-                        orderIndex INTEGER DEFAULT 0,
-                        createTime INTEGER DEFAULT 0,
+                        orderIndex INTEGER NOT NULL DEFAULT 0,
+                        createTime INTEGER NOT NULL DEFAULT 0,
                         FOREIGN KEY(lectureId) REFERENCES lecture_sessions(lectureId) ON DELETE CASCADE
                     )
                 """.trimIndent())
@@ -98,8 +102,8 @@ abstract class LectureDatabase : RoomDatabase() {
                         startTimeUs INTEGER NOT NULL,
                         endTimeUs INTEGER NOT NULL,
                         durationUs INTEGER NOT NULL,
-                        isProcessed INTEGER DEFAULT 0,
-                        createTime INTEGER DEFAULT 0,
+                        isProcessed INTEGER NOT NULL DEFAULT 0,
+                        createTime INTEGER NOT NULL DEFAULT 0,
                         FOREIGN KEY(lectureId) REFERENCES lecture_sessions(lectureId) ON DELETE CASCADE
                     )
                 """.trimIndent())
@@ -111,9 +115,9 @@ abstract class LectureDatabase : RoomDatabase() {
                         text TEXT NOT NULL,
                         startTimeMs INTEGER NOT NULL,
                         endTimeMs INTEGER NOT NULL,
-                        confidence REAL DEFAULT -1,
-                        orderIndex INTEGER DEFAULT 0,
-                        createTime INTEGER DEFAULT 0,
+                        confidence REAL NOT NULL DEFAULT -1,
+                        orderIndex INTEGER NOT NULL DEFAULT 0,
+                        createTime INTEGER NOT NULL DEFAULT 0,
                         FOREIGN KEY(lectureId) REFERENCES lecture_sessions(lectureId) ON DELETE CASCADE
                     )
                 """.trimIndent())
@@ -163,7 +167,7 @@ abstract class LectureDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 // v5→v6 同时给 capture_images 补上矫正状态列（原先漏迁移，
                 // 会导致升级用户的表结构与 Room 期望不一致）
-                db.execSQL("ALTER TABLE capture_images ADD COLUMN correctionStatus TEXT DEFAULT 'PENDING'")
+                db.execSQL("ALTER TABLE capture_images ADD COLUMN correctionStatus TEXT NOT NULL DEFAULT 'PENDING'")
 
                 db.execSQL("""
                     CREATE TABLE IF NOT EXISTS ai_results (
@@ -187,30 +191,62 @@ abstract class LectureDatabase : RoomDatabase() {
         private val MIGRATION_6_7 = object : Migration(6, 7) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 // capture_images 的矫正模式与相对时间戳（原先漏迁移）
-                db.execSQL("ALTER TABLE capture_images ADD COLUMN correctionMode TEXT DEFAULT ''")
-                db.execSQL("ALTER TABLE capture_images ADD COLUMN sessionRelativeMs INTEGER DEFAULT 0")
+                db.execSQL("ALTER TABLE capture_images ADD COLUMN correctionMode TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE capture_images ADD COLUMN sessionRelativeMs INTEGER NOT NULL DEFAULT 0")
 
                 // 添加细粒度状态字段
-                db.execSQL("ALTER TABLE lecture_sessions ADD COLUMN recordingState TEXT DEFAULT 'RECORDING_IDLE'")
-                db.execSQL("ALTER TABLE lecture_sessions ADD COLUMN pptState TEXT DEFAULT 'IDLE'")
-                db.execSQL("ALTER TABLE lecture_sessions ADD COLUMN transcriptionState TEXT DEFAULT 'IDLE'")
-                db.execSQL("ALTER TABLE lecture_sessions ADD COLUMN aiState TEXT DEFAULT 'IDLE'")
-                // 添加字幕文件路径字段
-                db.execSQL("ALTER TABLE lecture_sessions ADD COLUMN subtitleSrtPath TEXT DEFAULT NULL")
-                db.execSQL("ALTER TABLE lecture_sessions ADD COLUMN subtitleVttPath TEXT DEFAULT NULL")
-                db.execSQL("ALTER TABLE lecture_sessions ADD COLUMN subtitleCueCount INTEGER DEFAULT 0")
+                // 🔴 全部 NOT NULL DEFAULT：此前写成可空带默认值，Room 校验
+                // 「期望非空 vs 实际可空」必炸（2026-12-15 真机迁移测试揪出）
+                db.execSQL("ALTER TABLE lecture_sessions ADD COLUMN recordingState TEXT NOT NULL DEFAULT 'RECORDING_IDLE'")
+                db.execSQL("ALTER TABLE lecture_sessions ADD COLUMN pptState TEXT NOT NULL DEFAULT 'IDLE'")
+                db.execSQL("ALTER TABLE lecture_sessions ADD COLUMN transcriptionState TEXT NOT NULL DEFAULT 'IDLE'")
+                db.execSQL("ALTER TABLE lecture_sessions ADD COLUMN aiState TEXT NOT NULL DEFAULT 'IDLE'")
+                // 添加字幕文件路径字段（实体为可空类型，这两列保持可空、无默认值）
+                db.execSQL("ALTER TABLE lecture_sessions ADD COLUMN subtitleSrtPath TEXT")
+                db.execSQL("ALTER TABLE lecture_sessions ADD COLUMN subtitleVttPath TEXT")
+                db.execSQL("ALTER TABLE lecture_sessions ADD COLUMN subtitleCueCount INTEGER NOT NULL DEFAULT 0")
             }
         }
 
         private val MIGRATION_7_8 = object : Migration(7, 8) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE capture_images ADD COLUMN galleryUri TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE capture_images ADD COLUMN galleryUri TEXT")
+            }
+        }
+
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // 🔴 speakerLabel 是 v8 周期内漏升版本号的实体字段（实体注释标着
+                // "v9 新增"但 @Database 一直没升 9），导致两种 v8 库并存：
+                //   - 新装/重建的 v8 库：subtitles 已含 speakerLabel
+                //   - 从 ≤v7 升级来的 v8 库：subtitles 没有 speakerLabel
+                // 后者 onOpen 校验必崩。升 9 + 本迁移补齐；先查列存在性再加，
+                // 避免「已有列的 v8 库」跑 ALTER 报 duplicate column。
+                val hasColumn = db.query("PRAGMA table_info(subtitles)").use { cursor ->
+                    var found = false
+                    while (cursor.moveToNext()) {
+                        if (cursor.getString(1) == "speakerLabel") {
+                            found = true
+                            break
+                        }
+                    }
+                    found
+                }
+                if (!hasColumn) {
+                    db.execSQL("ALTER TABLE subtitles ADD COLUMN speakerLabel TEXT NOT NULL DEFAULT ''")
+                }
             }
         }
 
         // 迁移链必须与 Room 生成的 schema 逐列等价，否则 Room 在 onOpen 做完整性校验时会抛
-        // IllegalStateException。新增/修改实体字段时，务必同步补上对应的 ALTER TABLE，
-        // 并对照 app/schemas/ 下新增的版本 JSON 人工核对。
-        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+        // IllegalStateException。规则（2026-12-15 真机迁移测试固化）：
+        //   1. 可空性必须与实体一致：实体非空 → SQL 必须 NOT NULL DEFAULT（ALTER ADD COLUMN
+        //      的 NOT NULL 必须带默认值，SQLite 限制；默认值同时兼容存量行）。
+        //   2. defaultValue 必须三方一致：迁移 SQL 的 DEFAULT 字面量 = 实体
+        //      @ColumnInfo(defaultValue) = schema JSON。MigrationTestHelper 对
+        //      defaultValue 严格比对；Kotlin 构造默认值不进 schema，不算数。
+        //   3. 升 version + 对照 app/schemas/ 新增的版本 JSON 人工核对 +
+        //      跑 androidTest 的 LectureDatabaseMigrationTest。
+        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
     }
 }

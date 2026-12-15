@@ -1,5 +1,6 @@
 package com.lecturepal.app.data.local.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -25,8 +26,10 @@ data class CaptureImageEntity(
     val correctedImagePath: String? = null,
     val orderIndex: Int = 0,
     val createTime: Long = System.currentTimeMillis(),
-    val correctionStatus: String = "PENDING",
-    val correctionMode: String = "",
-    val sessionRelativeMs: Long = 0L,
+    // 🔴 以下 3 列由 MIGRATION_5_6 / 6_7 以 NOT NULL DEFAULT 加入；@ColumnInfo(defaultValue)
+    // 必须与迁移 SQL 一致（MigrationTestHelper 对 defaultValue 严格比对）
+    @ColumnInfo(defaultValue = "'PENDING'") val correctionStatus: String = "PENDING",
+    @ColumnInfo(defaultValue = "''") val correctionMode: String = "",
+    @ColumnInfo(defaultValue = "0") val sessionRelativeMs: Long = 0L,
     val galleryUri: String? = null
 )
