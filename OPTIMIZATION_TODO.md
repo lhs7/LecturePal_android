@@ -112,7 +112,7 @@
 - **依据:** 2.0.4 发布于 2026-12-09;且 **v2.0.1 起修复"静音音频产生幻觉识别"** —— 录课场景大量静音/翻页间隙,直接相关
 - **方案:** `libs.versions.toml` 改 `sherpaOnnx = "v2.0.4"`(JitPack 坐标带 v 前缀),跑一次 `assembleDebug` + 单测
 - **工作量:** 小(10 分钟 + 构建)
-- **状态:** ⬜
+- **状态:** ✅ 完成(2026-12-15:已升 v2.0.4,JitPack 拉取正常,编译+单测全绿)
 
 ### 9. Media3 1.4.1 → 1.9.x(最新 1.9.3,2026-03)⭐ 核心 pipeline 受益最大
 - **依据:** 
@@ -230,17 +230,17 @@
 ### 25. CameraX takePicture 错误路径线程泄漏
 - **位置:** `data/local/CameraXDataSource.kt:219` —— `cameraExecutor ?: Executors.newSingleThreadExecutor()`,为 null 时孤儿 executor 永不 shutdown
 - **方案:** 为 null 直接走失败分支,不创建孤儿 executor
-- **状态:** ⬜
+- **状态:** ✅ 完成(2026-12-15:executor 为 null 时直接回 CAPTURE_FAILED 并 resume failure)
 
 ### 26. SherpaSubtitleDataSource 重采样只降不升 + release() 双重所有权
 - **位置:** `data/local/SherpaSubtitleDataSource.kt:345-349, 414-417` —— 源 <16kHz 会按错误采样率喂模型;`release()` 会释放 `SherpaModelManager` 持有的单例 recognizer(当前无调用方,是地雷)
 - **方案:** 不支持上采样就显式拒绝+记日志;`release()` 只清本地引用或删除
-- **状态:** ⬜
+- **状态:** ✅ 完成(2026-12-15:重采样改为真·线性插值、升降采样都支持;`release()` 整个删除,单例生命周期归 SherpaModelManager)
 
 ### 27. PlaybackViewModel 合成完成靠 1s 轮询 DB(最多 900 次)
 - **位置:** `feature/ui/playback/PlaybackViewModel.kt:218-238` —— 轮询等 videoPath,`attempts > 30` 启发式慢设备可能误判
 - **方案:** 改 collect Room 会话 Flow,或服务完成时广播/回调
-- **状态:** ⬜
+- **状态:** ✅ 完成(2026-12-15:完成监测改 `getAllSessions()` Flow 订阅(videoPath 回写即时触发),与 1s isComposing 失败检测竞速;超时仍 15 分钟)
 
 ---
 
@@ -268,3 +268,10 @@
   - `data/local/PerspectiveCorrector.kt`(#22 EARLY_EXIT_SCORE=8.5 早退)
   - `compileDebugKotlin` ✅、`testDebugUnitTest` 全绿 ✅。**本批尚未 commit**。#21/#22 需真机回归(录制页 UI、PPT 矫正效果)。
   - 剩余:依赖升级 #8~#12(建议顺序 #8→#9→#10→#11/#12,见各条)、低优先级 #25/#26/#27、AGP/Compose 长期规划 #13/#14。
+- 2026-12-15: 完成 #25 / #26 / #27(低优先级全部清零) + #8(Sherpa v2.0.4)。改动文件:
+  - `data/local/CameraXDataSource.kt`(#25 孤儿 executor 改失败分支)
+  - `data/local/SherpaSubtitleDataSource.kt`(#26 重采样支持上采样 + 删 release() 地雷)
+  - `feature/ui/playback/PlaybackViewModel.kt`(#27 完成监测改 Room Flow 订阅)
+  - `gradle/libs.versions.toml`(#8 sherpaOnnx v2.0.3→v2.0.4)
+  - `compileDebugKotlin` ✅、`testDebugUnitTest` 全绿 ✅。
+  - **代码问题已全部清零(#15~#27)。剩余:依赖升级 #9~#12(#9 Media3 跨 5 大版本需真机回归、#10 DataStore 迁移半天)、#13/#14 AGP/Compose 长期规划、#2/#5 的尾巴(真机导出复测 / 单测继续覆盖)。**

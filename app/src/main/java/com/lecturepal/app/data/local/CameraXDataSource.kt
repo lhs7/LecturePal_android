@@ -216,7 +216,20 @@ class CameraXDataSource @Inject constructor(
                             LogTrack.lectureCapture(lectureId, "CAPTURE_STATE", "camera",
                                 "old=$captureSubState new=IDLE reason=coroutine_cancelled")
                         }
-                        val result = imageCapture?.takePicture(outputFileOptions, cameraExecutor ?: Executors.newSingleThreadExecutor(),
+                        // 🔴 executor 为 null（相机未初始化）时直接失败，不要
+                        // 用 ?: 临时 newSingleThreadExecutor()——那个实例无人持有、
+                        // 永不 shutdown，泄漏线程（#25）。
+                        val executor = cameraExecutor
+                        if (executor == null) {
+                            _cameraState.value = CameraState.READY
+                            captureInProgress.set(false)
+                            logCaptureState(lectureId, captureSubState, CaptureSubState.CAPTURE_FAILED,
+                                "cameraExecutor is null (camera not initialized)")
+                            captureSubState = CaptureSubState.CAPTURE_FAILED
+                            continuation.resumeWith(Result.failure(IllegalStateException("相机未初始化，无法抓拍")))
+                            return@suspendCancellableCoroutine
+                        }
+                        val result = imageCapture?.takePicture(outputFileOptions, executor,
                             object : ImageCapture.OnImageSavedCallback {
                                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
                                     if (!continuation.isActive) return

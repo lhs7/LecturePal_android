@@ -340,20 +340,29 @@ class SherpaSubtitleDataSource @Inject constructor(
     }
 
     /**
-     * 重采样到 16kHz（线性插值降采样）
+     * 重采样到 16kHz（线性插值，升降采样都支持）。
+     *
+     * 🔴 此前源采样率 <16kHz 时（ratio ≥ 1.0）原样返回 → 按错误采样率喂模型，
+     * 识别必乱码（#26）。录制管线固定 44.1kHz，上采样路径是外部音频的兜底。
      */
     private fun resampleTo16kHz(pcmData: ByteArray, sourceSampleRate: Int): ByteArray {
-        if (sourceSampleRate <= 0) return pcmData
-        val ratio = SHERPA_TARGET_SAMPLE_RATE.toDouble() / sourceSampleRate.toDouble()
-        if (ratio >= 1.0) return pcmData
+        if (sourceSampleRate <= 0 || pcmData.size < 4) return pcmData
+        if (sourceSampleRate == SHERPA_TARGET_SAMPLE_RATE) return pcmData
 
+        val ratio = SHERPA_TARGET_SAMPLE_RATE.toDouble() / sourceSampleRate.toDouble()
         val sourceSampleCount = pcmData.size / 2
         val targetSampleCount = (sourceSampleCount * ratio).toInt()
         val targetData = ByteArray(targetSampleCount * 2)
 
+        fun sampleAt(i: Int): Int =
+            ((pcmData[i * 2 + 1].toInt() shl 8) or (pcmData[i * 2].toInt() and 0xFF)).toShort().toInt()
+
         for (i in 0 until targetSampleCount) {
-            val srcIndex = (i / ratio).toInt().coerceIn(0, sourceSampleCount - 1)
-            val sample = ((pcmData[srcIndex * 2 + 1].toInt() shl 8) or (pcmData[srcIndex * 2].toInt() and 0xFF)).toShort()
+            val pos = i / ratio
+            val idx = pos.toInt().coerceIn(0, sourceSampleCount - 1)
+            val next = (idx + 1).coerceAtMost(sourceSampleCount - 1)
+            val frac = pos - idx
+            val sample = (sampleAt(idx) * (1.0 - frac) + sampleAt(next) * frac).toInt().toShort()
             targetData[i * 2] = (sample.toInt() and 0xFF).toByte()
             targetData[i * 2 + 1] = (sample.toInt() shr 8 and 0xFF).toByte()
         }
@@ -411,10 +420,9 @@ class SherpaSubtitleDataSource @Inject constructor(
         c in '一'..'鿿' || c in '㐀'..'䶿' ||
             c in '　'..'〿' || c in '＀'..'￯'
 
-    fun release() {
-        recognizer?.release()
-        recognizer = null
-    }
+    // 🔴 不提供 release()：recognizer 是 SherpaModelManager 持有的单例（有意常驻
+    // 缓存，省去每次转写重载 ~95MB 模型）。此前这里的 release() 会释放那个单例，
+    // 是双重所有权地雷（#26），已删除。生命周期由 SherpaModelManager 统一管理。
 
     fun isModelAvailable(): Boolean {
         return recognizer != null || SherpaModelAssets.validateModelDir(context).ready

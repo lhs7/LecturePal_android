@@ -21,7 +21,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
 @HiltViewModel
@@ -210,37 +214,17 @@ class PlaybackViewModel @Inject constructor(
                 return@launch
             }
 
-            // 轮询等待合成完成（最长约 15 分钟，1 秒间隔）
-            var finished = false
-            var failedEarly = false
-            var sawComposing = false
-            var attempts = 0
-            while (attempts < 900) {
-                delay(1000)
-                attempts++
-                val session = lectureManageUseCase.getSessionById(lectureId).data
-                // 合成完成的标志：videoPath 变成了与原始录像不同的路径
-                if (session != null && !session.videoPath.isNullOrEmpty() &&
-                    session.videoPath != originalVideoPath) {
-                    finished = true
-                    break
-                }
-                // 🔴 失败快速反馈：合成服务结束时 isComposing 会置 false。若已观察到
-                // 合成进行中、随后结束但 videoPath 没变 → 判定失败，立即返回，
-                // 不再让用户白等 15 分钟超时。另外服务 30 秒内都没进入合成状态
-                // （启动失败/被系统拒绝）也判失败。
-                if (media3ComposeDataSource.isComposing()) {
-                    sawComposing = true
-                } else if (sawComposing || attempts > 30) {
-                    failedEarly = true
-                    break
-                }
+            // 🔴 完成监测改为 Room Flow 订阅：DB 回写 videoPath 的瞬间即触发，
+            // 不再每秒查一次 DB（此前 1s×最多 900 次轮询，#27）。
+            // 失败检测仍靠 isComposing 1s 轮询（轻量、够用）。
+            val finished = withTimeoutOrNull(900_000L) {
+                awaitComposeFinished(lectureId, originalVideoPath)
             }
 
-            if (finished) {
+            if (finished == true) {
                 loadSession(lectureId)
                 loadCaptureImages(lectureId)
-            } else if (failedEarly) {
+            } else if (finished == false) {
                 // 注意：不能先 loadSession——它会把 uiState 覆盖成 Loaded，
                 // 失败提示就看不到了。
                 _uiState.value = UiState.Failed("视频合成失败，请检查抓拍图片与音频后重试（详见通知）")
@@ -249,6 +233,45 @@ class PlaybackViewModel @Inject constructor(
             }
         }
     }
+
+    /**
+     * 等合成完成。true = videoPath 已回写（成功）；false = 服务结束但未回写（失败/未启动）。
+     *
+     * 两路竞速：Room Flow 监听完成（即时）+ 1s 轮询 isComposing 检测失败。
+     * 失败语义与此前一致：观察到「合成中→结束」但 videoPath 没变，或服务
+     * 30 秒内都没进入合成状态（启动失败/被系统拒绝），判失败。
+     */
+    private suspend fun awaitComposeFinished(lectureId: String, originalVideoPath: String): Boolean =
+        kotlinx.coroutines.coroutineScope {
+            val race = kotlinx.coroutines.CompletableDeferred<Boolean>()
+
+            val completionWatch = launch(Dispatchers.Default) {
+                lectureManageUseCase.getAllSessions()
+                    .map { list -> list.find { it.lectureId == lectureId } }
+                    .filter { it != null && !it.videoPath.isNullOrEmpty() && it.videoPath != originalVideoPath }
+                    .first()
+                race.complete(true)
+            }
+            val failureWatch = launch(Dispatchers.Default) {
+                var sawComposing = false
+                var attempts = 0
+                while (true) {
+                    delay(1000)
+                    attempts++
+                    if (media3ComposeDataSource.isComposing()) {
+                        sawComposing = true
+                    } else if (sawComposing || attempts > 30) {
+                        race.complete(false)
+                        break
+                    }
+                }
+            }
+
+            val result = race.await()
+            completionWatch.cancel()
+            failureWatch.cancel()
+            result
+        }
 
     fun deleteAudioSlice(sliceId: String) {
         viewModelScope.launch(Dispatchers.IO) {
