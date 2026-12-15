@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
@@ -129,6 +130,30 @@ class RecordViewModel @Inject constructor(
      * CameraPreview 就绪后，通过 LectureSessionManager 启动完整录课流程
      */
     fun initializeCamera(lifecycleOwner: LifecycleOwner, previewView: PreviewView) {
+        // 🔴 幂等守卫：manager 已经不在 IDLE 时直接返回。
+        // 此前没有任何守卫，重复调用会走 manager 的「已在录制中」失败分支 →
+        // uiState 变成 Failed → RecordScreen 退出录制界面 → onDispose/onCleared
+        // 释放相机 → **正在进行的录制被它自己的第二次调用打断**。
+        // 真机复现（21:34:30）：先 SESSION_START_FAILED: 已在录制中，紧接着
+        // VIDEO_FINALIZE_ERROR error=4 (SOURCE_INACTIVE)，会话卡在
+        // RECORDING_IN_PROGRESS，用户看到的就是「突然录不了了」。
+        val managerState = lectureSessionManager.sessionState.value
+        if (managerState != LectureSessionManager.SessionState.IDLE) {
+            // 已经在录了，不要再启一次会话 —— 但**必须**把预览重新绑到新的
+            // PreviewView 上，否则旋转重建后画面全黑（见 CameraXDataSource
+            // .rebindPreviewSurface 的注释）。
+            android.util.Log.d("RecordViewModel",
+                "INITIALIZE_CAMERA_REBIND_ONLY — manager already in $managerState")
+            viewModelScope.launch {
+                try {
+                    lectureSessionManager.rebindPreviewSurface(previewView)
+                } catch (e: Exception) {
+                    android.util.Log.e("RecordViewModel",
+                        "REBIND_ON_REINIT_FAILED: ${e.message}", e)
+                }
+            }
+            return
+        }
         viewModelScope.launch(Dispatchers.Main) {
             try {
                 android.util.Log.d("RecordViewModel", "SESSION_START via LectureSessionManager")
@@ -172,10 +197,10 @@ class RecordViewModel @Inject constructor(
     /**
      * Compose 重建 PreviewView 时重新绑定 SurfaceProvider
      */
-    fun rebindPreviewSurface() {
+    fun rebindPreviewSurface(previewView: PreviewView? = null) {
         viewModelScope.launch {
             try {
-                lectureSessionManager.rebindPreviewSurface()
+                lectureSessionManager.rebindPreviewSurface(previewView)
                 android.util.Log.d("RecordViewModel", "PREVIEW_SURFACE_REBOUND")
             } catch (e: Exception) {
                 android.util.Log.e("RecordViewModel", "PREVIEW_SURFACE_REBIND_FAILED: ${e.message}")
@@ -267,21 +292,25 @@ class RecordViewModel @Inject constructor(
                 // Worker 调度和进度观察在后台独立进行，不阻塞 UI 状态
                 android.util.Log.d("RecordViewModel", "SESSION_STOP_SUCCESS session=${session.lectureId} recordingState=${session.recordingState}")
 
-                // 只有录制成功时才调度 Worker — 视频无效时不提交坏文件给 Worker
-                when (session.recordingState) {
-                    LectureSession.RecordingState.SUCCESS -> {
+                // 🔴 调度门槛是「音频可用」而不是「视频成功」。
+                // Worker 的第一步就是用 session.audioPath 做 ASR（不从视频抽音轨），
+                // 视频失败只影响画面，字幕/AI 摘要都还能出。此前只对 SUCCESS 调度，
+                // 导致 VIDEO_STOP_FAILED 的会话永久停在「处理中」——真机 646c1c39
+                // 就是这样卡住的（视频路径为空但 13KB 音频完好）。
+                val audioUsable = session.audioPath.isNotEmpty() &&
+                    File(session.audioPath).exists()
+                when {
+                    audioUsable -> {
+                        if (session.recordingState != LectureSession.RecordingState.SUCCESS) {
+                            android.util.Log.w("RecordViewModel",
+                                "PARTIAL state=${session.recordingState} — scheduling Worker with audio fallback")
+                        }
                         scheduleProcessingWorker(session)
-                    }
-                    LectureSession.RecordingState.VIDEO_INTEGRITY_FAILED,
-                    LectureSession.RecordingState.VIDEO_FINALIZE_FAILED,
-                    LectureSession.RecordingState.VIDEO_STOP_FAILED -> {
-                        android.util.Log.w("RecordViewModel", "VIDEO_INVALID state=${session.recordingState} — skipping Worker")
-                        _processingStage.value = "视频录制失败: ${session.recordingState}"
                     }
                     else -> {
-                        // 其他状态（如仅 AUDIO_STOP_FAILED）尝试调度 Worker（降级到纯音频处理）
-                        android.util.Log.w("RecordViewModel", "PARTIAL_SUCCESS state=${session.recordingState} — scheduling Worker with audio fallback")
-                        scheduleProcessingWorker(session)
+                        android.util.Log.w("RecordViewModel",
+                            "NO_AUDIO state=${session.recordingState} audio=${session.audioPath} — skipping Worker")
+                        _processingStage.value = "音频录制失败: ${session.recordingState}"
                     }
                 }
 

@@ -105,7 +105,9 @@ fun RecordScreen(
             }
         }
         onDispose {
-            activity?.setVolumeKeyCallback {}
+            // 传 null 而非空 lambda —— 空 lambda 仍会让 Activity 消费音量键，
+            // 离开录制页后音量键就再也调不动系统音量了。
+            activity?.setVolumeKeyCallback(null)
         }
     }
 
@@ -213,7 +215,9 @@ fun RecordScreen(
                                 val now = android.os.SystemClock.uptimeMillis()
                                 if (lastRebindAt[0] == 0L || now - lastRebindAt[0] > 1000L) {
                                     lastRebindAt[0] = now
-                                    viewModel.rebindPreviewSurface()
+                                    // 必须把**当前**这个 PreviewView 传下去：旋转/重建后
+                                    // manager 里存的还是旧实例，绑过去就是黑屏。
+                                    viewModel.rebindPreviewSurface(view)
                                 }
                             },
                             modifier = if (uiState.value is RecordViewModel.UiState.Recording) {

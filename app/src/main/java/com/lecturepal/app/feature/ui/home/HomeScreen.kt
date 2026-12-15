@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.lecturepal.app.domain.model.LectureSession
 import kotlinx.coroutines.launch
 
 /**
@@ -371,19 +372,41 @@ private fun LectureCard(
 /** 状态胶囊：已合成 / 已录制待合成 / 待合成 —— 用软底 + 深字，而非纯文字染色。 */
 @Composable
 private fun LectureStatusPill(session: com.lecturepal.app.domain.model.LectureSession) {
+    // 🔴 状态必须综合 processingStatus，不能只看 isVideoGenerated/isComposedVideo。
+    // 此前只有三分支：非合成产物一律显示「处理中」——处理已 COMPLETED 但没合成
+    // （比如只有字幕+摘要、或合成失败）的会话，在首页永远显示「处理中」，
+    // 用户以为卡死（真机会话 646c1c39 即如此）。顺序即优先级。
+    val status = session.processingStatus
     val (label, bg, fg) = when {
         session.isComposedVideo -> Triple(
             "已合成",
             MaterialTheme.colorScheme.tertiaryContainer,
             MaterialTheme.colorScheme.onTertiaryContainer
         )
-        session.isVideoGenerated -> Triple(
+        status == LectureSession.ProcessingStatus.FAILED -> Triple(
+            "处理失败",
+            MaterialTheme.colorScheme.errorContainer,
+            MaterialTheme.colorScheme.onErrorContainer
+        )
+        status == LectureSession.ProcessingStatus.PENDING ||
+            status == LectureSession.ProcessingStatus.IN_PROGRESS -> Triple(
+                "处理中",
+                MaterialTheme.colorScheme.surfaceVariant,
+                MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        status == LectureSession.ProcessingStatus.PARTIAL_AI_FAILED ||
+            status == LectureSession.ProcessingStatus.PARTIAL_SUBTITLE_FAILED -> Triple(
+                "部分完成",
+                MaterialTheme.colorScheme.secondaryContainer,
+                MaterialTheme.colorScheme.onSecondaryContainer
+            )
+        status == LectureSession.ProcessingStatus.COMPLETED && session.isVideoGenerated -> Triple(
             "待合成",
             MaterialTheme.colorScheme.secondaryContainer,
             MaterialTheme.colorScheme.onSecondaryContainer
         )
         else -> Triple(
-            "处理中",
+            "未处理",
             MaterialTheme.colorScheme.surfaceVariant,
             MaterialTheme.colorScheme.onSurfaceVariant
         )

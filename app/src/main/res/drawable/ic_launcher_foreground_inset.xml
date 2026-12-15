@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  自适应图标的前景层包装。
+
+  🔴 为什么不直接用 @drawable/ic_launcher_foreground：
+  那张 PNG 不是「前景素材」，而是一张**满幅方形成品图**
+  （浅蓝灰底 #7C9AB8 + 居中深海军蓝圆形徽章 + 白色翻开的书）。
+  自适应图标只保证中间 72dp/108dp ≈ 67% 的区域可见，而图里的深蓝圆
+  本身就占约 68% —— 直接当前景层用，蓝灰方底会被启动器的遮罩整块裁掉，
+  最后只剩一个深蓝圆。
+
+  包一层 inset 6%（四周各内缩 6%，剩余 88%）把整张方形图收进安全区内：
+  蓝灰边框与 background 色接上，视觉上仍是原设计，同时符合自适应图标规范。
+-->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/ic_launcher_foreground"
+    android:inset="6%" />

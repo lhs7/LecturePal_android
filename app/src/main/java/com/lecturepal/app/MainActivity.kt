@@ -25,7 +25,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private var onPermissionsResult: (Boolean) -> Unit = {}
-    private var onVolumeKeyPressed: () -> Unit = {}
+    // 🔴 null = 当前没有页面要用音量键拍照。此时必须把音量键**交还给系统**，
+    // 否则 Activity 会全局吞掉音量键：播放页按音量键系统音量纹丝不动
+    // （真机症状：「播放视频没声音、还调不了」）。此前默认值是空 lambda `{}`，
+    // onKeyDown 照样 return true 消费掉按键，是同一个坑。
+    private var onVolumeKeyPressed: (() -> Unit)? = null
 
     fun requestPermissions(callback: (Boolean) -> Unit) {
         onPermissionsResult = callback
@@ -39,7 +43,8 @@ class MainActivity : ComponentActivity() {
         requestPermissionsLauncher.launch(permissions.toTypedArray())
     }
 
-    fun setVolumeKeyCallback(callback: () -> Unit) {
+    /** 传 null 表示「不再拦截音量键」，按键归还系统音量控制。 */
+    fun setVolumeKeyCallback(callback: (() -> Unit)?) {
         onVolumeKeyPressed = callback
     }
 
@@ -52,7 +57,7 @@ class MainActivity : ComponentActivity() {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     AppNavigation(
                         requestPermissions = this::requestPermissions,
-                        onVolumeKeyPressed = { onVolumeKeyPressed() }
+                        onVolumeKeyPressed = { onVolumeKeyPressed?.invoke() }
                     )
                 }
             }
@@ -60,14 +65,15 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (isVolumeKey(keyCode)) {
+        val callback = onVolumeKeyPressed
+        if (callback != null && isVolumeKey(keyCode)) {
             // 🔴 只在非重复的 ACTION_DOWN 触发一次拍照。
             // 此前 onKeyDown 与 onKeyUp 都触发回调：一次按压 = 两次回调，
             // 第一次拍照完成(~500ms)后 key-up/长按 repeat 再拍一张 →
             // 按一次音量键 count +2（真机日志：44.7s 与 45.5s 连续两张）。
             // key-up 与 repeat 事件一律消费掉、不再回调。
             if (event?.repeatCount == 0) {
-                onVolumeKeyPressed()
+                callback()
             }
             return true
         }
@@ -75,8 +81,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
-        // 音量键已在 onKeyDown 消费，key-up 仅拦截（不让系统调音量），不再触发拍照
-        if (isVolumeKey(keyCode)) return true
+        // 仅在「有页面接管音量键」时拦截 key-up（避免系统重复调音量）；
+        // 没接管时交还系统，否则播放页的音量键会失效。
+        if (onVolumeKeyPressed != null && isVolumeKey(keyCode)) return true
         return super.onKeyUp(keyCode, event)
     }
 

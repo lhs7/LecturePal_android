@@ -550,7 +550,8 @@ class LectureSessionManager @Inject constructor(
     }
 
     fun getCurrentRecordingOffsetUs(): Long = audioRecordRepo.getCurrentRecordingOffsetUs()
-    suspend fun rebindPreviewSurface() = cameraXDataSource.rebindPreviewSurface()
+    suspend fun rebindPreviewSurface(previewView: PreviewView? = null) =
+        cameraXDataSource.rebindPreviewSurface(previewView)
     fun isVideoRecording(): Boolean = cameraXDataSource.isVideoRecording()
     fun isRecording(): Boolean = isRunning.get()
     fun getCurrentSession(): LectureSession? = currentSession

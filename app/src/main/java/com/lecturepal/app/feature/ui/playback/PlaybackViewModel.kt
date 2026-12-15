@@ -255,12 +255,26 @@ class PlaybackViewModel @Inject constructor(
             val failureWatch = launch(Dispatchers.Default) {
                 var sawComposing = false
                 var attempts = 0
+                // 🔴 合成结束到 DB 回写之间有「保存相册 + updateVideoPath」两段工作
+                // （ComposeForegroundService 的 Step 6/7），isComposing 在
+                // composeVideo() 返回时就已经变 false，此时 DB 还没写。
+                // 此前一看到 isComposing=false 立即判失败 → 合成成功却提示
+                // 「视频合成失败」（真机复现）。改为合成结束后给 20 秒宽限期，
+                // 期间只等不判；真正的成功信号由上面的 Room Flow 立刻送达。
+                var endedAtMs = 0L
                 while (true) {
                     delay(1000)
                     attempts++
                     if (media3ComposeDataSource.isComposing()) {
                         sawComposing = true
-                    } else if (sawComposing || attempts > 30) {
+                    } else if (sawComposing) {
+                        if (endedAtMs == 0L) endedAtMs = System.currentTimeMillis()
+                        if (System.currentTimeMillis() - endedAtMs > 20_000L) {
+                            race.complete(false)
+                            break
+                        }
+                    } else if (attempts > 30) {
+                        // 30 秒都没进入合成状态 → 服务没起来 / 被系统拒绝
                         race.complete(false)
                         break
                     }

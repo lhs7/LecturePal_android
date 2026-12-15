@@ -37,7 +37,18 @@ data class VideoPlayerState(
     val videoPath: String = "",
     val subtitlePath: String? = null,
     val subtitleEnabled: Boolean = true,
-    val videoInfo: VideoInfo = VideoInfo()
+    /**
+     * 当前视频**是否真的挂了可切换的 VTT 字幕轨**。
+     *
+     * 🔴 不能拿 `subtitlePath != null` 当条件：合成产物 `final_*.mp4` 的字幕已经
+     * 烧进画面，`preparePlayer()` 会主动跳过 VTT（否则双重字幕），此时
+     * `subtitlePath` 仍非空，UI 上却显示一个点了没反应的 CC 按钮。
+     * 只有原始录像（`video_*.mp4` + 有内容的 .vtt）才是 true。
+     */
+    val hasSubtitleTrack: Boolean = false,
+    val videoInfo: VideoInfo = VideoInfo(),
+    /** 播放倍速，1.0 为原速。 */
+    val speed: Float = 1f
 )
 
 data class VideoInfo(
@@ -108,6 +119,7 @@ class VideoPlayerViewModel @Inject constructor(
                 videoPath = videoPath,
                 subtitlePath = subtitlePath,
                 subtitleEnabled = hasSubtitle,
+                hasSubtitleTrack = hasSubtitle,
                 videoInfo = info,
                 durationMs = info.duration
             )
@@ -226,6 +238,19 @@ class VideoPlayerViewModel @Inject constructor(
 
     fun seekTo(positionMs: Long) {
         exoPlayer?.seekTo(positionMs)
+    }
+
+    /**
+     * 设置播放倍速。
+     *
+     * 讲座回放最常见的诉求是 1.25x/1.5x 快进，ExoPlayer 的 [Player.setPlaybackSpeed]
+     * 不改变音调（内部走 Sonic 变速），语速加快但人声不变调。
+     */
+    fun setSpeed(speed: Float) {
+        val player = exoPlayer ?: return
+        player.setPlaybackSpeed(speed)
+        _playerState.value = _playerState.value.copy(speed = speed)
+        LogTrack.lectureI(currentLectureId, "VIDEO_SPEED_CHANGED", "speed=$speed")
     }
 
     fun releasePlayer() {

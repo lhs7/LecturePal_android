@@ -105,7 +105,14 @@ class CameraXDataSource @Inject constructor(
 
     suspend fun initializeCamera(lifecycleOwner: LifecycleOwner, previewView: PreviewView) {
         if (_cameraState.value == CameraState.READY || _cameraState.value == CameraState.RECORDING) {
-            return // 幂等：已初始化
+            // 幂等：相机已经起来了，不再重复初始化。
+            // 🔴 但**必须**顺手把预览重新指向传进来的 PreviewView。
+            // 此前这里直接 return，后果是真机「手机一横屏摄像头画面就黑」：
+            // 旋转会重建 Activity → Compose 重新创建 AndroidView → 新的 PreviewView
+            // 实例 → 本方法被再调一次 → 直接 return，CameraX 仍往**已销毁的旧
+            // TextureView** 上画，于是整块预览全黑（录制本身还在跑，只是看不见）。
+            rebindPreviewSurface(previewView)
+            return
         }
         withContext(Dispatchers.Main) {
             if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA)
@@ -124,16 +131,27 @@ class CameraXDataSource @Inject constructor(
             }
             cameraProvider = provider
 
+            // 🔴 原写法 `.setTargetRotation(context.resources.configuration.orientation)`
+            // 是错的：`configuration.orientation` 只有 PORTRAIT=1 / LANDSCAPE=2 两个值，
+            // 而 setTargetRotation 要的是 `Surface.ROTATION_0/90/180/270` = 0/1/2/3。
+            // 竖屏时 1 恰好等于 ROTATION_90（蒙对了），横屏时 2 = ROTATION_180
+            // → 横屏拍到的 PPT 全部倒置。改用 PreviewView 所在屏幕的真实旋转角，
+            // 并在 rebindPreviewSurface() 里随旋转刷新。
+            val initialRotation = previewView.display?.rotation
+                ?: android.view.Surface.ROTATION_0
+
             preview = Preview.Builder().build()
             imageCapture = ImageCapture.Builder()
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                 .setTargetResolution(Size(VIDEO_TARGET_WIDTH, VIDEO_TARGET_HEIGHT))
-                .setTargetRotation(context.resources.configuration.orientation)
+                .setTargetRotation(initialRotation)
                 .build()
 
             val qualitySelector = QualitySelector.from(Quality.HD)
             recorder = Recorder.Builder().setQualitySelector(qualitySelector).build()
-            videoCapture = VideoCapture.withOutput(recorder!!)
+            videoCapture = VideoCapture.withOutput(recorder!!).apply {
+                targetRotation = initialRotation
+            }
 
             val cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
             try {
@@ -155,11 +173,27 @@ class CameraXDataSource @Inject constructor(
         }
     }
 
-    suspend fun rebindPreviewSurface() {
+    /**
+     * 把预览重新绑到 PreviewView 的 SurfaceProvider 上。
+     *
+     * @param previewView 传了就用它（并更新内部的 [currentPreviewView]）；
+     *   不传则沿用上次初始化时的那个。**重建后一定要传** —— 旧实例的
+     *   TextureView 已经被销毁，往它上面画就是黑屏。
+     */
+    suspend fun rebindPreviewSurface(previewView: PreviewView? = null) {
         withContext(Dispatchers.Main) {
-            val pv = currentPreviewView
+            val pv = previewView ?: currentPreviewView
             if (pv != null && preview != null) {
+                currentPreviewView = pv
                 preview?.setSurfaceProvider(pv.surfaceProvider)
+                // 旋转后拍照/录像的 targetRotation 要跟着屏幕走，否则横屏时
+                // 抓到的 PPT 是倒的（见上方 initialRotation 处的注释）。
+                pv.display?.rotation?.let { rot ->
+                    imageCapture?.targetRotation = rot
+                    videoCapture?.targetRotation = rot
+                }
+                LogTrack.i("LIFECYCLE", "PREVIEW_REBIND",
+                    "view=${System.identityHashCode(pv)} isNew=${previewView != null}")
             }
         }
     }
@@ -356,15 +390,23 @@ class CameraXDataSource @Inject constructor(
     }
 
     suspend fun stopVideoRecording(): String {
+        // 🔴 三条提前返回都曾经直接 `return ""`，上层（LectureSessionManager）把它
+        // 解读为 VIDEO_STOP_FAILED —— 即使磁盘上的 mp4 完好无损。真机复现：
+        // 会话 aae7817d 报 VIDEO_STOP_FAILED，但 video_*.mp4 有 152MB、ffprobe
+        // 能正常解析出 h264+aac。根因是「文件已落盘，但本函数的收尾状态已丢失」，
+        // 于是把一个**成功的录制**判成了失败，进而（修复前）连 Worker 都被跳过。
+        // 现在统一走 recoverExistingVideo()：只要能找到可信的落盘文件就返回它，
+        // 完整性交给上层 checkMp4Integrity() 复核，不再在这里一票否决。
         if (activeRecording == null) {
-            LogTrack.i("VIDEO_STOP_REQUESTED already stopped — activeRecording is null")
-            return ""
+            LogTrack.w("VIDEO_STOP_REQUESTED already stopped — activeRecording is null")
+            return recoverExistingVideo("activeRecording==null")
         }
         if (!stopRequested.compareAndSet(false, true)) {
             LogTrack.w("VIDEO_STOP_REQUESTED already in progress — ignoring duplicate")
-            return ""
+            return recoverExistingVideo("stopRequested already true")
         }
-        val deferred = finalizeDeferred ?: return ""
+        val deferred = finalizeDeferred
+            ?: return recoverExistingVideo("finalizeDeferred==null")
         return withContext(Dispatchers.IO) {
             try {
                 _cameraState.value = CameraState.STOPPING
@@ -405,9 +447,32 @@ class CameraXDataSource @Inject constructor(
                 finalizeDeferred = null
                 videoRecordingSucceeded = false
                 _cameraState.value = CameraState.READY
-                ""
+                recoverExistingVideo("stop exception: ${e.message}")
             }
         }
+    }
+
+    /**
+     * 「状态丢了但文件还在」时的兜底：只要 [currentVideoPath] 指向一个大小合理的
+     * 落盘文件，就把它当作本次录制的产物返回，而不是返回空串。
+     *
+     * 上层 [com.lecturepal.app.data.manager.LectureSessionManager] 拿到路径后会跑
+     * checkMp4Integrity()，真正损坏的文件仍会被判 VIDEO_INTEGRITY_FAILED ——
+     * 所以这里放宽不会放过坏文件，只会避免把好文件误杀。
+     *
+     * 大小阈值取 8KB：低于这个量级的 mp4 只有 moov box 没有实际帧，必然是废的。
+     */
+    private fun recoverExistingVideo(reason: String): String {
+        val path = currentVideoPath
+        val file = if (path.isNotEmpty()) File(path) else null
+        val ok = file != null && file.exists() && file.length() > 8 * 1024
+        if (ok) {
+            LogTrack.w("VIDEO_STOP_RECOVERED",
+                "reason=$reason path=$path size=${file!!.length()}")
+            return path
+        }
+        LogTrack.w("VIDEO_STOP_EMPTY", "reason=$reason path=$path exists=${file?.exists()}")
+        return ""
     }
 
     // ---- 完整性验证 (增强版) ----
