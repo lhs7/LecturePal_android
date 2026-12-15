@@ -134,7 +134,7 @@
   - 1.5 起 `ImageAnalysis` **支持直接输出 NV21**(`setOutputImageFormat`)—— 喂 OpenCV 透视矫正可省一次 YUV 转换
   - SessionConfig API 简化绑定;低光增强(教室暗光拍 PPT 有用)
 - **工作量:** 中(API 适配 + 真机验抓拍)
-- **状态:** ⬜
+- **状态:** 🔧 部分完成(2026-12-15:已升 **1.5.3**(1.5.x 最新补丁),编译+21 单测全绿。**1.6.2 被卡死:要求 AGP ≥8.9.1 + compileSdk ≥36,而 AGP 锁在 8.7.3(见 #14)——只能等 AGP 9.x 迁移时一起升**。1.5.3 已具备 NV21 直出能力,但 `setOutputImageFormat` 改 OpenCV 输入路径属行为变更,需真机验抓拍后再启用;真机回归项:PPT 抓拍/预览/绑定生命周期)
 
 ### 12. Room 2.7.0 → 2.8.5 / WorkManager 2.8.1 → 2.12.0
 - **依据:** 
@@ -284,3 +284,4 @@
   - `core/EncryptedPrefsManager.kt`(整体重写;公开 API 不变;首启动迁移旧数据;security-crypto 依赖保留仅供迁移)
   - 踩坑:迁移跑在 `prefs` 属性初始化器内,此时 `this.prefs` 为 null,迁移写入必须显式传 store 参数,否则被静默丢弃。
   - `compileDebugKotlin` ✅、`testDebugUnitTest` 全绿 ✅。**Keystore 行为需真机验证(加解密往返/旧数据迁移/设置页)。**
+- 2026-12-15: #11 部分完成(CameraX 1.4.0→**1.5.3**;1.6.2 要求 AGP ≥8.9.1+compileSdk 36,被 #14 的 AGP 锁定卡死,待 AGP 9.x 时一起)。仅改 `gradle/libs.versions.toml`,无 API 适配工作量。编译+21 单测全绿。NV21 直出(`setOutputImageFormat`)属行为变更,留待真机验证后启用。
