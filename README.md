@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="APP%20ICON.png" width="120" alt="LecturePal logo" />
+<img src="app/src/main/res/drawable-xxxhdpi/ic_launcher_foreground.png" width="120" alt="LecturePal logo" />
 
 # LecturePal
 
@@ -42,7 +42,7 @@
 - **语言 / UI:** Kotlin 2.2 · Jetpack Compose · Material 3(自定义「学院笔记本」主题)
 - **架构:** Clean Architecture(domain / data / feature)· MVVM · 单 Activity
 - **DI / 异步:** Hilt 2.58 · Coroutines + Flow
-- **数据:** Room 2.7 · DataStore · EncryptedSharedPreferences
+- **数据:** Room 2.7 · EncryptedSharedPreferences(DataStore 迁移规划中)
 - **媒体:** Media3 / Transformer 1.4 · CameraX · MediaCodec
 - **AI:** OpenAI / Claude / Gemini REST · Sherpa-ONNX 离线 ASR · OpenCV 4.13
 
@@ -66,6 +66,7 @@ PPT ──┘        Manager          ├─ AI 摘要(可选)
 ```bash
 scripts/download_sherpa_model.bat
 # 模型会放到 app/src/main/assets/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20
+# GitHub 直连超时(国内网络常见)可改用 hf-mirror.com 镜像，脚本里附了镜像地址
 ```
 
 然后标准 Gradle 构建:
@@ -99,11 +100,12 @@ app/src/main/java/com/lecturepal/app/
 
 ## 🗺️ 路线图
 
-- [x] 录制 + 离线转写 + 字幕生成
+- [x] 录制 + 离线转写 + 字幕生成(Sherpa-ONNX,已从 Vosk 迁移)
 - [x] 三家 AI Provider 接入
 - [x] Media3 字幕视频合成
+- [x] 核心链路缺陷修复(录音结尾截断 / 字幕重复入库 / 合成取消泄漏等,见 OPTIMIZATION_TODO #15~#24)
 - [ ] 真机全链路回归测试
-- [ ] 依赖升级(Media3 1.5 / Room 2.8)
+- [ ] 依赖升级(Media3 1.9 / Room 2.8 / Sherpa-ONNX 2.0.4)
 - [ ] 多语言界面
 
 完整优化清单见 [OPTIMIZATION_TODO.md](OPTIMIZATION_TODO.md)。
