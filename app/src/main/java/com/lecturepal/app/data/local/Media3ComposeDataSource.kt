@@ -244,14 +244,16 @@ class Media3ComposeDataSource @Inject constructor(
     }
 
     /**
-     * 单 item 序列。Media3 1.9 起 `EditedMediaItemSequence.Builder(List)` 与
-     * `Builder(vararg)` 均标记 @Deprecated，唯一推荐入口是 `Builder(Set<Integer>)`
-     * （参数是「要移除的效果类型」，留空即不移除任何效果）+ `addItems`。
+     * 单 item 音视频序列。
+     *
+     * 🔴 Media3 1.9 起 `EditedMediaItemSequence(List/vararg)` 构造器被弃用，改用
+     * `Builder(Set<TrackType>)` —— 参数是**要启用的轨道类型**，不是「要移除的效果」，
+     * 且空集直接 `checkState(!trackTypes.isEmpty())` 崩溃（真机首测即复现：
+     * EditedMediaItemSequence.java:108 IllegalStateException，合成 100% 失败）。
+     * 单 item 场景直接用官方工厂方法最稳，避免再猜语义。
      */
     private fun newSequence(vararg items: EditedMediaItem): EditedMediaItemSequence =
-        EditedMediaItemSequence.Builder(emptySet<Int>())
-            .addItems(items.toList())
-            .build()
+        EditedMediaItemSequence.withAudioAndVideoFrom(items.toList())
 
     private fun buildComposition(mediaInputs: List<MediaInput>, backgroundMusicUri: Uri?): Composition {
         android.util.Log.d(TAG, "Building composition with ${mediaInputs.size} media items")
@@ -313,16 +315,15 @@ class Media3ComposeDataSource @Inject constructor(
             throw Exception("No video items created from media inputs")
         }
 
-        val videoSequence = EditedMediaItemSequence.Builder(emptySet<Int>())
-            .addItems(videoEditedItems.toList())
-            .build()
+        val videoSequence = EditedMediaItemSequence.withAudioAndVideoFrom(videoEditedItems.toList())
         val sequences = mutableListOf<EditedMediaItemSequence>()
         sequences.add(videoSequence)
 
         if (backgroundMusicUri != null) {
             val audioItem = MediaItem.fromUri(backgroundMusicUri)
             val editedAudioItem = EditedMediaItem.Builder(audioItem).build()
-            val audioSequence = newSequence(editedAudioItem)
+            // 背景音乐是纯音频序列：显式只启用音频轨，否则 Transformer 会要求视频轨
+            val audioSequence = EditedMediaItemSequence.withAudioFrom(listOf(editedAudioItem))
             sequences.add(audioSequence)
             android.util.Log.d(TAG, "Added background music sequence")
         }

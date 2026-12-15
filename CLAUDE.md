@@ -4,6 +4,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
+**应用中文名是「讲忆」，英文名保持 LecturePal**（用户 2026-12-15 确认）：`strings.xml` 的 `app_name`、首页大标题、设置页关于信息、导出目录 `Pictures/讲忆`、`Music/讲忆`、相册文件名前缀用中文名；首页副标题仍是「LecturePal · 我的课堂笔记」，包名 `com.lecturepal.app`、类名、日志 TAG、主题名 `Theme.LecturePal` 也保持英文，**不要跟着改成中文**。
+
 LecturePal is an Android app that records a lecture (audio + periodic PPT captures via CameraX), runs offline ASR (Sherpa-ONNX) to build subtitles, optionally generates an AI summary, and composes a final video with subtitles overlaid (Media3 Transformer). Single-Activity + Jetpack Compose, clean architecture (domain/data/feature layers), Hilt DI, Room v8, WorkManager for post-recording processing. minSdk 29 / targetSdk 35, Kotlin 2.2, Java 17.
 
 The project was migrated from a HarmonyOS/ArkTS codebase and the migration is essentially complete; the old `com.lecturepal.{model,ui,viewmodel,di}` packages have been removed in favor of `com.lecturepal.app.{domain,data,feature}`. **Two legacy top-level locations survive** (not under `com.lecturepal.app.*`): `com.lecturepal.service.{SherpaModelAssets,SherpaModelManager}` (imported by `data/local/SherpaSubtitleDataSource.kt` and `data/local/SubtitleGenerator.kt`) and `com.lecturepal.worker.{LectureProcessingWorker,PptCorrectionWorker}` (imported by `LectureSessionManager`, `RecordViewModel`, `LectureApplication`) — don't delete these without relocating them first. `com.lecturepal.LectureApplication` also lives at the root package.

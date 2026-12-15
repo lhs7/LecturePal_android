@@ -15,7 +15,7 @@ import javax.inject.Singleton
 /**
  * 矫正图片相册保存器
  *
- * 职责单一：将已完成的 corrected.jpg 保存到系统相册 Pictures/LecturePal/
+ * 职责单一：将已完成的 corrected.jpg 保存到系统相册 Pictures/讲忆/
  *
  * 流程：
  *   1. 验证输入文件存在且大小 > 0
@@ -32,7 +32,7 @@ class CorrectedImageGallerySaver @Inject constructor(
 
     companion object {
         private const val TAG = "LecturePal_GallerySaver"
-        private const val RELATIVE_PATH = "Pictures/LecturePal"
+        private const val RELATIVE_PATH = "Pictures/讲忆"
     }
 
     enum class GallerySaveStatus {

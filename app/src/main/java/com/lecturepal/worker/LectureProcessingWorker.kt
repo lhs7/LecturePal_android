@@ -744,7 +744,7 @@ class LectureProcessingWorker @AssistedInject constructor(
     }
 
     /**
-     * 把音频转存到公共 Music/LecturePal 目录。
+     * 把音频转存到公共 Music/讲忆 目录。
      *
      * @return 成功返回 content:// URI；失败返回 [file] 的绝对路径（调用方应保留本地文件）。
      */
@@ -752,7 +752,7 @@ class LectureProcessingWorker @AssistedInject constructor(
         val contentValues = ContentValues().apply {
             put(MediaStore.Audio.Media.DISPLAY_NAME, "lecture_audio_${lectureId.take(8)}.m4a")
             put(MediaStore.Audio.Media.MIME_TYPE, "audio/mp4")
-            put(MediaStore.Audio.Media.RELATIVE_PATH, "${android.os.Environment.DIRECTORY_MUSIC}/LecturePal")
+            put(MediaStore.Audio.Media.RELATIVE_PATH, "${android.os.Environment.DIRECTORY_MUSIC}/讲忆")
             put(MediaStore.Audio.Media.IS_PENDING, 1)
         }
         val uri = applicationContext.contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, contentValues)

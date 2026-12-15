@@ -305,7 +305,7 @@ fun SettingsScreen(
 
             // 关于
             Text(
-                "讲座宝 v1.0.0",
+                "讲忆 v1.0.0",
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold
             )

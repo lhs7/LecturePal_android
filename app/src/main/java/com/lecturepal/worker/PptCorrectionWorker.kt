@@ -216,7 +216,7 @@ class PptCorrectionWorker @AssistedInject constructor(
      */
     private suspend fun saveToGallery(correctedFile: File, lectureId: String, captureId: String) {
         try {
-            val displayName = "LecturePal_${lectureId.take(8)}_${captureId.take(8)}"
+            val displayName = "讲忆_${lectureId.take(8)}_${captureId.take(8)}"
             val result = gallerySaver.saveToGallery(correctedFile, displayName, captureId)
             if (result.isSuccess && result.galleryUri != null) {
                 LogTrack.lectureCapture(lectureId, "GALLERY_SAVE_SUCCESS", captureId,
