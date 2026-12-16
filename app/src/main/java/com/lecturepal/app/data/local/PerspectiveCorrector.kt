@@ -50,20 +50,31 @@ class PerspectiveCorrector {
         private const val MIN_ASPECT_RATIO = 0.25
         private const val MAX_ASPECT_RATIO = 4.0
         // 最小候选评分阈值
-        // 🔴 此前 1.5 过低：日志里 score=6.3/6.5 的候选实际检测到的是图像底部一条细缝
-        // （不是 PPT 屏幕），矫正出来是扭曲废片。实测正确 PPT 检测 score ≥ 8.2，
-        // 错误检测 score 在 5~7 区间。提到 7.5：低于此分回退原图，不产出扭曲结果。
-        private const val MIN_SCORE = 7.5
-        // 🔴 早退阈值：某轮已出 ≥ 此值的候选即跳过后续所有轮次。
-        // 实测正确 PPT 检测 score ≥ 8.2、错误检测在 5~7（见 MIN_SCORE 注释），
-        // 取 8.5 只放行「明显正确」的情形；拿不准的（7.5~8.5）照旧跑满全部轮次。
-        // 此前每张图无条件跑满 3 尺度 × 2 核 × 2 策略 + Hough 共 13 轮完整检测，
-        // 5s 一张连拍下 CPU 可观。
-        private const val EARLY_EXIT_SCORE = 8.5
+        // 🔴 评分体系换过一次（见下方 orderPoints / contentPrior 的注释），旧的
+        // 7.5 / 8.5 是按「面积 2.5 + 矩形 1.5 + 角度 3.0 + 位置 0.8 + 宽高比 1.8 +
+        // 边缘 0.8 + 透视 0.5 + 亮度 1.2」定的，满分约 12.1。现在亮度项换成了
+        // 「内容双峰度」项（满分同样 3.0），满分升到 13.9。
+        // 真机 9 张（vivo V2057A，笔记本屏幕 y 0.40~0.76）实测：
+        //   正确屏幕四边形 score = 12.05 ~ 13.07
+        //   误检（画面上方那面亮墙）score = 10.9 ~ 11.0
+        //   误检（屏幕上某个文字小块）score = 8.9
+        // 取 11.5：低于此分回退原图，宁可不出矫正结果，也不产出错的。
+        private const val MIN_SCORE = 11.5
+        // 🔴 早退阈值必须跟着 MIN_SCORE 一起抬。此前 8.5 在新评分体系下几乎每个
+        // 候选都能过，会在第一个尺度就 early-exit，直接错过后面更准的轮次。
+        private const val EARLY_EXIT_SCORE = 12.5
         // 多尺度检测的缩放级别
         private val SCALES = doubleArrayOf(0.5, 0.75, 1.0)
         // 形态学核大小
         private val KERNEL_SIZES = intArrayOf(5, 7)
+        // 检测前给图像补一圈黑边（像素，按缩放后的尺寸算）。
+        // 🔴 这是「真机 9 张图一张都矫正不出来」的根因之一：用户手持手机拍
+        // 笔记本屏幕时，屏幕的**左边缘经常落在画面外**，于是 findContours
+        // 永远凑不出闭合四边形 —— 轮廓法本质上要求整个四边形都在画面里。
+        // 补一圈与画面内容强对比的黑边后，贴边的那条轮廓会沿黑边闭合，
+        // 得到「可见部分」的四边形；warp 后画面被拉正，丢失的边本来就是
+        // 画面外的内容，不会产生拉伸。
+        private const val PAD = 16
 
         // 输出模式常量
         const val MODE_CORRECTED = "SUCCESS_PERSPECTIVE_CORRECTION"
@@ -347,13 +358,18 @@ class PerspectiveCorrector {
             srcMat.copyTo(scaled)
         }
 
+        // 补黑边（见 companion 里 PAD 的注释）。之后所有轮廓坐标都在「带边」的
+        // 坐标系里，映射回原图要减掉 PAD。
+        val work = Mat()
+        Core.copyMakeBorder(
+            scaled, work, PAD, PAD, PAD, PAD,
+            Core.BORDER_CONSTANT, Scalar(0.0, 0.0, 0.0, 255.0)
+        )
+
         val gray = Mat()
-        Imgproc.cvtColor(scaled, gray, Imgproc.COLOR_RGBA2GRAY)
+        Imgproc.cvtColor(work, gray, Imgproc.COLOR_RGBA2GRAY)
         stats.grayWidth = gray.cols()
         stats.grayHeight = gray.rows()
-        // 亮度先验的基准：投影幕通常明显亮于周围环境
-        val grayMean = Core.mean(gray).`val`[0]
-
         val blurred = Mat()
         Imgproc.GaussianBlur(gray, blurred, Size(3.0, 3.0), 0.0)
 
@@ -419,8 +435,26 @@ class PerspectiveCorrector {
 
                 if (vertexCount == 4) {
                     val pts = quad.toArray()
-                    // 映射回原图坐标
-                    val mappedPoints = pts.map { Point(it.x / scale, it.y / scale) }.toTypedArray()
+                    // 映射回原图坐标：先减掉补的黑边，再除缩放比，最后夹回画面内
+                    // （贴边四边形的两个角正好落在 PAD 上，减完是 -16，必须夹到 0）。
+                    val mappedPoints = pts.map {
+                        Point(
+                            ((it.x - PAD) / scale).coerceIn(0.0, origWidth.toDouble()),
+                            ((it.y - PAD) / scale).coerceIn(0.0, origHeight.toDouble())
+                        )
+                    }.toTypedArray()
+
+                    // 补边后整幅画面本身也会闭合成一个四边形（就是那条黑边）。
+                    // 它永远不是屏幕，直接丢掉，否则它会因为「面积大、角点方」
+                    // 稳定拿到高分。
+                    if (mappedPoints.all {
+                            it.x <= 2.0 || it.x >= origWidth - 2.0 ||
+                                it.y <= 2.0 || it.y >= origHeight - 2.0
+                        }
+                    ) {
+                        quad.release()
+                        continue
+                    }
 
                     // 凸性检查
                     if (!isConvexQuad(mappedPoints)) {
@@ -456,7 +490,17 @@ class PerspectiveCorrector {
                         continue
                     }
 
-                    val score = scoreCandidate(mappedPoints, area, areaRatio, origWidth, origHeight, contour, gray, grayMean)
+                    // 灰度类统计（内容双峰度）必须在**检测尺度 + 补边**的坐标系里采样，
+                    // 因为 gray 是那张缩放后的图；几何类统计（位置/边缘/角度/宽高比）
+                    // 用原图坐标。此前两种坐标混用，0.5/0.75 尺度下采样点全落到左上角。
+                    val scaledPoints = mappedPoints.map {
+                        Point(it.x * scale + PAD, it.y * scale + PAD)
+                    }.toTypedArray()
+
+                    val score = scoreCandidate(
+                        mappedPoints, scaledPoints, area, areaRatio,
+                        origWidth, origHeight, contour, gray
+                    )
                     if (score > 0) {
                         val rect = Imgproc.boundingRect(contour)
                         val rectArea = rect.width.toDouble() * rect.height.toDouble()
@@ -492,7 +536,13 @@ class PerspectiveCorrector {
                     val pts5 = quad.toArray()
                     val best4 = extractBestQuadFrom5(pts5, origWidth, origHeight, scale)
                     if (best4 != null) {
-                        val score = scoreCandidate(best4, area, areaRatio, origWidth, origHeight, contour, gray, grayMean)
+                        val best4Scaled = best4.map {
+                            Point(it.x * scale + PAD, it.y * scale + PAD)
+                        }.toTypedArray()
+                        val score = scoreCandidate(
+                            best4, best4Scaled, area, areaRatio,
+                            origWidth, origHeight, contour, gray
+                        )
                         if (score > 0) {
                             candidates.add(QuadCandidate(
                                 points = best4,
@@ -519,6 +569,7 @@ class PerspectiveCorrector {
 
         contours.forEach { it.release() }
         scaled.release()
+        work.release()
         gray.release()
         blurred.release()
         binary.release()
@@ -621,13 +672,23 @@ class PerspectiveCorrector {
                             val angleScore = scoreCornerAngles(corners)
                             if (angleScore < 0.2) continue
 
-                            val score = areaRatio * 3.0 + angleScore * 2.0 + 0.5
+                            // 打分必须和其它策略共用同一套公式，否则分数不可比：
+                            // 旧公式 `areaRatio*3 + angle*2 + 0.5`（满分 ~7.5）在
+                            // 新阈值（MIN_SCORE=11.5）下永远出不了线，等于把
+                            // Strategy C 悄悄废掉了。这里用 corners 本身当轮廓算
+                            // boundingRect / 矩形度，坐标是 1.0 尺度且没补边，
+                            // 所以原图坐标 == 检测坐标。
+                            val contour = MatOfPoint(*corners)
+                            val score = scoreCandidate(
+                                corners, corners, area, areaRatio,
+                                origWidth, origHeight, contour, gray
+                            )
                             candidates.add(QuadCandidate(
                                 points = corners,
                                 area = area,
                                 score = score,
                                 areaRatio = areaRatio,
-                                contour = MatOfPoint(),
+                                contour = contour,
                                 scale = 1.0,
                                 kernelSize = 0,
                                 strategy = "hough",
@@ -661,7 +722,12 @@ class PerspectiveCorrector {
         // 尝试移除每一条边，用剩余 4 个顶点
         for (skip in 0 until 5) {
             val quad = pts5.filterIndexed { index, _ -> index != skip }.toTypedArray()
-            val mapped = quad.map { Point(it.x / scale, it.y / scale) }.toTypedArray()
+            val mapped = quad.map {
+                Point(
+                    ((it.x - PAD) / scale).coerceIn(0.0, origWidth.toDouble()),
+                    ((it.y - PAD) / scale).coerceIn(0.0, origHeight.toDouble())
+                )
+            }.toTypedArray()
 
             if (isConvexQuad(mapped)) {
                 val angleScore = scoreCornerAngles(mapped)
@@ -684,13 +750,13 @@ class PerspectiveCorrector {
      */
     private fun scoreCandidate(
         points: Array<Point>,
+        scaledPoints: Array<Point>,
         area: Double,
         areaRatio: Double,
         imgWidth: Int,
         imgHeight: Int,
         contour: MatOfPoint,
-        gray: Mat,
-        grayMean: Double
+        gray: Mat
     ): Double {
         var score = 0.0
 
@@ -756,32 +822,38 @@ class PerspectiveCorrector {
         val perspectiveScore = scorePerspectiveDistortion(points)
         score += perspectiveScore * 0.5
 
-        // 8. 亮度先验：投影幕 / 笔记本屏普遍明显亮于环境（教室墙面、桌面、人）。
-        //    这是最便宜也最有效的判别项 —— 真机里大量失败候选是墙缝、桌沿、键盘区，
-        //    它们在几何上都能凑出四边形，但都比屏幕暗得多。
-        if (grayMean > 1.0) {
-            val inside = meanBrightnessInsideQuad(gray, sorted)
-            val ratio = inside / grayMean
-            val brightnessScore = ((ratio - 1.0) / 0.6).coerceIn(0.0, 1.0)
-            score += brightnessScore * 1.2
-        }
+        // 8. 内容先验（取代原来的「亮度先验」）
+        // 🔴 原来这里是「四边形内部比全图平均更亮 → 加分」。在真机场景里这条是
+        // **反的**：教室白墙灰度约 137，而笔记本屏幕上的 IDE / 幻灯片平均只有
+        // 81~98 —— 墙比屏幕亮。结果墙稳定拿满亮度分，真屏幕被扣分，
+        // 9 张图一张都没选中屏幕。
+        // 换成「双峰度」：幻灯片 / IDE 是「亮纸 + 深色字」，灰度分布又宽又双峰；
+        // 墙面、桌面是单峰中灰。用内部灰度的标准差 + 近白像素占比即可分开：
+        //   实测 墙  std=15~24  近白=0.000
+        //        屏幕 std=43~63  近白=0.03~0.16
+        val content = contentPrior(gray, orderPoints(scaledPoints.map { Point(it.x, it.y) }.toTypedArray()))
+        score += content.score * 3.0
 
         return score
     }
 
+    /** 内容双峰度：`score` 归一到 0~1，另附实测的 std 与近白占比供日志排查。 */
+    private data class ContentStats(val score: Double, val std: Double, val hiRatio: Double)
+
     /**
-     * 用四边形内部 6x6 采样点的平均灰度近似「这块区域有多亮」。
+     * 用四边形内部的双线性采样点估计「这块区域是不是一屏内容」。
      *
      * 不走 `Core.mean(gray, mask)` 建掩膜：候选有几十个，每个都 fillPoly 一次太慢，
-     * 而判断「亮 vs 不亮」这个量级用 25 个双线性采样点足够。
+     * 而 49 个双线性采样点的统计量已经足够区分「幻灯片 / IDE」和「墙面 / 桌面」
+     * （实测桌面端带掩膜的精确值与 49 点采样值差在 10% 以内，见 harness 对比）。
      *
-     * @param sorted 已按 TL→TR→BR→BL 排序的四个角点
+     * @param sorted 已按 TL→TR→BR→BL 排序的四个角点，**必须与 gray 同一坐标系**
      */
-    private fun meanBrightnessInsideQuad(gray: Mat, sorted: Array<Point>): Double {
-        if (gray.empty() || sorted.size != 4) return 0.0
-        var sum = 0.0
+    private fun contentPrior(gray: Mat, sorted: Array<Point>): ContentStats {
+        if (gray.empty() || sorted.size != 4) return ContentStats(0.0, 0.0, 0.0)
+        val values = DoubleArray(49)
         var n = 0
-        val steps = 6
+        val steps = 8
         for (i in 1 until steps) {
             for (j in 1 until steps) {
                 val u = i.toDouble() / steps
@@ -792,11 +864,18 @@ class PerspectiveCorrector {
                     u * v * sorted[2].y + (1 - u) * v * sorted[3].y
                 val px = x.toInt().coerceIn(0, gray.cols() - 1)
                 val py = y.toInt().coerceIn(0, gray.rows() - 1)
-                sum += gray.get(py, px)[0]
-                n++
+                if (n < values.size) values[n++] = gray.get(py, px)[0]
             }
         }
-        return if (n > 0) sum / n else 0.0
+        if (n == 0) return ContentStats(0.0, 0.0, 0.0)
+        val mean = values.take(n).average()
+        val variance = values.take(n).sumOf { (it - mean) * (it - mean) } / n
+        val std = sqrt(variance)
+        val hiRatio = values.take(n).count { it > 200.0 }.toDouble() / n
+        // 标准差是主信号（深底幻灯片也能拿到分），近白占比是辅信号（纸面幻灯片更准）
+        val score = 0.75 * (std / 50.0).coerceIn(0.0, 1.0) +
+            0.25 * (hiRatio / 0.08).coerceIn(0.0, 1.0)
+        return ContentStats(score, std, hiRatio)
     }
 
     /**
@@ -937,10 +1016,21 @@ class PerspectiveCorrector {
         return abs(area) / 2.0
     }
 
+    /**
+     * CLAHE 提亮 + 轻锐化。
+     *
+     * 🔴 `mat` 来自 `Utils.bitmapToMat`，是 **4 通道 RGBA**；而
+     * `COLOR_RGB2Lab` 只接受 3 通道，旧代码在这里必然抛异常、被 catch 吞掉，
+     * 于是「对比度增强」这条线从来没生效过（日志里应该有 ENHANCE_FAILED，
+     * 但平时没人看）。现在先转 3 通道再做 Lab，最后转回 RGBA 给 matToBitmap。
+     */
     private fun enhanceContrast(mat: Mat): Mat {
         try {
+            val rgb = Mat()
+            Imgproc.cvtColor(mat, rgb, Imgproc.COLOR_RGBA2RGB)
+
             val lab = Mat()
-            Imgproc.cvtColor(mat, lab, Imgproc.COLOR_RGB2Lab)
+            Imgproc.cvtColor(rgb, lab, Imgproc.COLOR_RGB2Lab)
 
             val channels = mutableListOf<Mat>()
             Core.split(lab, channels)
@@ -961,24 +1051,42 @@ class PerspectiveCorrector {
             }
             Imgproc.filter2D(result, sharpen, -1, kernel)
 
+            val rgba = Mat()
+            Imgproc.cvtColor(sharpen, rgba, Imgproc.COLOR_RGB2RGBA)
+
+            rgb.release()
             lab.release()
             result.release()
+            sharpen.release()
             kernel.release()
             channels.forEach { it.release() }
 
-            return sharpen
+            return rgba
         } catch (e: Exception) {
             Log.w(TAG, "ENHANCE_FAILED: ${e.message}, returning original")
             return mat
         }
     }
 
+    /**
+     * 四角排序 → 固定返回 **TL, TR, BR, BL**（与 warpPerspective 的目标点顺序一致）。
+     *
+     * 🔴 旧实现是错的：用 `sortedBy { x - y }` 取中间两点，得到的是
+     * `[TL, BL, BR, TR]`。后果是任何一次「矫正成功」都会把图**转 90°**
+     * ——TL 映射到 (0,0)、BL 映射到 (W,0)，左边成了上边。这也解释了
+     * 历史上为什么矫正产物总是怪怪的：检测成功率本来就低，偶尔成功的那几张
+     * 方向还是错的。
+     * 正确判据（PyImageSearch order_points）：`x+y` 最小 = 左上、最大 = 右下；
+     * `y-x` 最小 = 右上、最大 = 左下。
+     */
     private fun orderPoints(pts: Array<Point>): Array<Point> {
-        val sorted = pts.sortedBy { it.x + it.y }
-        val topLeft = sorted[0]
-        val bottomRight = sorted[3]
-        val mid = pts.filter { it != topLeft && it != bottomRight }.sortedBy { it.x - it.y }
-        return arrayOf(topLeft, mid[0], bottomRight, mid[1])
+        require(pts.size == 4) { "orderPoints expects 4 points, got ${pts.size}" }
+        val idxTl = pts.indices.minBy { pts[it].x + pts[it].y }
+        val idxBr = pts.indices.maxBy { pts[it].x + pts[it].y }
+        val rest = pts.indices.filter { it != idxTl && it != idxBr }
+        val idxTr = rest.minBy { pts[it].y - pts[it].x }
+        val idxBl = rest.maxBy { pts[it].y - pts[it].x }
+        return arrayOf(pts[idxTl], pts[idxTr], pts[idxBr], pts[idxBl])
     }
 
     private fun distance(p1: Point, p2: Point): Double {

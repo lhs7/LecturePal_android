@@ -62,11 +62,43 @@ class Media3ComposeDataSource @Inject constructor(
     // 各自占用一个 withTimeout 窗口；此前 5 分钟对长讲座偏紧。
     private val composeTimeoutMs = 900_000L
 
-    // 合成输出的统一画布尺寸（竖屏）。序列内所有图片/片段都会被缩放适配到此尺寸，
-    // 避免"序列内分辨率不一致"导致 Transformer 失败。720x1280 对幻灯片足够清晰，
-    // 又不会像 1080x1920 那样明显拉长编码时间。
+    // 合成输出的统一画布尺寸。序列内所有图片/片段都会被缩放适配到此尺寸，
+    // 避免"序列内分辨率不一致"导致 Transformer 失败。720x1280 / 1280x720 对
+    // 幻灯片足够清晰，又不会像 1080x1920 那样明显拉长编码时间。
     private val TARGET_WIDTH = 720
     private val TARGET_HEIGHT = 1280
+
+    /**
+     * 按素材的真实朝向挑画布：横屏素材 → 1280x720，竖屏素材 → 720x1280。
+     *
+     * 🔴 此前画布写死竖屏 720x1280，注释理由是「讲座 PPT 多为竖屏拍摄」。但抓拍
+     * 流本身是 16:9，透视矫正后的产物是**横屏**（真机实测 2176x1373、1990x1330…），
+     * 于是一张 1.586 的横图被塞进 1:1.78 的竖画布，只占画面中间 35% 的高度，
+     * 上下各 413px 全是黑边 —— 合成的成片看起来就是「竖屏里夹一条横条」。
+     *
+     * 取**中位数**而不是平均值：一张意外竖拍不会把整场画布拉歪。
+     */
+    private fun chooseCanvasSize(mediaInputs: List<MediaInput>): Pair<Int, Int> {
+        val aspects = mediaInputs.filterIsInstance<MediaInput.Image>().mapNotNull { image ->
+            val path = image.uri.path ?: return@mapNotNull null
+            val options = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            try {
+                android.graphics.BitmapFactory.decodeFile(path, options)
+                if (options.outWidth > 0 && options.outHeight > 0) {
+                    options.outWidth.toDouble() / options.outHeight.toDouble()
+                } else null
+            } catch (_: Exception) {
+                null
+            }
+        }
+        if (aspects.isEmpty()) return TARGET_WIDTH to TARGET_HEIGHT
+        val median = aspects.sorted()[aspects.size / 2]
+        return if (median >= 1.1) {
+            TARGET_HEIGHT to TARGET_WIDTH   // 1280x720 横屏
+        } else {
+            TARGET_WIDTH to TARGET_HEIGHT   // 720x1280 竖屏
+        }
+    }
 
     fun getComposeProgress(): StateFlow<Int> = _progressFlow.asStateFlow()
     fun getComposeStage(): StateFlow<String> = _stageFlow.asStateFlow()
@@ -258,13 +290,15 @@ class Media3ComposeDataSource @Inject constructor(
     private fun buildComposition(mediaInputs: List<MediaInput>, backgroundMusicUri: Uri?): Composition {
         android.util.Log.d(TAG, "Building composition with ${mediaInputs.size} media items")
 
-        // 🔴 序列里的矫正图尺寸各不相同（实测 452x784 / 478x777 / 383x937 / 422x933…），
+        // 🔴 序列里的矫正图尺寸各不相同（实测 2176x1373 / 1728x986 / 1990x1330…），
         // 而 Media3 Transformer 要求一个 EditedMediaItemSequence 内每段画面的分辨率一致，
         // 否则 ExportException 或输出异常。给每个 item 挂 Presentation 缩放效果，
         // 统一缩放进固定画布（SCALE_TO_FIT 等比缩放 + 留黑边，不拉伸变形）。
-        // 讲座 PPT 多为竖屏拍摄，目标画布取竖屏 720x1280。
+        // 画布朝向跟随素材（见 chooseCanvasSize），不再写死竖屏。
+        val (canvasWidth, canvasHeight) = chooseCanvasSize(mediaInputs)
+        android.util.Log.d(TAG, "CANVAS size=${canvasWidth}x$canvasHeight inputs=${mediaInputs.size}")
         val fitEffect = Presentation.createForWidthAndHeight(
-            TARGET_WIDTH, TARGET_HEIGHT, Presentation.LAYOUT_SCALE_TO_FIT
+            canvasWidth, canvasHeight, Presentation.LAYOUT_SCALE_TO_FIT
         )
         val fitEffects = Effects(emptyList(), listOf(fitEffect))
 

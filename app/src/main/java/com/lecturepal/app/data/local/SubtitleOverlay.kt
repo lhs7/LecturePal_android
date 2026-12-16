@@ -54,6 +54,7 @@ class SubtitleOverlay private constructor(
     // configure(videoSize) 会告诉我们真实画布尺寸，据此按比例定字号。
     // 首次调用前给一个竖屏默认值兜底。
     private var frameWidth = 720
+    private var frameHeight = 1280
 
     // 位图缓存：字幕一秒才换一条，而 getBitmap 每帧都会被调用（30fps）。
     // 只有文本变化时才重新排版+绘制。
@@ -67,13 +68,13 @@ class SubtitleOverlay private constructor(
     override fun configure(videoSize: Size) {
         super.configure(videoSize)
         if (videoSize.width > 0) frameWidth = videoSize.width
+        if (videoSize.height > 0) frameHeight = videoSize.height
         // 画布变了，缓存失效
         cachedText = null
         cachedBitmap = null
-        // 关键诊断：这里打出来的是叠加层**实际看到的画布**，用来判断锚点是否
-        // 落在正确的边上。预期值 720x1280（竖屏）—— Pass 1 的 Presentation
-        // 把画布统一成 TARGET_WIDTH x TARGET_HEIGHT = 720x1280，Pass 2 原样重编码，
-        // 不涉及旋转。若真机打出 1280x720，说明画布方向判断错了，锚点需改。
+        // 关键诊断：这里打出来的是叠加层**实际看到的画布**。画布朝向现在跟随
+        // 素材（横屏素材 → 1280x720，竖屏 → 720x1280，见 Media3ComposeDataSource
+        // .chooseCanvasSize），所以这里可能是横也可能是竖，不再写死预期值。
         android.util.Log.i("LecturePal_Subtitle",
             "configure videoSize=${videoSize.width}x${videoSize.height} cues=${cues.size}")
     }
@@ -120,8 +121,10 @@ class SubtitleOverlay private constructor(
      * 在竖屏画面上会像一条黑色横杠，观感很差。
      */
     private fun render(text: String): Bitmap {
-        // 字号取画布宽度的 4.5%（720p → 32px，1080p → 48px），中文竖屏字幕的常见比例
-        val textSizePx = (frameWidth * 0.045f).coerceAtLeast(18f)
+        // 字号取画布**短边**的 4.5%（720 短边 → 32px）。
+        // 🔴 原来按宽度算：竖屏画布 720 宽时没问题，但画布改成横屏 1280x720 后
+        // 会变成 57px，占画面高度 8%，字大得像标题。按短边算两种朝向一致。
+        val textSizePx = (minOf(frameWidth, frameHeight) * 0.045f).coerceAtLeast(18f)
         val paint = TextPaint().apply {
             isAntiAlias = true
             color = Color.WHITE

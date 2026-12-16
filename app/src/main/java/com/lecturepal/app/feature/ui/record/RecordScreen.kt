@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -191,41 +192,53 @@ fun RecordScreen(
                 RecordViewModel.UiState.Preparing,
                 RecordViewModel.UiState.Recording -> {
                     Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-                        // CameraPreview 始终显示实时画面
-                        // 使用 remember 确保 PreviewView 只创建一次，跨状态变化保持
-                        AndroidView(
-                            factory = { ctx ->
-                                val existing = previewViewRef[0]
-                                if (existing != null) {
-                                    return@AndroidView existing
-                                }
-                                PreviewView(ctx).apply {
-                                    implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-                                    scaleType = PreviewView.ScaleType.FILL_CENTER
-                                    previewViewRef[0] = this
-                                    android.util.Log.d("RecordScreen", "PREVIEW_VIEW_CREATED surfaceProvider=${surfaceProvider}")
-                                    // 通知 ViewModel 初始化相机
-                                    viewModel.initializeCamera(lifecycleOwner, this)
-                                }
-                            },
-                            update = { view ->
-                                // Compose 重建时重新绑定 SurfaceProvider。
-                                // 🔴 原先每次重组都调用，而录制中 duration 每 100ms 更新一次
-                                // → 每秒向相机发 10 次 rebind。这里加节流，1 秒内最多一次。
-                                val now = android.os.SystemClock.uptimeMillis()
-                                if (lastRebindAt[0] == 0L || now - lastRebindAt[0] > 1000L) {
-                                    lastRebindAt[0] = now
-                                    // 必须把**当前**这个 PreviewView 传下去：旋转/重建后
-                                    // manager 里存的还是旧实例，绑过去就是黑屏。
-                                    viewModel.rebindPreviewSurface(view)
-                                }
-                            },
+                        // 🔴 取景框必须和预览同尺寸，所以先把预览包进一层同样大小的
+                        // Box，引导框再盖在它上面。
+                        // 为什么要引导框：用户手持拍笔记本屏幕时最常见的失误是
+                        // 「屏幕左右出画」。真机第四轮 9 张抓拍里，**9 张的屏幕左边缘
+                        // 都在画面外**，而透视矫正的轮廓法要求四边形闭合，出画就永远
+                        // 矫正不了（见 PerspectiveCorrector 里 PAD 的注释）。
+                        // 与其在算法里猜出画的边，不如先把画面拍全。
+                        Box(
                             modifier = if (uiState.value is RecordViewModel.UiState.Recording) {
                                 Modifier.fillMaxWidth().height(280.dp)
                             } else {
                                 Modifier.fillMaxSize()
                             }
-                        )
+                        ) {
+                            // CameraPreview 始终显示实时画面
+                            // 使用 remember 确保 PreviewView 只创建一次，跨状态变化保持
+                            AndroidView(
+                                factory = { ctx ->
+                                    val existing = previewViewRef[0]
+                                    if (existing != null) {
+                                        return@AndroidView existing
+                                    }
+                                    PreviewView(ctx).apply {
+                                        implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                                        scaleType = PreviewView.ScaleType.FILL_CENTER
+                                        previewViewRef[0] = this
+                                        android.util.Log.d("RecordScreen", "PREVIEW_VIEW_CREATED surfaceProvider=${surfaceProvider}")
+                                        // 通知 ViewModel 初始化相机
+                                        viewModel.initializeCamera(lifecycleOwner, this)
+                                    }
+                                },
+                                update = { view ->
+                                    // Compose 重建时重新绑定 SurfaceProvider。
+                                    // 🔴 原先每次重组都调用，而录制中 duration 每 100ms 更新一次
+                                    // → 每秒向相机发 10 次 rebind。这里加节流，1 秒内最多一次。
+                                    val now = android.os.SystemClock.uptimeMillis()
+                                    if (lastRebindAt[0] == 0L || now - lastRebindAt[0] > 1000L) {
+                                        lastRebindAt[0] = now
+                                        // 必须把**当前**这个 PreviewView 传下去：旋转/重建后
+                                        // manager 里存的还是旧实例，绑过去就是黑屏。
+                                        viewModel.rebindPreviewSurface(view)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            FramingGuide(modifier = Modifier.fillMaxSize())
+                        }
 
                         // 状态覆盖层
                         if (uiState.value is RecordViewModel.UiState.Preparing) {
@@ -451,6 +464,48 @@ private fun RecordIdleHero(
             shape = RoundedCornerShape(24.dp)
         ) {
             Text("开始录制", style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+/**
+ * 取景引导框：一个 16:9 的虚线感边框 + 一行提示，告诉用户「屏幕要整个落在框里」。
+ *
+ * 抓拍流本身就是 16:9，所以框的比例和最终产物一致——用户把屏幕对齐这个框，
+ * 拍出来的每一张也就刚好是屏幕的构图，透视矫正才有四边形可找。
+ *
+ * 颜色一律走 `MaterialTheme.colorScheme`（见 CLAUDE.md「不要硬编码新的 hex」）。
+ */
+@Composable
+private fun FramingGuide(modifier: Modifier = Modifier) {
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp)
+                    .aspectRatio(16f / 9f)
+                    .border(
+                        width = 2.dp,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Surface(
+                color = Color.Black.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(50)
+            ) {
+                Text(
+                    text = "把屏幕放进取景框内 · 四边别出框",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
         }
     }
 }
