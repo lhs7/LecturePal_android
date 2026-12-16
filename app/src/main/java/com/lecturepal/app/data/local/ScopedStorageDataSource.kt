@@ -27,6 +27,9 @@ class ScopedStorageDataSource @Inject constructor(
     companion object {
         private const val TAG = "LecturePal_DEBUG"
         private const val APP_DIR = "lecture"
+
+        /** 会话目录下存放矫正图的子目录名。 */
+        const val CORRECTED_DIR_NAME = "corrected"
     }
 
     private fun getLectureDir(lectureId: String): File {
@@ -50,30 +53,35 @@ class ScopedStorageDataSource @Inject constructor(
         return File(dir, "image_${timestamp}.jpg")
     }
 
+    /**
+     * 矫正图的落盘路径：`files/lecture/{lectureId}/corrected/{原名}_corrected.jpg`
+     *
+     * 🔴 原实现是 `File(capturesDir.parentFile, "corrected")`。抓拍图直接放在
+     * `files/lecture/{lectureId}/` 下，所以 `parentFile` 是 **`files/lecture/`**，
+     * 结果是所有会话的矫正图全挤进同一个共享目录 `files/lecture/corrected/`。
+     * 后果：`deleteSessionWithFiles()` 只删 `files/lecture/{lectureId}/`，这些文件
+     * 永远不会被清理（真机实测已堆 29 个 / 29MB 孤儿），而且和本类另一处注释
+     * 「结构：files/lecture/{lectureId}/corrected/」自相矛盾。
+     *
+     * 旧数据由 [LegacyCorrectedDirMigration] 在启动时搬到新位置。
+     */
     fun createCorrectedImageFile(originalPath: String): String {
         val file = File(originalPath)
         val parentDir = file.parentFile ?: return originalPath
-        val capturesDir = parentDir
+        // 传入的若已经是 corrected/ 里的文件，再往上取一层，避免出现 corrected/corrected
+        val sessionDir = if (parentDir.name == CORRECTED_DIR_NAME) {
+            parentDir.parentFile ?: parentDir
+        } else {
+            parentDir
+        }
         // 使用独立的 corrected/ 子目录，避免与原始图片混淆
-        val correctedDir = File(capturesDir.parentFile, "corrected")
+        val correctedDir = File(sessionDir, CORRECTED_DIR_NAME)
         if (!correctedDir.exists()) {
             correctedDir.mkdirs()
         }
         val name = file.nameWithoutExtension
         val correctedFile = File(correctedDir, "${name}_corrected.jpg")
         return correctedFile.absolutePath
-    }
-
-    /**
-     * 获取 corrected 目录路径
-     * 结构：files/lecture/{lectureId}/corrected/
-     */
-    fun getCorrectedDir(lectureId: String): File {
-        val dir = File(getLectureDir(lectureId), "corrected")
-        if (!dir.exists()) {
-            dir.mkdirs()
-        }
-        return dir
     }
 
     fun createVideoFile(lectureId: String): String {

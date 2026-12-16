@@ -10,6 +10,7 @@ import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.lecturepal.app.domain.model.LectureSession
 import com.lecturepal.app.domain.model.LectureSession.ProcessingStatus
+import com.lecturepal.app.data.local.LegacyCorrectedDirMigration
 import com.lecturepal.app.domain.repository.ILectureRepo
 import com.lecturepal.worker.LectureProcessingWorker
 import dagger.hilt.android.HiltAndroidApp
@@ -38,6 +39,9 @@ class LectureApplication : Application(), Configuration.Provider {
 
     @Inject
     lateinit var lectureRepo: ILectureRepo
+
+    @Inject
+    lateinit var legacyCorrectedMigration: LegacyCorrectedDirMigration
 
     private val applicationScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
@@ -71,6 +75,10 @@ class LectureApplication : Application(), Configuration.Provider {
      */
     private fun recoverInterruptedSessions() {
         applicationScope.launch {
+            // 🔴 必须先搬矫正图再恢复 Worker：合成与播放页都直接读 DB 里的
+            // correctedImagePath 绝对路径，若 DB 已指向新位置而文件还在旧目录，
+            // 那一刻读到的就是死链。详见 LegacyCorrectedDirMigration 的注释。
+            legacyCorrectedMigration.migrateIfNeeded()
             // 让 WorkManager 先处理磁盘上已持久化的任务，再补漏
             delay(1000)
             val result = lectureRepo.getInterruptedSessions()

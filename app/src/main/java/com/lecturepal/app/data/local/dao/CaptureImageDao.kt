@@ -43,4 +43,11 @@ interface CaptureImageDao {
 
     @Query("SELECT * FROM capture_images WHERE lectureId = :lectureId AND correctedImagePath IS NOT NULL ORDER BY orderIndex")
     suspend fun getCorrectedImagesByLectureId(lectureId: String): List<CaptureImageEntity>
+
+    /**
+     * 查出矫正图仍指向旧共享目录（`files/lecture/corrected/`）的行。
+     * 只给 [com.lecturepal.app.data.local.LegacyCorrectedDirMigration] 用。
+     */
+    @Query("SELECT * FROM capture_images WHERE correctedImagePath LIKE '%/lecture/corrected/%'")
+    suspend fun getImagesInLegacyCorrectedDir(): List<CaptureImageEntity>
 }
