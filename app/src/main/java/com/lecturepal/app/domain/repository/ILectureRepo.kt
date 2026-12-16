@@ -13,6 +13,13 @@ interface ILectureRepo {
     suspend fun getSessionById(id: String): Result<LectureSession>
     suspend fun getFullSessionData(sessionId: String): Result<LectureFullData>
     suspend fun saveSession(session: LectureSession): Result<Unit>
+    /**
+     * 定向改名（原子 UPDATE，只动 title 一列）。
+     *
+     * 不要用「getSessionById → copy(title) → saveSession」代替：整行写回会与
+     * 并发写入的合成结果/处理进度互相覆盖（last-writer-wins）。
+     */
+    suspend fun updateTitle(id: String, title: String): Result<LectureSession>
     suspend fun deleteSession(id: String): Result<Unit>
     suspend fun deleteSessionWithFiles(id: String): Result<Unit>
     suspend fun updateVideoPath(id: String, videoPath: String): Result<Unit>

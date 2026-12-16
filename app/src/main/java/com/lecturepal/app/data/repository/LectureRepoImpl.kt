@@ -91,28 +91,45 @@ class LectureRepoImpl @Inject constructor(
         }
     }
 
-    override suspend fun deleteSession(id: String): Result<Unit> {
+    /**
+     * 删除讲座（含磁盘产物）。
+     *
+     * 🔴 必须连文件一起删。此前这里只调 `deleteSessionById`，而真正删目录的
+     * [deleteSessionWithFiles] 全仓零调用方 —— 每删一场讲座，`files/lecture/{id}/`
+     * 下的原片 + 成片 + 矫正图（实测数百 MB）原样留在磁盘上，存储只增不减，
+     * 用户只能「清除 App 数据」才能回收。
+     */
+    override suspend fun updateTitle(id: String, title: String): Result<LectureSession> {
         return try {
             withContext(dispatcherProvider.io) {
-                database.lectureSessionDao().deleteSessionById(id)
-                Result.success()
+                val affected = database.lectureSessionDao().updateTitle(id, title)
+                if (affected <= 0) {
+                    Result.failure(404, "会话不存在")
+                } else {
+                    val entity = database.lectureSessionDao().getSessionById(id)
+                        ?: return@withContext Result.failure(404, "会话不存在")
+                    Result.success(entity.toDomain(), "更新成功")
+                }
             }
         } catch (e: Exception) {
-            LogTrack.e("deleteSession error: ${e.message}", e)
-            Result.failure(500, "删除失败: ${e.message}")
+            LogTrack.e("updateTitle error: ${e.message}", e)
+            Result.failure(500, "更新失败: ${e.message}")
         }
     }
+
+    override suspend fun deleteSession(id: String): Result<Unit> = deleteSessionWithFiles(id)
 
     override suspend fun deleteSessionWithFiles(id: String): Result<Unit> {
         return try {
             withContext(dispatcherProvider.io) {
-                val session = database.lectureSessionDao().getSessionById(id)
-                session?.let {
-                    val sessionDir = File(context.filesDir, "lecture/${id}")
-                    if (sessionDir.exists()) {
-                        sessionDir.deleteRecursively()
-                    }
+                val sessionDir = File(context.filesDir, "lecture/$id")
+                if (sessionDir.exists() && !sessionDir.deleteRecursively()) {
+                    // 文件删不掉不阻塞 DB 删除：否则用户会看到「删除失败」但目录还在。
+                    LogTrack.e("deleteSessionWithFiles: 目录删除失败 id=$id path=${sessionDir.absolutePath}")
                 }
+                // ai_results 没有 FK 约束（capture_images / audio_slices / subtitles 都有
+                // ON DELETE CASCADE），必须显式清理，否则删完课 AI 结果行永久残留。
+                database.aiResultDao().deleteResultsByLectureId(id)
                 database.lectureSessionDao().deleteSessionById(id)
                 Result.success()
             }

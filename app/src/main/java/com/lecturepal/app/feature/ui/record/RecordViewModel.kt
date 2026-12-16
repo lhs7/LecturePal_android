@@ -100,6 +100,32 @@ class RecordViewModel @Inject constructor(
 
     private var currentSession: LectureSession? = null
 
+    /** 已经收过尾的 lectureId —— 防止「ViewModel 停止」与「sessionState 观察者」重复调度。 */
+    private var finalizedLectureId: String? = null
+
+    init {
+        // 🔴 悬浮面板（ControlPanelService）直接调 LectureSessionManager.stopRecording()，
+        // 完全绕过本 ViewModel —— 停止后 _uiState 永远停在 Recording：预览冻结、计时冻结、
+        // 抓拍每次都失败；而 Compose 停止按钮又因 overlay 已授权被隐藏 → 用户卡死，
+        // 只能退出页面重进。这是录制期唯一的正常停止入口，必现。
+        // 这里订阅 manager 的状态机作为统一兜底：它回到 IDLE 而 UI 还在「录制中」，
+        // 就按同一套收尾逻辑（落 Completed + 调度 Worker）结束。
+        viewModelScope.launch {
+            lectureSessionManager.sessionState.collect { state ->
+                if (state == LectureSessionManager.SessionState.IDLE &&
+                    _uiState.value is UiState.Recording
+                ) {
+                    val session = lectureSessionManager.getCurrentSession()
+                    if (session != null && session.isCompleted) {
+                        android.util.Log.d("RecordViewModel",
+                            "SESSION_STOPPED_EXTERNALLY session=${session.lectureId}")
+                        finishSession(session)
+                    }
+                }
+            }
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         lectureSessionManager.release()
@@ -284,39 +310,8 @@ class RecordViewModel @Inject constructor(
                 val session = withContext(Dispatchers.IO) {
                     lectureSessionManager.stopRecording()
                 }
-                currentSession = session
-                _processingProgress.value = 10
-                _processingStage.value = "正在生成讲座资料..."
-
-                // 录制会话已完成 → 立即显示 Completed，允许开始下一场录制
-                // Worker 调度和进度观察在后台独立进行，不阻塞 UI 状态
                 android.util.Log.d("RecordViewModel", "SESSION_STOP_SUCCESS session=${session.lectureId} recordingState=${session.recordingState}")
-
-                // 🔴 调度门槛是「音频可用」而不是「视频成功」。
-                // Worker 的第一步就是用 session.audioPath 做 ASR（不从视频抽音轨），
-                // 视频失败只影响画面，字幕/AI 摘要都还能出。此前只对 SUCCESS 调度，
-                // 导致 VIDEO_STOP_FAILED 的会话永久停在「处理中」——真机 646c1c39
-                // 就是这样卡住的（视频路径为空但 13KB 音频完好）。
-                val audioUsable = session.audioPath.isNotEmpty() &&
-                    File(session.audioPath).exists()
-                when {
-                    audioUsable -> {
-                        if (session.recordingState != LectureSession.RecordingState.SUCCESS) {
-                            android.util.Log.w("RecordViewModel",
-                                "PARTIAL state=${session.recordingState} — scheduling Worker with audio fallback")
-                        }
-                        scheduleProcessingWorker(session)
-                    }
-                    else -> {
-                        android.util.Log.w("RecordViewModel",
-                            "NO_AUDIO state=${session.recordingState} audio=${session.audioPath} — skipping Worker")
-                        _processingStage.value = "音频录制失败: ${session.recordingState}"
-                    }
-                }
-
-                // 立即显示完成状态 — 不等待 Worker 完成
-                _uiState.value = UiState.Completed(session)
-
+                finishSession(session)
             } catch (e: Exception) {
                 android.util.Log.e("RecordViewModel", "SESSION_STOP_FAILED: ${e.message}", e)
                 val fallbackSession = currentSession ?: LectureSession(
@@ -335,6 +330,49 @@ class RecordViewModel @Inject constructor(
     }
 
     /**
+     * 停止后的统一收尾：调度 Worker + 落 Completed。
+     *
+     * [stopRecording]（用户点停止）与悬浮面板停止（sessionState 观察者）共用这一条路径，
+     * 保证不管从哪个入口停下，结果完全一致。用 [finalizedLectureId] 去重。
+     */
+    private suspend fun finishSession(session: LectureSession) {
+        if (finalizedLectureId == session.lectureId) {
+            // 已经收过尾（两条路径同时到达）→ 只补一次 UI，不重复调度 Worker
+            if (_uiState.value !is UiState.Completed) _uiState.value = UiState.Completed(session)
+            return
+        }
+        finalizedLectureId = session.lectureId
+        currentSession = session
+        _processingProgress.value = 10
+        _processingStage.value = "正在生成讲座资料..."
+
+        // 🔴 调度门槛是「音频可用」而不是「视频成功」。
+        // Worker 的第一步就是用 session.audioPath 做 ASR（不从视频抽音轨），
+        // 视频失败只影响画面，字幕/AI 摘要都还能出。此前只对 SUCCESS 调度，
+        // 导致 VIDEO_STOP_FAILED 的会话永久停在「处理中」——真机 646c1c39
+        // 就是这样卡住的（视频路径为空但 13KB 音频完好）。
+        val audioUsable = session.audioPath.isNotEmpty() &&
+            File(session.audioPath).exists()
+        when {
+            audioUsable -> {
+                if (session.recordingState != LectureSession.RecordingState.SUCCESS) {
+                    android.util.Log.w("RecordViewModel",
+                        "PARTIAL state=${session.recordingState} — scheduling Worker with audio fallback")
+                }
+                scheduleProcessingWorker(session)
+            }
+            else -> {
+                android.util.Log.w("RecordViewModel",
+                    "NO_AUDIO state=${session.recordingState} audio=${session.audioPath} — skipping Worker")
+                _processingStage.value = "音频录制失败: ${session.recordingState}"
+            }
+        }
+
+        // 立即显示完成状态 — 不等待 Worker 完成
+        _uiState.value = UiState.Completed(session)
+    }
+
+    /**
      * 重置 UI 到 Idle 状态，允许开始新录制
      * 在用户点击"新建录制"或导航离开 Completed 页面时调用
      */
@@ -343,6 +381,7 @@ class RecordViewModel @Inject constructor(
         _processingProgress.value = 0
         _processingStage.value = ""
         currentSession = null
+        finalizedLectureId = null
     }
 
     /**

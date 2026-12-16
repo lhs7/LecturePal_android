@@ -114,47 +114,57 @@ class AudioRecordDataSource @Inject constructor(
                 throw Exception("无法获取音频缓冲区大小")
             }
 
-            audioRecord = AudioRecord(
-                MediaRecorder.AudioSource.MIC,
-                SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT,
-                minBufferSize * 2
-            )
+            try {
+                audioRecord = AudioRecord(
+                    MediaRecorder.AudioSource.MIC,
+                    SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT,
+                    minBufferSize * 2
+                )
 
-            if (audioRecord?.state != AudioRecord.STATE_INITIALIZED) {
-                audioRecord?.release()
-                audioRecord = null
+                if (audioRecord?.state != AudioRecord.STATE_INITIALIZED) {
+                    audioRecord?.release()
+                    audioRecord = null
+                    audioState = AudioState.IDLE
+                    throw Exception("AudioRecord 初始化失败")
+                }
+
+                val mediaFormat = MediaFormat.createAudioFormat(
+                    MediaFormat.MIMETYPE_AUDIO_AAC, SAMPLE_RATE, 1
+                ).apply {
+                    setInteger(MediaFormat.KEY_BIT_RATE, BIT_RATE)
+                    setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                }
+
+                audioCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).apply {
+                    configure(mediaFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                    start()
+                }
+
+                mediaMuxer = MediaMuxer(audioFilePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+
+                isRecording.set(true)
+                isPaused.set(false)
+                recordingOffsetUs.set(0)
+
+                audioRecord?.startRecording()
+                if (audioRecord?.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                    throw Exception("AudioRecord 启动录制失败")
+                }
+
+                audioState = AudioState.RECORDING
+                encodeJob = encodeScope.launch { encodeAudio() }
+                audioFilePath
+            } catch (e: Exception) {
+                // 🔴 资源创建中途失败必须把已分配的东西收掉并复位到 IDLE。
+                // 此前 AudioRecord / MediaCodec / MediaMuxer 三处创建都没有 try/catch：
+                // 一旦 MediaMuxer 创建失败（磁盘满、路径异常），异常冒到上层，
+                // 而 audioState 永远停在 INITIALIZING → 之后每次 startRecording 都在
+                // "Cannot start: audio state is INITIALIZING" 处被拒，直到杀进程。
+                android.util.Log.e(TAG, "AUDIO_START_FAILED_RESET: ${e.message}", e)
+                try { stopRecordingInternal() } catch (_: Exception) { }
                 audioState = AudioState.IDLE
-                throw Exception("AudioRecord 初始化失败")
+                throw e
             }
-
-            val mediaFormat = MediaFormat.createAudioFormat(
-                MediaFormat.MIMETYPE_AUDIO_AAC, SAMPLE_RATE, 1
-            ).apply {
-                setInteger(MediaFormat.KEY_BIT_RATE, BIT_RATE)
-                setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-            }
-
-            audioCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).apply {
-                configure(mediaFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-                start()
-            }
-
-            mediaMuxer = MediaMuxer(audioFilePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-
-            isRecording.set(true)
-            isPaused.set(false)
-            recordingOffsetUs.set(0)
-
-            audioRecord?.startRecording()
-            if (audioRecord?.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-                stopRecordingInternal()
-                audioState = AudioState.IDLE
-                throw Exception("AudioRecord 启动录制失败")
-            }
-
-            audioState = AudioState.RECORDING
-            encodeJob = encodeScope.launch { encodeAudio() }
-            audioFilePath
         }
     }
 

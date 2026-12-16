@@ -10,30 +10,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
+/**
+ * 本地字幕/摘要相关的用例。
+ *
+ * 🔴 原先这里有一个 `generateSummary(lectureId)`：它只是
+ * `subtitles.joinToString(" ")` 把整段字幕拼成一行文本写进 summaryText，
+ * **不读 API Key、不调任何 Provider**，但调用方（Worker / 播放页）随后都把它
+ * 当成「AI 分析成功」。真正的摘要由 [AiAnalysisUseCase.analyzeLecture] 完成。
+ * 该函数已删除——不要再以任何形式把「字幕拼接」冒充成 AI 摘要。
+ */
 class LocalAiSummaryUseCase @Inject constructor(
     private val subtitleRepo: ISubtitleRepo,
     private val lectureRepo: ILectureRepo,
     private val sherpaSubtitleDataSource: SherpaSubtitleDataSource
 ) {
-
-    suspend fun generateSummary(lectureId: String): Result<String> {
-        return withContext(Dispatchers.Default) {
-            try {
-                lectureRepo.updateProcessingProgress(lectureId, 50, "SUMMARIZING", "AI摘要生成中")
-
-                val subtitles = subtitleRepo.getSubtitlesByLectureId(lectureId)
-                val summaryText = subtitles.joinToString(" ") { it.text }
-
-                lectureRepo.updateSummary(lectureId, summaryText)
-                lectureRepo.updateProcessingProgress(lectureId, 60, "SUMMARIZING", "摘要生成完成")
-
-                Result.success(summaryText)
-            } catch (e: Exception) {
-                android.util.Log.e("LocalAiSummaryUseCase", "Generate summary failed: ${e.message}", e)
-                Result.failure(500, e.message ?: "摘要生成失败")
-            }
-        }
-    }
 
     suspend fun generateSubtitles(lectureId: String, audioPath: String): Result<Unit> {
         return withContext(Dispatchers.Default) {

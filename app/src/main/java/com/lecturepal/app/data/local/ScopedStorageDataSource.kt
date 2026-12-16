@@ -5,7 +5,6 @@ import android.content.Context
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
 import androidx.annotation.RequiresApi
@@ -30,6 +29,28 @@ class ScopedStorageDataSource @Inject constructor(
 
         /** 会话目录下存放矫正图的子目录名。 */
         const val CORRECTED_DIR_NAME = "corrected"
+
+        /** 导出的成片统一进相册的「讲忆」子目录（与矫正图的 `Pictures/讲忆` 对齐）。 */
+        const val VIDEO_ALBUM_RELATIVE_PATH = "Movies/讲忆"
+
+        /** 兜底下载目录同样归到「讲忆」，别散落在 Downloads 根。 */
+        const val DOWNLOADS_ALBUM_RELATIVE_PATH = "Download/讲忆"
+
+        /** 文件名前缀用中文名（CLAUDE.md「命名」段的约定）。 */
+        private const val ALBUM_FILE_PREFIX = "讲忆_"
+    }
+
+    /**
+     * 相册文件名：`讲忆_<标题>_<时间戳>.mp4`。
+     *
+     * 标题来自用户输入，可能含 `/ : * ? " < > |` 等文件名非法字符 —— 直接拼进去
+     * 会让 MediaStore 插入失败或产生怪名，这里统一替换成下划线。
+     */
+    private fun buildVideoDisplayName(title: String): String {
+        val safeTitle = title.replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_")
+            .trim('_')
+            .ifBlank { "讲座" }
+        return "$ALBUM_FILE_PREFIX${safeTitle}_${System.currentTimeMillis()}.mp4"
     }
 
     private fun getLectureDir(lectureId: String): File {
@@ -84,10 +105,26 @@ class ScopedStorageDataSource @Inject constructor(
         return correctedFile.absolutePath
     }
 
+    /** 原始摄像头录像：`video_<ts>.mp4`（[findRawVideoPath] 按此前缀反查）。 */
     fun createVideoFile(lectureId: String): String {
         val dir = getLectureDir(lectureId)
         val timestamp = System.currentTimeMillis()
         val file = File(dir, "video_${timestamp}.mp4")
+        return file.absolutePath
+    }
+
+    /**
+     * 合成的幻灯片中间产物：`slideshow_<ts>.mp4`。
+     *
+     * 🔴 必须用独立前缀。此前 Pass 1 也调 [createVideoFile]，产物和原始录像同为
+     * `video_*.mp4` 躺在同一目录：字幕为空（ASR 不可用等可预期降级）时 Pass 1
+     * 产物不会被删，而 [findRawVideoPath] 取「最大的 video_*」→ 播放页的「原片」
+     * 入口可能打开的是幻灯片，真正的摄像头录像在 UI 上不可达却占着空间。
+     */
+    fun createSlideshowFile(lectureId: String): String {
+        val dir = getLectureDir(lectureId)
+        val timestamp = System.currentTimeMillis()
+        val file = File(dir, "slideshow_${timestamp}.mp4")
         return file.absolutePath
     }
 
@@ -122,14 +159,17 @@ class ScopedStorageDataSource @Inject constructor(
                 return@withContext false
             }
 
-            val displayName = "${title}_${System.currentTimeMillis()}.mp4"
+            val displayName = buildVideoDisplayName(title)
 
             try {
 
                 val values = ContentValues().apply {
                     put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
                     put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-                    put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES)
+                    // 🔴 必须落到 Movies/讲忆。此前写的是 Environment.DIRECTORY_MOVIES
+                    // （根目录），所有课程的视频全混在系统相册根下、没有按 App 归类，
+                    // 而文档约定的是「讲忆」子目录（图片走 Pictures/讲忆）。
+                    put(MediaStore.Video.Media.RELATIVE_PATH, VIDEO_ALBUM_RELATIVE_PATH)
                     put(MediaStore.Video.Media.IS_PENDING, 1)
                     put(MediaStore.Video.Media.SIZE, sourceFile.length())
                 }
@@ -191,7 +231,7 @@ class ScopedStorageDataSource @Inject constructor(
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, displayName)
                 put(MediaStore.Downloads.MIME_TYPE, "video/mp4")
-                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                put(MediaStore.Downloads.RELATIVE_PATH, DOWNLOADS_ALBUM_RELATIVE_PATH)
                 put(MediaStore.Downloads.IS_PENDING, 1)
                 put(MediaStore.Downloads.SIZE, sourceFile.length())
             }

@@ -52,26 +52,26 @@ class LectureManageUseCaseTest {
     }
 
     @Test
-    fun `updateSessionTitle 会话存在时更新并保存`() = runTest {
-        val original = testSession("id1", "旧标题")
-        coEvery { lectureRepo.getSessionById("id1") } returns Result.success(original)
-        coEvery { lectureRepo.saveSession(any()) } returns Result.success()
+    fun `updateSessionTitle 走定向 UPDATE 而不是整行写回`() = runTest {
+        val updated = testSession("id1", "新标题")
+        coEvery { lectureRepo.updateTitle("id1", "新标题") } returns Result.success(updated)
 
         val result = useCase.updateSessionTitle("id1", "新标题")
 
         assertTrue(result.isSuccess)
         assertEquals("新标题", result.data?.title)
-        // 验证确实用新标题保存了
-        coVerify { lectureRepo.saveSession(match { it.title == "新标题" }) }
+        coVerify { lectureRepo.updateTitle("id1", "新标题") }
+        // 🔴 整行 upsert 会覆盖并发的合成结果/处理进度，必须一次都不能发生
+        coVerify(exactly = 0) { lectureRepo.saveSession(any()) }
     }
 
     @Test
-    fun `updateSessionTitle 会话不存在时返回 404 且不保存`() = runTest {
-        coEvery { lectureRepo.getSessionById("missing") } returns Result.failure(0, "x")
+    fun `updateSessionTitle 会话不存在时返回 404`() = runTest {
+        coEvery { lectureRepo.updateTitle("missing", "标题") } returns
+            Result.failure<LectureSession>(404, "会话不存在")
         val result = useCase.updateSessionTitle("missing", "标题")
         assertFalse(result.isSuccess)
         assertEquals(404, result.errorCode)
-        coVerify(exactly = 0) { lectureRepo.saveSession(any()) }
     }
 
     @Test

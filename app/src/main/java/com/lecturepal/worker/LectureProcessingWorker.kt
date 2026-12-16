@@ -23,7 +23,7 @@ import com.lecturepal.app.domain.model.LectureSession
 import com.lecturepal.app.domain.model.LectureSession.ProcessingStatus
 import com.lecturepal.app.domain.repository.ILectureRepo
 import com.lecturepal.app.domain.repository.ISubtitleRepo
-import com.lecturepal.app.domain.usecase.LocalAiSummaryUseCase
+import com.lecturepal.app.domain.usecase.AiAnalysisUseCase
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import java.io.File
@@ -56,7 +56,7 @@ class LectureProcessingWorker @AssistedInject constructor(
     private val lectureRepo: ILectureRepo,
     private val subtitleRepo: ISubtitleRepo,
     private val sherpaSubtitleDataSource: SherpaSubtitleDataSource,
-    private val localAiSummaryUseCase: LocalAiSummaryUseCase
+    private val aiAnalysisUseCase: AiAnalysisUseCase
 ) : CoroutineWorker(appContext, workerParams) {
 
     companion object {
@@ -157,12 +157,22 @@ class LectureProcessingWorker @AssistedInject constructor(
             audioSuccess = effectiveAudioUri.isNotEmpty()
 
             if (effectiveAudioUri.isEmpty()) {
+                // 🔴 必须写终态 processingStatus。此前这里只写 transcriptionState/aiState，
+                // 会话停在 Worker 开头写入的 PROCESSING_IN_PROGRESS —— 而
+                // LectureSessionDao.getInterruptedSessions() 会把它当成「被中断」，
+                // 于是每次冷启动都重新跑一遍这个 Worker，却永远到不了终态，
+                // 首页永远显示「处理中」。
+                // 用 PARTIAL_SUBTITLE_FAILED 而不是 FAILED：后者同样在
+                // getInterruptedSessions() 的匹配范围内，会继续被反复重试。
                 updateSessionState(lectureId,
+                    processingStatus = ProcessingStatus.PARTIAL_SUBTITLE_FAILED,
+                    processingProgress = PROGRESS_DONE,
                     transcriptionState = LectureSession.ProcessingSubState.UNAVAILABLE,
                     aiState = LectureSession.ProcessingSubState.UNAVAILABLE,
                     processingStage = "NO_AUDIO",
                     processingStageDetail = "无音频源可用"
                 )
+                setProgress(workDataOf("progress" to PROGRESS_DONE, "stage" to "NO_AUDIO"))
                 return partialSuccess(lectureId, videoSuccess, false, false, false, 0)
             }
 
@@ -182,12 +192,16 @@ class LectureProcessingWorker @AssistedInject constructor(
 
             setProgress(workDataOf("progress" to PROGRESS_SUBTITLE, "stage" to "SUBTITLE_GENERATED"))
 
-            // Step 3: AI 总结（降级处理）
-            aiSuccess = performAiSummary(lectureId)
+            // Step 3: AI 分析（未配置 Provider → 跳过，不算失败）
+            val aiState = performAiSummary(lectureId)
+            aiSuccess = aiState == LectureSession.ProcessingSubState.SUCCESS
+            val aiSkipped = aiState == LectureSession.ProcessingSubState.SKIPPED_NOT_CONFIGURED
 
             // 标记处理完成，记录各组件独立状态
+            // 注：「未配置 AI」是用户没配 key，不是处理失败 —— 归 COMPLETED，
+            // 否则没配 key 的用户每场课都被标成「AI 处理失败」。
             val overallProcessingStatus = when {
-                subtitleSuccess && aiSuccess -> ProcessingStatus.COMPLETED
+                subtitleSuccess && (aiSuccess || aiSkipped) -> ProcessingStatus.COMPLETED
                 subtitleSuccess -> ProcessingStatus.PARTIAL_AI_FAILED
                 audioSuccess -> ProcessingStatus.PARTIAL_SUBTITLE_FAILED
                 else -> ProcessingStatus.PARTIAL_SUBTITLE_FAILED
@@ -229,9 +243,9 @@ class LectureProcessingWorker @AssistedInject constructor(
                 LogTrack.lectureW(lectureId, "SUBTITLE_FAILED",
                     "subtitleCount=0 audioSuccess=$audioSuccess")
             }
-            if (!aiSuccess) {
+            if (!aiSuccess && !aiSkipped) {
                 LogTrack.lectureW(lectureId, "AI_FAILED",
-                    "aiSuccess=false")
+                    "aiState=$aiState")
             }
 
             // 记录最终视频输出路径
@@ -451,45 +465,55 @@ class LectureProcessingWorker @AssistedInject constructor(
     }
 
     /**
-     * 执行 AI 总结
+     * 执行 AI 分析（真的调 Provider）。
      *
-     * AI 未配置 → SKIPPED_NOT_CONFIGURED（不标记失败）
+     * 🔴 此前这里调的是 `LocalAiSummaryUseCase.generateSummary()` —— 它只是
+     * `subtitles.joinToString(" ")` 把整段字幕拼成一行文本，**不读 API Key、
+     * 不调任何 Provider**，而 Worker 随后照样写 `aiState=SUCCESS` +
+     * 「AI 分析完成」。结果：用户配好 OpenAI/Claude/Gemini，拿到的是"摘要"= 一堵字墙，
+     * 真正的 `AiAnalysisUseCase.analyzeLecture` 只在「AI 分析」页被手动调用。
+     *
+     * @return 写入的 AI 子状态：SUCCESS / SKIPPED_NOT_CONFIGURED / FAILED
      */
-    private suspend fun performAiSummary(lectureId: String): Boolean {
-        try {
+    private suspend fun performAiSummary(lectureId: String): String {
+        // 未配置 Provider 是**可预期的跳过**，不是失败：不要用字幕冒充摘要。
+        if (!aiAnalysisUseCase.isAnyProviderConfigured()) {
+            LogTrack.lectureW(lectureId, "AI_SKIPPED_NOT_CONFIGURED", "no provider configured")
+            updateSessionState(lectureId,
+                aiState = LectureSession.ProcessingSubState.SKIPPED_NOT_CONFIGURED,
+                processingStage = "AI_SKIPPED",
+                processingStageDetail = "未配置 AI 服务，已跳过分析"
+            )
+            return LectureSession.ProcessingSubState.SKIPPED_NOT_CONFIGURED
+        }
+        return try {
             android.util.Log.d(TAG, "AI_REQUEST_START lectureId=$lectureId")
-            val summaryResult = localAiSummaryUseCase.generateSummary(lectureId)
-            if (summaryResult.isSuccess) {
-                android.util.Log.d(TAG, "SUMMARY_COMPLETED lectureId=$lectureId")
+            val result = aiAnalysisUseCase.analyzeLecture(lectureId)
+            if (result.isSuccess) {
+                android.util.Log.d(TAG, "AI_ANALYSIS_COMPLETED lectureId=$lectureId")
                 updateSessionState(lectureId,
                     aiState = LectureSession.ProcessingSubState.SUCCESS,
                     processingStage = "AI_DONE",
                     processingStageDetail = "AI 分析完成"
                 )
-                return true
+                LectureSession.ProcessingSubState.SUCCESS
             } else {
-                android.util.Log.w(TAG, "SUMMARY_FAILED lectureId=$lectureId: ${summaryResult.message}")
+                android.util.Log.w(TAG, "AI_ANALYSIS_FAILED lectureId=$lectureId: ${result.message}")
                 updateSessionState(lectureId,
                     aiState = LectureSession.ProcessingSubState.FAILED,
                     processingStage = "AI_FAILED",
-                    processingStageDetail = "AI 分析失败: ${summaryResult.message}"
+                    processingStageDetail = "AI 分析失败: ${result.message}"
                 )
-                return false
+                LectureSession.ProcessingSubState.FAILED
             }
         } catch (e: Exception) {
             android.util.Log.e(TAG, "AI_EXCEPTION lectureId=$lectureId: ${e.message}", e)
-            val isNotConfigured = e.message?.contains("API") == true ||
-                    e.message?.contains("configured") == true
-            val state = if (isNotConfigured)
-                LectureSession.ProcessingSubState.SKIPPED_NOT_CONFIGURED
-            else
-                LectureSession.ProcessingSubState.FAILED
             updateSessionState(lectureId,
-                aiState = state,
-                processingStage = "AI_${state}",
-                processingStageDetail = if (isNotConfigured) "AI 未配置" else "AI 分析异常: ${e.message}"
+                aiState = LectureSession.ProcessingSubState.FAILED,
+                processingStage = "AI_FAILED",
+                processingStageDetail = "AI 分析异常: ${e.message}"
             )
-            return false
+            LectureSession.ProcessingSubState.FAILED
         }
     }
 

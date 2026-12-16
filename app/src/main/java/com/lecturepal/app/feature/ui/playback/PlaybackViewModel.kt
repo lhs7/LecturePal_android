@@ -12,6 +12,7 @@ import com.lecturepal.app.domain.model.AudioSlice
 import com.lecturepal.app.domain.model.CaptureImage
 import com.lecturepal.app.domain.model.LectureSession
 import com.lecturepal.app.domain.model.Subtitle
+import com.lecturepal.app.domain.usecase.AiAnalysisUseCase
 import com.lecturepal.app.domain.usecase.AudioSliceUseCase
 import com.lecturepal.app.domain.usecase.CapturePptUseCase
 import com.lecturepal.app.domain.usecase.LectureManageUseCase
@@ -19,9 +20,11 @@ import com.lecturepal.app.domain.usecase.LocalAiSummaryUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -33,6 +36,7 @@ import javax.inject.Inject
 class PlaybackViewModel @Inject constructor(
     private val lectureManageUseCase: LectureManageUseCase,
     private val localAiSummaryUseCase: LocalAiSummaryUseCase,
+    private val aiAnalysisUseCase: AiAnalysisUseCase,
     private val audioSliceUseCase: AudioSliceUseCase,
     private val capturePptUseCase: CapturePptUseCase,
     private val media3ComposeDataSource: Media3ComposeDataSource,
@@ -101,9 +105,48 @@ class PlaybackViewModel @Inject constructor(
                 loadAudioSlices(lectureId)
                 loadCaptureImages(lectureId)
                 autoComposeIfNeeded(result.data)
+                watchUntilTerminal(lectureId, result.data.processingStatus)
             } else {
                 _uiState.value = UiState.Failed(result.message)
             }
+        }
+    }
+
+    /** 正在持续观察的讲座 id，防止重复订阅 */
+    private var sessionWatchJob: Job? = null
+
+    /**
+     * 处理还没到终态时，持续订阅这场讲座的 DB 行。
+     *
+     * 🔴 `getSessionById` 是一次性查询，页面打开后 DB 再变化不会反映到 UI：
+     * 录完立刻点进详情页 →「字幕 暂无 / AI 待处理」；几分钟后 ASR 跑完，
+     * 首页胶囊已经变成「待合成」，而这个页面依旧显示「暂无」，只能返回再进。
+     * 此时点「合成视频」还会合成出一个没有烧录字幕的视频。
+     *
+     * 复用 `getAllSessions()` 的 Flow 过滤出本条（纯查询，不需要新增 DAO 方法，
+     * 也就不需要 Room 迁移）。
+     */
+    private fun watchUntilTerminal(lectureId: String, initialStatus: String) {
+        sessionWatchJob?.cancel()
+        if (LectureSession.ProcessingStatus.isTerminal(initialStatus)) return
+        sessionWatchJob = viewModelScope.launch(Dispatchers.IO) {
+            lectureManageUseCase.getAllSessions()
+                .map { list -> list.find { it.lectureId == lectureId } }
+                .distinctUntilChanged()
+                .collect { session ->
+                    if (session == null) return@collect
+                    val current = _uiState.value
+                    // 只在「已加载」时刷新，别把 Composing / Rebuilding 等瞬时态覆盖掉
+                    if (current is UiState.Loaded) {
+                        _uiState.value = current.copy(session = session)
+                    }
+                    if (LectureSession.ProcessingStatus.isTerminal(session.processingStatus)) {
+                        // 处理结束：字幕 / 矫正图 / 摘要都可能刚落地，重新拉一遍
+                        loadSubtitles(lectureId)
+                        loadCaptureImages(lectureId)
+                        sessionWatchJob?.cancel()
+                    }
+                }
         }
     }
 
@@ -155,7 +198,13 @@ class PlaybackViewModel @Inject constructor(
                 val result = localAiSummaryUseCase.generateSubtitles(lectureId, "")
                 if (result.isSuccess) {
                     _rebuildProgress.value = 70
-                    localAiSummaryUseCase.generateSummary(lectureId)
+                    // 🔴 摘要必须真的走 Provider。此前调的是
+                    // LocalAiSummaryUseCase.generateSummary()，它只做
+                    // `subtitles.joinToString(" ")`，不读 key、不调任何 Provider，
+                    // 等于把整段字幕拼成一行当"摘要"。
+                    if (aiAnalysisUseCase.isAnyProviderConfigured()) {
+                        aiAnalysisUseCase.analyzeLecture(lectureId)
+                    }
                     _rebuildProgress.value = 100
                     loadSubtitles(lectureId)
                     loadSession(lectureId)

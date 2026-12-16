@@ -142,7 +142,14 @@ class Media3ComposeDataSource @Inject constructor(
         android.util.Log.d(TAG, "lectureId=$lectureId inputs=${mediaInputs.size} bgMusic=$backgroundMusicUri subtitles=${subtitles?.size ?: 0}")
 
         return withContext(Dispatchers.Default) {
-            isComposing.set(true)
+            // 🔴 入口必须原子互斥（compareAndSet，不是 set）。ComposeForegroundService
+            // 的「是否已在合成」检查发生在启动协程之前（TOCTOU），快速双击「重新合成」
+            // 能让两个协程同时进来，共用 transformer / progressJob / isCancelled 字段：
+            // 第二个覆盖第一个的 transformer，第一个无人取消继续导出 → 两个产物文件，
+            // DB 只记一个。这里直接在数据源层拒绝并发。
+            if (!isComposing.compareAndSet(false, true)) {
+                throw IllegalStateException("已有合成任务在运行，请等待完成")
+            }
             isCancelled.set(false)
             _progressFlow.value = 0
             _stageFlow.value = "初始化合成"
@@ -153,7 +160,8 @@ class Media3ComposeDataSource @Inject constructor(
             try {
                 // --- Pass 1: 幻灯片 + 音频 ---
                 _stageFlow.value = "合成幻灯片画面"
-                slideshowPath = scopedStorageDataSource.createVideoFile(lectureId)
+                // 用 slideshow_ 前缀而不是 video_：见 createSlideshowFile 的注释
+                slideshowPath = scopedStorageDataSource.createSlideshowFile(lectureId)
                 android.util.Log.d(TAG, "Pass1 output: $slideshowPath")
 
                 verifyInputMedia(mediaInputs, backgroundMusicUri)
@@ -185,6 +193,9 @@ class Media3ComposeDataSource @Inject constructor(
 
                 _stageFlow.value = "完成"
                 _progressFlow.value = 100
+                // 🔴 清掉上一轮遗留的成片。每次重合成都生成新的 final_<ts>.mp4，
+                // 旧的不删 → 改两三次字幕就多出几百 MB（再叠加「删课不清文件」更糟）。
+                cleanupOldFinals(finalPath)
                 finalPath
             } catch (e: CancellationException) {
                 listOf(slideshowPath, finalPath).forEach { if (it.isNotEmpty()) File(it).delete() }
@@ -201,6 +212,26 @@ class Media3ComposeDataSource @Inject constructor(
                     transformer = null
                 }
             }
+        }
+    }
+
+    /**
+     * 删除会话目录里除 [keepPath] 之外的旧成片（`final_*.mp4`）。
+     *
+     * 只删 final_ 前缀，绝不碰 `video_`（原始录像）和 `slideshow_`（Pass 1 中间产物）。
+     */
+    private fun cleanupOldFinals(keepPath: String) {
+        try {
+            val dir = File(keepPath).parentFile ?: return
+            dir.listFiles()
+                ?.filter { it.isFile && it.name.startsWith("final_") && it.absolutePath != keepPath }
+                ?.forEach { old ->
+                    if (!old.delete()) {
+                        android.util.Log.w(TAG, "OLD_FINAL_DELETE_FAILED ${old.name}")
+                    }
+                }
+        } catch (e: Exception) {
+            android.util.Log.w(TAG, "CLEANUP_OLD_FINALS_FAILED: ${e.message}")
         }
     }
 

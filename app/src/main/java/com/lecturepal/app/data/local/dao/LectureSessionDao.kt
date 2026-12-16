@@ -35,6 +35,17 @@ interface LectureSessionDao {
     @Query("UPDATE lecture_sessions SET summaryText = :summaryText, isCompleted = 1 WHERE lectureId = :id")
     suspend fun updateSummary(id: String, summaryText: String)
 
+    /**
+     * 定向改名 —— 只动 title 一列。
+     *
+     * 🔴 此前改名走「getSessionById → copy(title) → upsertSession」的整行写回：
+     * 若此时合成服务正在回写 videoPath / 进度字段，改名会用读到的旧值把对方刚写入的
+     * 结果冲掉（last-writer-wins），用户看到「合成完成了却没有视频」。
+     * 返回受影响行数，0 表示会话不存在。
+     */
+    @Query("UPDATE lecture_sessions SET title = :title WHERE lectureId = :id")
+    suspend fun updateTitle(id: String, title: String): Int
+
     @Query("UPDATE lecture_sessions SET processingStatus = :status, lastError = :error, errorCode = :errorCode WHERE lectureId = :id")
     suspend fun updateProcessingStatus(id: String, status: String, error: String = "", errorCode: Int = 0)
 

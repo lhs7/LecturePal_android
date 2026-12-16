@@ -206,7 +206,15 @@ class AiAnalysisUseCase @Inject constructor(
     suspend fun configureProvider(providerType: AiProviderType, apiKey: String): Result<Unit> {
         return withContext(Dispatchers.IO) {
             try {
-                encryptedPrefs.saveApiKey(providerType.name, apiKey)
+                // 🔴 必须检查返回值：Keystore 运行期失效时 encrypt 会失败并丢弃写入，
+                // 此前 saveApiKey 返回 Unit，UI 依旧显示"已保存" → 用户陷入
+                // 「设置页保存成功但每次提示请先配置」。
+                if (!encryptedPrefs.saveApiKey(providerType.name, apiKey)) {
+                    return@withContext Result.failure(
+                        500,
+                        "API Key 保存失败：本机加密存储不可用，请重启应用后重试"
+                    )
+                }
                 // 不记录 API Key 内容
                 android.util.Log.d(TAG, "API_KEY_CONFIGURED provider=${providerType.displayName}")
                 Result.success(Unit)

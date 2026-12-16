@@ -62,6 +62,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -90,6 +91,15 @@ fun RecordScreen(
     val previewViewRef = remember { arrayOf<PreviewView?>(null) }
     val lastRebindAt = remember { arrayOf(0L) }
     val context = LocalContext.current
+
+    // 🔴 录制中按返回键必须先把会话收尾落库。此前全工程 BackHandler = 0 处：
+    // 手势/系统返回 → 路由弹出 → RecordViewModel.onCleared → manager.release()，
+    // 而 release() 只回收硬件：不 finalize 视频、不写 audioPath/isCompleted/endTime、
+    // 不调度 Worker → DB 里留下「未处理 00:00」的幽灵记录，录音文件成为磁盘孤儿，
+    // 用户零提示、数据不可逆丢失。这里改为返回键 = 停止录制（停止是幂等的）。
+    BackHandler(enabled = uiState.value is RecordViewModel.UiState.Recording) {
+        viewModel.stopRecording()
+    }
 
     // 页面退出时释放相机
     // 录制会话的释放由 RecordViewModel.onCleared() → lectureSessionManager.release()
@@ -211,17 +221,21 @@ fun RecordScreen(
                             AndroidView(
                                 factory = { ctx ->
                                     val existing = previewViewRef[0]
-                                    if (existing != null) {
-                                        return@AndroidView existing
-                                    }
-                                    PreviewView(ctx).apply {
+                                    val view = existing ?: PreviewView(ctx).apply {
                                         implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                                         scaleType = PreviewView.ScaleType.FILL_CENTER
                                         previewViewRef[0] = this
                                         android.util.Log.d("RecordScreen", "PREVIEW_VIEW_CREATED surfaceProvider=${surfaceProvider}")
-                                        // 通知 ViewModel 初始化相机
-                                        viewModel.initializeCamera(lifecycleOwner, this)
                                     }
+                                    // 🔴 每次 factory 重走都要通知 ViewModel，不能只在「新建
+                                    // PreviewView」时调：从 Completed 点「新建录制」回到 Idle 后
+                                    // AndroidView 重进组合，factory 命中缓存直接返回旧 PreviewView
+                                    // → 跳过 initializeCamera，而相机已被 releaseCamera() 释放
+                                    // → 一直卡在「准备相机中」，只能退出页面重进。
+                                    // 幂等性由 initializeCamera 内部守卫保证：manager 在 IDLE 才真的
+                                    // 启动会话，否则只把预览重绑到当前实例。
+                                    viewModel.initializeCamera(lifecycleOwner, view)
+                                    view
                                 },
                                 update = { view ->
                                     // Compose 重建时重新绑定 SurfaceProvider。

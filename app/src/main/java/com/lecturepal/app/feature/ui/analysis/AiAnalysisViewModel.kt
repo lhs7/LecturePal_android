@@ -141,8 +141,23 @@ class AiAnalysisViewModel @Inject constructor(
 
     fun configureApiKey(apiKey: String) {
         viewModelScope.launch {
-            aiAnalysisUseCase.configureProvider(_providerType.value, apiKey)
+            val result = aiAnalysisUseCase.configureProvider(_providerType.value, apiKey)
             _showApiKeyDialog.value = false
+            // 🔴 保存后必须重算 uiState。此前只写 key + 关弹窗，而 AiAnalysisScreen 的
+            // LaunchedEffect(lectureId) 不会重跑 → 页面仍是「请先配置」，唯一按钮又是
+            // 「去配置」→ 反复配也出不来，只能返回首页再进。
+            if (!result.isSuccess) {
+                _testResult.value = "保存失败: ${result.message}"
+                return@launch
+            }
+            val lectureId = currentLectureId
+            if (lectureId != null) {
+                loadAnalysis(lectureId)
+            } else if (_uiState.value is UiState.NotConfigured &&
+                aiAnalysisUseCase.isAnyProviderConfigured()
+            ) {
+                _uiState.value = UiState.Idle
+            }
         }
     }
 

@@ -97,17 +97,28 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val provider = state.selectedProvider
+                // 🔴 三个 setter 现在都返回 Boolean：Keystore 运行期失效时加密会失败并
+                // 丢弃写入，此前无条件显示「已保存」，用户陷入「保存成功但一直提示请先配置」。
+                var saved = true
                 // 保存 API Key（如果有新输入）
                 if (state.apiKey.isNotBlank()) {
-                    encryptedPrefs.saveApiKey(provider.name, state.apiKey)
+                    saved = encryptedPrefs.saveApiKey(provider.name, state.apiKey) && saved
                 }
                 // 保存 Model
                 if (state.model.isNotBlank()) {
-                    encryptedPrefs.saveModel(provider.name, state.model)
+                    saved = encryptedPrefs.saveModel(provider.name, state.model) && saved
                 }
                 // 保存 Base URL
                 if (state.baseUrl.isNotBlank()) {
-                    encryptedPrefs.saveBaseUrl(provider.name, state.baseUrl)
+                    saved = encryptedPrefs.saveBaseUrl(provider.name, state.baseUrl) && saved
+                }
+                if (!saved) {
+                    _uiState.value = _uiState.value.copy(
+                        isSaving = false,
+                        saveResult = "保存失败：本机加密存储不可用，请重启应用后重试",
+                        isSaveSuccess = false
+                    )
+                    return@launch
                 }
                 // 设置当前 Provider
                 encryptedPrefs.setCurrentProvider(provider.name)

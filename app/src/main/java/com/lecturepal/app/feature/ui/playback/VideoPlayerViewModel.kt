@@ -233,6 +233,14 @@ class VideoPlayerViewModel @Inject constructor(
 
     fun togglePlayPause() {
         val player = exoPlayer ?: return
+        // 🔴 播到结尾时 isPlaying=false 但 ExoPlayer 停在尾帧，直接 play() 不会重播
+        // （必须 seek 回到开头），用户点播放键毫无反应、画面还是最后一帧，
+        // 以为播放器卡死。这里显式回到 0 再播。
+        if (player.playbackState == Player.STATE_ENDED) {
+            player.seekTo(0)
+            player.play()
+            return
+        }
         if (player.isPlaying) player.pause() else player.play()
     }
 

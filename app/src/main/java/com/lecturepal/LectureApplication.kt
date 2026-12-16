@@ -8,6 +8,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequest
 import androidx.work.WorkManager
 import androidx.work.workDataOf
+import com.lecturepal.app.core.CrashHandler
 import com.lecturepal.app.domain.model.LectureSession
 import com.lecturepal.app.domain.model.LectureSession.ProcessingStatus
 import com.lecturepal.app.data.local.LegacyCorrectedDirMigration
@@ -43,6 +44,9 @@ class LectureApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var legacyCorrectedMigration: LegacyCorrectedDirMigration
 
+    @Inject
+    lateinit var crashHandler: CrashHandler
+
     private val applicationScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     // 🔴 WorkManager 2.12 起 Configuration.Provider 由方法改为属性
@@ -55,6 +59,10 @@ class LectureApplication : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        // 🔴 CrashHandler 一直「写好了、DI 也提供了，但没人 register()」——
+        // 等于这个 App 根本没有崩溃处理器：闪退后设备上没有任何 crash_*.log 可查
+        // （这台 vivo 还只保留 E 级日志，事后基本无法定位）。
+        crashHandler.register()
         // 手动初始化 WorkManager —— 必须在 super.onCreate() 之后，
         // 因为 Hilt 注入在 Hilt_LectureApplication.onCreate() 中完成
         WorkManager.initialize(this, workManagerConfiguration)

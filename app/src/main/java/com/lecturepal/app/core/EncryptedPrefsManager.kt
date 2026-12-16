@@ -118,18 +118,44 @@ class EncryptedPrefsManager @Inject constructor(
 
     private fun getOrCreateSecretKey(): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        (keyStore.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.let {
-            return it.secretKey
+        try {
+            (keyStore.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.let {
+                return it.secretKey
+            }
+        } catch (e: Exception) {
+            // UnrecoverableKeyException 等：条目还在但已经取不出来 → 删掉重建
+            Log.e(TAG, "Keystore 条目不可用，删除重建", e)
+            deleteKeyAlias()
         }
         return try {
             generateSecretKey()
         } catch (e: KeyPermanentlyInvalidatedException) {
             // 锁屏凭据变更等导致旧 key 永久失效：删掉重建（旧密文随之作废）
             Log.e(TAG, "Keystore key 永久失效，删除重建", e)
-            keyStore.deleteEntry(KEY_ALIAS)
+            deleteKeyAlias()
             generateSecretKey()
         }
     }
+
+    private fun deleteKeyAlias() {
+        try {
+            KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }.deleteEntry(KEY_ALIAS)
+        } catch (e: Exception) {
+            Log.e(TAG, "删除 Keystore alias 失败", e)
+        }
+    }
+
+    /**
+     * 判断是否为「key 已不可用」类异常。
+     *
+     * 🔴 `KeyPermanentlyInvalidatedException` 实际由 `Cipher.init` 抛出，**不是**
+     * `KeyGenerator.generateKey` —— 此前把它 catch 在 generateSecretKey 外层，
+     * 基本是条死路径：进程启动后 Keystore 条目失效时，每次 encrypt 都直接返回
+     * false 被丢弃，而设置页仍显示「已保存」，Provider 的 getApiKey 恒为 null。
+     */
+    private fun isKeyInvalidated(e: Throwable): Boolean =
+        e is KeyPermanentlyInvalidatedException ||
+            e is java.security.UnrecoverableKeyException
 
     private fun generateSecretKey(): SecretKey {
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
@@ -148,17 +174,33 @@ class EncryptedPrefsManager @Inject constructor(
 
     private fun encrypt(store: SharedPreferences, key: String, plain: String): Boolean {
         return try {
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
-            val ciphertext = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
-            // GCM 每次加密生成随机 12 字节 IV，必须与密文一起存
-            val combined = cipher.iv + ciphertext
-            store.edit { putString(key, Base64.encodeToString(combined, Base64.NO_WRAP)) }
+            store.edit { putString(key, encryptRaw(plain, getOrCreateSecretKey())) }
             true
         } catch (e: Exception) {
+            if (isKeyInvalidated(e)) {
+                // 运行期失效：删 alias 重建 key，重试一次（旧密文已不可解，重写即可）
+                try {
+                    deleteKeyAlias()
+                    store.edit { putString(key, encryptRaw(plain, generateSecretKey())) }
+                    Log.w(TAG, "Keystore key 运行期失效，已重建并重写 $key")
+                    return true
+                } catch (e2: Exception) {
+                    Log.e(TAG, "Keystore key 重建后仍加密失败，写入 $key 已丢弃", e2)
+                    return false
+                }
+            }
             Log.e(TAG, "加密失败，写入 $key 已丢弃", e)
             false
         }
+    }
+
+    private fun encryptRaw(plain: String, key: SecretKey): String {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        val ciphertext = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+        // GCM 每次加密生成随机 12 字节 IV，必须与密文一起存
+        val combined = cipher.iv + ciphertext
+        return Base64.encodeToString(combined, Base64.NO_WRAP)
     }
 
     private fun encrypt(key: String, plain: String): Boolean {
@@ -172,21 +214,32 @@ class EncryptedPrefsManager @Inject constructor(
     private fun decrypt(key: String): String? {
         val encoded = prefs?.getString(key, null) ?: return null
         return try {
-            val combined = Base64.decode(encoded, Base64.NO_WRAP)
-            val iv = combined.copyOfRange(0, GCM_IV_BYTES)
-            val ciphertext = combined.copyOfRange(GCM_IV_BYTES, combined.size)
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(
-                Cipher.DECRYPT_MODE,
-                getOrCreateSecretKey(),
-                GCMParameterSpec(GCM_TAG_BITS, iv)
-            )
-            String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+            decryptRaw(encoded, getOrCreateSecretKey())
         } catch (e: Exception) {
+            if (isKeyInvalidated(e)) {
+                // 旧密文随旧 key 一起作废，重建 key 后该值只能按"未配置"处理
+                deleteKeyAlias()
+                try { generateSecretKey() } catch (_: Exception) { }
+                Log.e(TAG, "Keystore key 运行期失效，$key 按未配置处理")
+                return null
+            }
             // 单值解密失败（AEADBadTag 等）→ 按"未配置"处理，与 #1 防御语义一致
             Log.e(TAG, "解密失败，$key 按未配置处理", e)
             null
         }
+    }
+
+    private fun decryptRaw(encoded: String, key: SecretKey): String {
+        val combined = Base64.decode(encoded, Base64.NO_WRAP)
+        val iv = combined.copyOfRange(0, GCM_IV_BYTES)
+        val ciphertext = combined.copyOfRange(GCM_IV_BYTES, combined.size)
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(
+            Cipher.DECRYPT_MODE,
+            key,
+            GCMParameterSpec(GCM_TAG_BITS, iv)
+        )
+        return String(cipher.doFinal(ciphertext), Charsets.UTF_8)
     }
 
     private fun resetKeyAndFiles() {
@@ -221,8 +274,9 @@ class EncryptedPrefsManager @Inject constructor(
     // 公开 API（与迁移前完全一致，调用方零改动）
     // ================================================================
 
-    fun saveApiKey(providerId: String, apiKey: String) {
-        encrypt(KEY_API_KEY_PREFIX + providerId, apiKey)
+    /** @return false 表示加密/写入失败（调用方必须提示用户，不能假装已保存） */
+    fun saveApiKey(providerId: String, apiKey: String): Boolean {
+        return encrypt(KEY_API_KEY_PREFIX + providerId, apiKey)
     }
 
     fun getApiKey(providerId: String): String? {
@@ -233,16 +287,16 @@ class EncryptedPrefsManager @Inject constructor(
         return !getApiKey(providerId).isNullOrEmpty()
     }
 
-    fun saveModel(providerId: String, model: String) {
-        encrypt(KEY_MODEL_PREFIX + providerId, model)
+    fun saveModel(providerId: String, model: String): Boolean {
+        return encrypt(KEY_MODEL_PREFIX + providerId, model)
     }
 
     fun getModel(providerId: String): String? {
         return decrypt(KEY_MODEL_PREFIX + providerId)
     }
 
-    fun saveBaseUrl(providerId: String, baseUrl: String) {
-        encrypt(KEY_BASE_URL_PREFIX + providerId, baseUrl)
+    fun saveBaseUrl(providerId: String, baseUrl: String): Boolean {
+        return encrypt(KEY_BASE_URL_PREFIX + providerId, baseUrl)
     }
 
     fun getBaseUrl(providerId: String): String? {
