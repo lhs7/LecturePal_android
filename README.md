@@ -33,7 +33,7 @@
 | 🎙️ | **同步录制** | 音频(AAC)+ 定时 PPT 抓拍(CameraX)并行,悬浮停止按钮随时可控 |
 | 🔌 | **完全离线转写** | Sherpa-ONNX 中英双语模型本地识别,**录音不出设备** |
 | 🧠 | **AI 摘要(可选)** | OpenAI / Claude / Gemini 三家,API Key 本地加密存储 |
-| 🎬 | **字幕视频合成** | Media3 Transformer 把字幕烧录进成片,导出 MP4 |
+| 🎬 | **字幕视频合成** | Media3 Transformer 把字幕烧录进成片,导出到相册 `Movies/讲忆` |
 | 🖼️ | **PPT 纠偏** | OpenCV 透视校正,斜拍的 PPT 自动拉正 |
 | 🔄 | **断点恢复** | 冷启动自动重启中断的转写任务,失败可降级不崩整条链路 |
 
@@ -42,9 +42,10 @@
 - **语言 / UI:** Kotlin 2.2 · Jetpack Compose · Material 3(自定义「学院笔记本」主题)
 - **架构:** Clean Architecture(domain / data / feature)· MVVM · 单 Activity
 - **DI / 异步:** Hilt 2.58 · Coroutines + Flow
-- **数据:** Room 2.7 · EncryptedSharedPreferences(DataStore 迁移规划中)
-- **媒体:** Media3 / Transformer 1.4 · CameraX · MediaCodec
-- **AI:** OpenAI / Claude / Gemini REST · Sherpa-ONNX 离线 ASR · OpenCV 4.13
+- **数据:** Room 2.8.5(schema v9,含完整迁移链)· WorkManager 2.12
+- **密钥存储:** Android Keystore AES/GCM + SharedPreferences(已迁离 EOL 的 security-crypto)
+- **媒体:** Media3 / Transformer 1.9.4 · CameraX 1.5.3 · MediaCodec
+- **AI:** OpenAI / Claude / Gemini REST · Sherpa-ONNX 2.0.4 离线 ASR · OpenCV 4.13
 
 ## 🏗️ 录制到成片的流水线
 
@@ -72,12 +73,15 @@ scripts/download_sherpa_model.bat
 然后标准 Gradle 构建:
 
 ```bash
-./gradlew :app:assembleDebug     # Debug APK
-./gradlew :app:bundleRelease     # AAB(发布首选,按 ABI 拆分)
-./gradlew test                   # JVM 单元测试
+./gradlew :app:compileDebugKotlin  # 最快编译检查,改完先跑这个
+./gradlew :app:assembleDebug       # Debug APK
+./gradlew :app:bundleRelease       # AAB(发布首选,按 ABI 拆分)
+./gradlew test                     # JVM 单元测试
 ```
 
-> 💡 **APK 体积:** Debug APK ~253MB(含 7 个 ABI 的 `.so`)。正式分发请用 `bundleRelease`,bundletool 会按设备下发对应 ABI,**实机安装约 40MB**。
+> 💡 **APK 体积:** Debug APK ~550MB —— 7 个 ABI 的 `.so`(OpenCV + Sherpa-ONNX + CameraX,
+> x86/x86_64 两个模拟器 ABI 就占 ~180MB)+ ~190MB 的 Sherpa 模型 assets。
+> 正式分发请用 `bundleRelease`,bundletool 会按设备下发对应 ABI,**实机安装约 40MB**。
 
 **首次录制需要:**
 1. 授予麦克风 / 相机权限
@@ -104,8 +108,10 @@ app/src/main/java/com/lecturepal/app/
 - [x] 三家 AI Provider 接入
 - [x] Media3 字幕视频合成
 - [x] 核心链路缺陷修复(录音结尾截断 / 字幕重复入库 / 合成取消泄漏等,见 OPTIMIZATION_TODO #15~#24)
-- [ ] 真机全链路回归测试
-- [ ] 依赖升级(Media3 1.9 / Room 2.8 / Sherpa-ONNX 2.0.4)
+- [x] 依赖升级(Media3 1.9.4 / Room 2.8.5 / WorkManager 2.12 / CameraX 1.5.3 / Sherpa-ONNX 2.0.4)
+- [x] 真机全链路回归(vivo V2057A / Android 10,六轮)
+- [x] 第二轮审计修复:删讲座同时清磁盘、AI 摘要真调 Provider、悬浮面板停止后 UI 不再卡死、录制中返回键不再丢会话(OPTIMIZATION_TODO #28~#41)
+- [ ] 单元测试继续覆盖(ViewModel / Repository 层)
 - [ ] 多语言界面
 
 完整优化清单见 [OPTIMIZATION_TODO.md](OPTIMIZATION_TODO.md)。

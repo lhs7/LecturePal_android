@@ -301,3 +301,215 @@
   - `data/local/SubtitleOverlay.kt`(`OverlaySettings` 包迁移 effect→common 且变接口,Builder 用 `StaticOverlaySettings.Builder`;注释记录原因)
   - `compileDebugKotlin` ✅、`testDebugUnitTest` 21 用例全绿 ✅。**剩余:真机回归 Pass1/Pass2(含字幕烧录位置/尺寸——1.4.0 起 overlay 矩阵有坐标翻转调整,我们 x=0 不受影响,但需肉眼确认字幕在底部居中)**
 - 2026-12-15: 依赖天花板调研(Google Maven 实测 aar-metadata):**core-ktx 最新 1.19.1 需 compileSdk 37 + AGP 9.1.0;activity 1.13.0 需 compileSdk 36 + AGP 8.9.1** → 均被 AGP 8.7.3 锁死。lifecycle 2.11.1 / navigation 2.10.2 的 `-android` aar 只要求 compileSdk 34,理论可单独升,但会连带拉高 Compose 版本,建议与 #13/#14 一起做。结论:**当前技术栈下依赖升级已到天花板,只剩 AGP 9.x 一条路。**
+
+---
+
+- 2026-12-16: **第二轮全库审计**(用户要求「重新通读整个项目,结合本清单看还有哪里要优化」)。三路并行只读扫描(data 层 / UI 层 / worker+编排+构建),主会话逐条复核后收录 #28~#44 共 17 项。**本轮未改任何代码**,只做记录。最重的三条:#28 删除讲座不删文件(`deleteSessionWithFiles` 零调用)、#32「AI 摘要」只是字幕拼接却标 SUCCESS、#33 悬浮面板停止后录制页永远停在「录制中」。建议顺序见新增段落末尾。
+
+## 📅 2026-12-16 第二轮全库审计新增(#28~#44)
+
+> 触发:第一轮 #1~#27 清零后,要求「重新通读全项目 + 结合本清单,找还有哪里要优化」。
+> 方法:三路并行只读扫描(data 层 / UI 层 / worker+编排+构建),主会话逐条复核代码后再收录。
+> 标注:**✅已复核**(读过代码确认)/ **⚠️待验证**(结构对得上,但依赖 Compose 语义或需真机/实测确认)。
+> **本轮只记录,不动代码。**
+
+### 🔴 P0 — 不可逆数据丢失 / 永久卡死
+
+### 28. 删除讲座只删 DB 行,媒体文件永不删除 ✅已复核
+- **位置:** `data/repository/LectureRepoImpl.kt:94-104`(`deleteSession` 只调 `deleteSessionById`);真正删目录的 `deleteSessionWithFiles` 在 `:106-123`,**全仓零调用方**(只在注释里被提到)
+- **调用链:** `HomeViewModel.kt:23` → `LectureManageUseCase.kt:34-41` → `ILectureRepo.deleteSession` → `deleteSessionById`
+- **失败场景:** 录一场 1 小时讲座(原片 47MB + 合成片 32MB + 几十张矫正图,共数百 MB),在首页删除 → DB 行和子表没了,但 `files/lecture/{id}/` 整个目录原样留着。反复录/删后存储只增不减,用户只能「清除 App 数据」才能回收
+- **附带:** `ai_results` 表没有 FK(`AiResultEntity` 只有 `Index("lectureId")`),级联也清不到
+- **方案:** `deleteSession` 内改调 `deleteSessionWithFiles`,并检查 `deleteRecursively()` 返回值;补删 `aiResultDao.deleteResultsByLectureId`;可选:启动时一次性扫描无 DB 引用的孤儿目录
+- **价值:** 用户可感知(「删了课存储不降」),且持续累积。**与刚修的矫正图孤儿是同一类问题的另一个入口**
+- **状态:** ✅ 完成（2026-12-16 第三轮：删除时一并删 `files/lecture/{id}/` 目录 + `ai_results`（`deleteSession` 直接委托 `deleteSessionWithFiles`））
+
+### 29. 录制中按返回键 → 会话不落库,录音变孤儿 ✅已复核
+- **位置:** `feature/ui/record/RecordScreen.kt`(全工程 grep `BackHandler` = **0 处**);`RecordViewModel.kt:103-106`(`onCleared` → `release()`);`data/manager/LectureSessionManager.kt:576-595`(`release()` 实现)
+- **缺陷:** `release()` 只做 `releaseCamera()` + `audioRecordRepo.stopRecording()` + `stopForegroundService()`,**不 finalize 视频、不写 `audioPath`/`isCompleted`/`endTime`、不调度 Worker**。只有 `stopRecordingLocked()`(`:237-241` 附近)才写终态
+- **失败场景:** 录了 40 分钟,vivo 手势返回很容易误触 → 路由弹出 → `onCleared` → 音频被 finalize 但 DB 里该会话仍是 `isCompleted=false, durationMs=0, processingStatus=NONE` → 首页显示「未处理 00:00」幽灵记录,永不转写、永不合成,音频文件成为磁盘孤儿。零提示、零确认
+- **方案:** `BackHandler(enabled = uiState is Recording)` 里走 `stopRecording()`(或弹确认框);`release()` 在有 active session 时走与 `stopRecordingLocked` 相同的 finalize
+- **价值:** 用户可感知,不可逆数据丢失
+- **状态:** ✅ 完成（2026-12-16 第三轮：RecordScreen 加 `BackHandler`：录制中按返回 = 停止录制（幂等）。**待真机**）
+
+### 30. 无音频的会话永久停在「处理中」,且每次冷启动重跑一遍 ✅已复核
+- **位置:** `worker/LectureProcessingWorker.kt:159-167`(NO_AUDIO 分支);`partialSuccess()` 在 `:812-828`;`LectureSessionManager.kt` 的 `stopRecordingLocked` 无条件写 `processingStatus=PENDING`
+- **缺陷:** NO_AUDIO 分支只写 `transcriptionState/aiState=UNAVAILABLE` + stage,**不写 `processingStatus`**;`partialSuccess()` 只返回 WorkManager 的 Result data,不落库。会话停在 Worker 开头写的 `PROCESSING_IN_PROGRESS`
+- **失败场景:** 音频 finalize 失败 → `stopRecordingLocked` 写 `PENDING` → `RecordViewModel.kt:300-315` 因 `audioUsable=false` 不调度 Worker → 下次冷启动 `recoverInterruptedSessions` 把 PENDING 捞出来跑 Worker → 走 NO_AUDIO 分支 → 仍是 IN_PROGRESS → **首页永远「处理中」,且每次启动都白跑一遍该 Worker**(`getInterruptedSessions` 精确匹配 PENDING/IN_PROGRESS,恢复路径用 REPLACE)
+- **方案:** NO_AUDIO 分支显式写终态(`PARTIAL_SUBTITLE_FAILED` 或 `FAILED`)再 return
+- **价值:** 用户可感知
+- **状态:** ✅ 完成（2026-12-16 第三轮：NO_AUDIO 分支写 `PARTIAL_SUBTITLE_FAILED` 终态，不再每次冷启动重跑）
+
+### 31. 录音初始化抛异常后状态卡 `INITIALIZING`,之后整场无法再录 ⚠️待验证
+- **位置:** `data/local/AudioRecordDataSource.kt:105-158`;`LectureSessionManager.kt:233-238`
+- **缺陷:** `:105` 置 `INITIALIZING` 后,`:117` 建 AudioRecord、`:137` 建编码器、`:142` 建 MediaMuxer **都没有 try/catch**;只有 `startRecording()` 启动失败那条(`:149-153`)会 `stopRecordingInternal()`
+- **失败场景:** 磁盘满/路径异常时 `MediaMuxer(...)` 抛异常 → 冒到 `LectureSessionManager.kt:233-238`,那里只把会话标 FAILED、**不调 stop** → `audioState` 仍是 INITIALIZING、`audioRecord` 已分配 → 回首页再点录制,在 `:97-99` 抛 `Cannot start: audio state is INITIALIZING`,之后每次重试都失败,直到杀进程
+- **方案:** 把 `:105-155` 的资源创建包进 try/catch,失败先 `stopRecordingInternal()` 再 rethrow;或在 manager 的 catch 里补调 `audioRecordRepo.stopRecording()`
+- **价值:** 用户可感知(一次启动失败后整场无法再录),违反幂等契约
+- **状态:** ✅ 完成（2026-12-16 第三轮：`AudioRecordDataSource.startRecording` 资源创建包 try/catch，失败 `stopRecordingInternal()` 复位 IDLE。**待真机**）
+
+### 🟠 P1 — 功能名不副实 / 必现卡住
+
+### 32. 「AI 摘要」根本不是 AI:只是把字幕拼成一段文本,却标 `aiState=SUCCESS` ✅已复核
+- **位置:** `worker/LectureProcessingWorker.kt:458-469`(`performAiSummary`);`domain/usecase/LocalAiSummaryUseCase.kt:24-27`
+- **缺陷:** `generateSummary()` 只做 `subtitles.joinToString(" ")` → `updateSummary()`,**不读 `EncryptedPrefsManager`、不调任何 `AiProvider`**;Worker 随后写 `aiState=SUCCESS`、`processingStageDetail="AI 分析完成"`。函数注释写着「AI 未配置 → SKIPPED_NOT_CONFIGURED」,代码里**没有这个判断**。真正的 `AiAnalysisUseCase.analyzeLecture` 只在「AI 分析」页被手动调用
+- **失败场景:** 用户配好 OpenAI/Claude/Gemini,录完课 → 播放页显示「AI 成功」+「摘要: <整段字幕连成的一行>」;不点进 AI 分析页就永远拿不到真正的摘要
+- **方案:** Worker 改调 `AiAnalysisUseCase.analyzeLecture(lectureId)`;未配置时写 `SKIPPED_NOT_CONFIGURED`,**不要用字幕冒充摘要并标成功**
+- **价值:** 用户可感知(功能名不副实,摘要是一堵字墙)
+- **状态:** ✅ 完成（2026-12-16 第三轮：Worker 改调 `AiAnalysisUseCase.analyzeLecture`；未配置 → `SKIPPED_NOT_CONFIGURED` 且不判失败。`LocalAiSummaryUseCase.generateSummary`（字幕拼接冒充摘要）已删除）
+
+### 33. 用悬浮面板停止后,录制页永远停在「录制中」 ✅已复核
+- **位置:** `data/service/ControlPanelService.kt:205`(直接调 `lectureSessionManager.stopRecording()`);`feature/ui/record/RecordViewModel.kt`(全文件**没有一处 collect `sessionState`**,只有 `:119` `:140` 两次 `.value` 读);`RecordScreen.kt`(只 collect 自己 VM 的 StateFlow)
+- **缺陷:** 悬浮面板绕过 RecordViewModel 直接停录制,`_uiState` 永远不会变成 `Completed`
+- **失败场景:** 手机架在支架上、前台停在录制页,点悬浮红钮 → 面板 →「停止录制」。面板收起、悬浮钮消失,但录制页仍是 `Recording`:预览冻结、计时冻结、「抓拍」从此每次都报失败。此时 Compose 停止钮又因 overlay 授权被隐藏 → **卡死,只能退出页面重进**。这是录制期唯一的正常停止入口
+- **方案:** RecordViewModel 里 collect `sessionState`,离开 RECORDING 且自己不是发起方时置 `Completed`;停止序列期间不要恢复 Compose 停止钮
+- **价值:** 用户可感知,必现
+- **状态:** ✅ 完成（2026-12-16 第三轮：RecordViewModel `init` 订阅 `sessionState`，与 `stopRecording()` 共用 `finishSession()` 收尾）
+
+### 34. AI 分析页配好 Key 后仍卡在「请先配置」 ✅已复核
+- **位置:** `feature/ui/analysis/AiAnalysisViewModel.kt:142-147`(`configureApiKey`);`AiAnalysisScreen.kt:82`(`LaunchedEffect(lectureId)`)、`:152`(NotConfigured 分支)
+- **缺陷:** `configureApiKey()` 只写 key + 关弹窗,不重算 `_uiState`;`LaunchedEffect` 不会重跑
+- **失败场景:** 首次进 AI 分析页 → 「请先配置 AI 服务」→ 点「去配置」→ 选 Claude、填 Key →「保存」→ 弹窗关闭,页面**还是**「请先配置」,唯一按钮又是「去配置」。反复配也出不来,只能返回首页再进
+- **方案:** `configureApiKey` 成功后调 `loadAnalysis(currentLectureId)`(或直接置 `Idle`)
+- **价值:** 用户可感知,首次使用必踩
+- **状态:** ✅ 完成（2026-12-16 第三轮：`configureApiKey` 保存成功后调 `loadAnalysis()` 重算状态；失败会提示）
+
+### 35. 视频播完后点播放键没有任何反应 ✅已复核
+- **位置:** `feature/ui/playback/VideoPlayerViewModel.kt:234-237`
+- **缺陷:** `togglePlayPause()` = `if (isPlaying) pause() else play()`;`STATE_ENDED` 时 `isPlaying=false` 但 ExoPlayer 停在尾帧,`play()` 不会重播(必须 seek)
+- **失败场景:** 看到结尾 → 点中间播放键 → 毫无反应,画面还是最后一帧,用户以为播放器卡死
+- **方案:** 判断 `playbackState == STATE_ENDED` 时先 `seekTo(0)` 再 `play()`
+- **价值:** 用户可感知(「看完想重看一遍」)
+- **状态:** ✅ 完成（2026-12-16 第三轮：`STATE_ENDED` 时先 `seekTo(0)` 再 `play()`）
+
+### 36. 处理中的讲座详情页永不刷新,字幕/AI 结果出来后仍是「暂无」 ✅已复核
+- **位置:** `domain/repository/ILectureRepo.kt:13`(`getSessionById` 是 `suspend` 一次性查询);`feature/ui/playback/PlaybackViewModel.kt:92-108`(`loadSession` 只查一次);`:315`(用 `getAllSessions().filter{}.first{}` 等合成完成,不是持续订阅)
+- **失败场景:** 录完点「确定」回首页,列表「处理中」;用户马上点进去 → 「字幕 暂无 / AI 待处理」。几分钟后 ASR 跑完,首页胶囊变成「待合成」,但**正开着的详情页依旧「暂无」**,只能返回再进。此时点「合成视频」还会合成出一个没有烧录字幕的视频
+- **方案:** 加载后若 `processingStatus` 非终态,订阅按 id 的 Room Flow(需在 DAO 加 `Flow<LectureSessionEntity?>`,**纯查询不改 schema,无需迁移**),直到 COMPLETED/FAILED
+- **价值:** 用户可感知
+- **状态:** ✅ 完成（2026-12-16 第三轮：非终态时订阅 `getAllSessions()` Flow 过滤本条，终态后重拉字幕/矫正图）
+
+### 37. 「新建录制」→ 再次开始会卡在「准备相机中」 ⚠️待验证
+- **位置:** `feature/ui/record/RecordScreen.kt:90`(`previewViewRef` 用 `remember` 跨状态存活)、`:213-216`(缓存命中直接 `return@AndroidView`)、`:223`(`initializeCamera` 只在新创建时调用)、`:226-237`(`update` 只调 `rebindPreviewSurface`)
+- **缺陷:** 从 Completed 回到 Idle 时 AndroidView 重进组合,factory 命中缓存返回旧 PreviewView → **跳过 `initializeCamera`**;而相机已被 `releaseCamera()` 释放,`rebindPreviewSurface` 是空操作
+- **失败场景:** 停止录制 → 点「新建录制」→ 回 Idle → 点「开始录制」→ 一直「准备相机中」,manager 从未 `startRecording`。只能退出录制页再进
+- **方案:** 不要用「PreviewView 是否新建」作为 `initializeCamera` 的门槛——在 `update` 里发现 manager 处于 IDLE 就初始化,或在 `resetToIdle()` 时清空 `previewViewRef[0]`
+- **价值:** 用户可感知,硬卡死。**依赖 Compose「分支切换后重走 factory」的语义,需真机走一遍确认**
+- **状态:** ✅ 完成（2026-12-16 第三轮：AndroidView factory 每次重走都调 `initializeCamera`（幂等守卫决定启动还是仅重绑）。**待真机**）
+
+### 🟡 P2 — 数据一致性
+
+### 38. 改标题会覆盖掉并发的合成结果 / 处理进度 ✅已复核
+- **位置:** `domain/usecase/LectureManageUseCase.kt:49-52`(`getSessionById` → `copy(title)` → `saveSession`);`LectureRepoImpl.kt:82-92`(`saveSession` = 整行 `upsertSession`)
+- **缺陷:** `LectureSessionDao` 的注释里已为 Worker 记录过「读整行→copy→整行写回 = last-writer-wins」,Worker 已改走 `updateProcessingState`,但**改名路径仍是整行覆盖**
+- **失败场景:** 合成服务正在跑(或刚 `updateVideoPath` 回写 `final_*.mp4`)时,用户在首页改名 → 读到旧 `videoPath`/进度 → 写回:成片路径丢失、`isVideoGenerated` 回退、进度条回跳,用户看到「合成完了却没有视频」
+- **方案:** 新增 `updateTitle(id, title)` 定向 UPDATE DAO 方法,改名不要整行 upsert
+- **价值:** 用户可感知,属已修 bug 的遗漏入口
+- **状态:** ✅ 完成（2026-12-16 第三轮：新增 DAO `updateTitle` 定向 UPDATE，改名不再整行 upsert）
+
+### 39. 合成无互斥保护,且旧成片从不清理 ✅已复核
+- **位置:** `data/local/Media3ComposeDataSource.kt:145`(`isComposing.set(true)`,不是 `compareAndSet`);`data/service/ComposeForegroundService.kt:113`(检查在启动协程之前,TOCTOU);`:218`(`final_<ts>.mp4`);`:181`(成功只删 slideshow)
+- **缺陷:** ① 入口无原子互斥,两次 `startForegroundService` 都能通过服务层检查;② 每次成功重合成都留下一个新的 `final_*.mp4`,旧的不删
+- **失败场景 A:** 快速双击「重新合成」→ 两个协程共用 `transformer`/`progressJob`/`isCancelled` 字段,第二个覆盖第一个的 `transformer`,第一个 Transformer 无人取消继续导出 → 两个输出文件、DB 只记一个
+- **失败场景 B:** 改字幕重合成 2-3 次就多出几百 MB,叠加 #28 永不释放
+- **方案:** 入口用 `isComposing.compareAndSet(false,true)` 直接拒绝并发;成功后删除会话目录里除最新 `final_*` 外的旧产物(或固定输出名覆盖)
+- **价值:** 用户可感知(空间、偶发两次导出)
+- **状态:** ✅ 完成（2026-12-16 第三轮：入口改 `isComposing.compareAndSet`；成功后删除同目录旧 `final_*.mp4`。**待真机**）
+
+### 40. `video_` 前缀撞车,播放页「原始录像」可能打开的是幻灯片 ✅已复核
+- **位置:** `data/local/ScopedStorageDataSource.kt:87-92`(`createVideoFile` → `video_<ts>.mp4`)、`:102-109`(`findRawVideoPath` 取 `video_*` 中**最大**的);调用方 `CameraXDataSource.kt:444`(原始录像)与 `Media3ComposeDataSource.kt:156`(Pass 1 幻灯片)
+- **失败场景:** 字幕为空时(ASR 模型缺失/转写失败/关闭字幕——CLAUDE.md 明确这是可预期降级)Pass 1 产物不会像 Pass 2 那样被删(`:181` 只在有字幕时删),它与原始录像同为 `video_*.mp4` 躺在同一目录 → 按大小取最大者可能返回幻灯片 → 播放页「原片」入口打开的是剪辑版,真正的摄像头录像在 UI 上不可达(但占着空间)
+- **方案:** Pass 1 改用独立前缀(`slideshow_<ts>.mp4`),或在会话元数据里显式保存原始录像路径
+- **价值:** 用户可感知(降级场景下「原片」行为错误)
+- **状态:** ✅ 完成（2026-12-16 第三轮：Pass 1 改用新前缀 `slideshow_<ts>.mp4`（`createSlideshowFile`）。**待真机**）
+
+### 41. Keystore 运行期失效时,API Key 保存被静默吞掉 ✅已复核
+- **位置:** `core/EncryptedPrefsManager.kt:119-132`(`KeyPermanentlyInvalidatedException` 的 catch 包在 `generateSecretKey()` 外层)、`:149-162`(`encrypt` 失败只 `Log.e` 返回 false)、`:224-242`(`saveApiKey`/`saveModel` 返回 Unit)
+- **缺陷:** `KeyPermanentlyInvalidatedException` 实际由 `Cipher.init` 抛出,不是 `KeyGenerator.generateKey`,所以那个 catch **基本是死路径**;`createStore()` 早已成功返回,`resetKeyAndFiles` 不会再跑
+- **失败场景:** 进程启动后 Keystore 条目变得不可用(系统升级、厂商 Keystore 异常)→ 每次保存 API key,`encrypt` 都返回 false 被丢弃,而设置页仍显示「已保存」(同步方法无返回值),Provider 的 `getApiKey` 恒为 null → 用户陷入「设置页保存成功但每次提示请先配置」,只有杀进程重开才恢复
+- **方案:** `encrypt`/`decrypt` 捕获 `KeyPermanentlyInvalidatedException`/`UnrecoverableKeyException` 时删 alias、重建 key 并重试一次;`saveApiKey`/`saveModel` 返回 Boolean 让 UI 能提示失败
+- **价值:** 用户可感知(API key 静默丢失),是 #1/#10 未覆盖的新缺陷
+- **状态:** ✅ 完成（2026-12-16 第三轮：`encrypt`/`decrypt` 捕获失效类异常→删 alias 重建重试；`saveApiKey/saveModel/saveBaseUrl` 返回 Boolean，设置页与配置页据此提示失败）
+
+### 🟢 P3 — 卫生 / 开发体验 / 文档
+
+### 42. 约 600 行死代码,含两个地雷 ✅已复核(grep 验证调用方为 0)
+- `core/MediaStoreManager.kt`(358 行,只在 `AppGlobalModule.kt:140` 提供,**全仓无注入点**)。⚠️ **地雷:它写的是根 `Pictures`/`Music`,`RELATIVE_PATH` 没有「讲忆」子目录**,违反 CLAUDE.md 的命名约定——一旦有人以为它还在用而恢复调用,导出目录立刻跑偏
+- `core/CodecCompatUtil.kt`(121 行,只在 `AppGlobalModule.kt:128` 提供)
+- `data/local/AudioTrimmer.kt` + `domain/usecase/AudioTrimUseCase.kt`(从未被注入)
+- `data/local/dao/AppConfigDao.kt` + `entity/AppConfigEntity.kt`(`autoSaveAlbum` 从未被读取)
+- `data/local/MediaInput.kt` 的 `VideoClip`(从未构造,`Media3ComposeDataSource.kt:259/337` 两个分支不可达)
+- `core/FileUtils` 的 `copyFile/getFileName/getFileSize/isFileExists/deleteFile`
+- **`core/CrashHandler.kt` 从未 `install()`**——只有 `AppGlobalModule.kt:134` 一个没人用的 provider,**等于这个 App 根本没有崩溃处理器**
+- 另有 **24 个 repository 接口方法全库无调用方**:`getFullSessionData / insertCaptureImages / insertSubtitles / updateCaptureImageCorrectedPath / getCaptureImages / getSubtitles / updateProcessingStatus / getCompletedSessions / deleteImage / getAnalysisResults / deleteAnalysis / saveSlice / saveSubtitle / deleteSubtitle / pauseRecording / resumeRecording / addTimestampAnchor / hasAudioPermission / getSliceById / updateProcessedStatus / countSlicesByLectureId / getSubtitleById / countSubtitlesByLectureId`
+- **方案:** 删除上述死类/死接口并同步删 DI provider;`CrashHandler` 二选一——要么在 `LectureApplication.onCreate` 里 install,要么删掉
+- **价值:** 维护成本(不是用户可见 bug),但体量大且含「错误目录」地雷
+
+### 43. debug 构建没做 ABI 过滤,552MB APK 里约 180MB 是设备用不到的 x86 ⚠️待验证
+- **位置:** `app/build.gradle.kts:16-24`(注释)、`defaultConfig`(`:26-38`,无 `ndk { abiFilters }`)
+- **现状:** debug APK 552MB,`.so` 按 ABI:arm64-v8a 59.6MB、armeabi-v7a 40.7MB、**x86 83.8MB、x86_64 97.6MB**;另有 Sherpa 模型 assets ~190MB
+- **待验证:** 注释断言「当前 AGP 版本已移除 `android.ndk.abiFilters`」——AGP 8.7 应仍支持 `defaultConfig { ndk { abiFilters += listOf("arm64-v8a","armeabi-v7a") } }`。**需实测**:加上后跑 `assembleDebug`,确认能构建且 APK 体积下降
+- **注意:** 若团队常用 x86_64 模拟器,需用 productFlavor 保留该 ABI
+- **价值:** 开发体验(每次 `assembleDebug` + `adb install` 传 552MB);release 走 AAB 不受影响
+- **状态:** ⬜
+
+### 44. 文档与仓库卫生:CLAUDE.md / AGENTS.md / README 均有过时内容 ✅已复核
+- `CLAUDE.md:13`、`AGENTS.md:7` 写 **Room v8**,实际 `LectureDatabase.kt:27` 是 **v9**(同一份 CLAUDE.md 的 invariants 段又写 v9,自相矛盾)
+- `CLAUDE.md:87`(Known issues「Uncommitted work」)说 Vosk→Sherpa 迁移 + `OPTIMIZATION_TODO.md` 更新**还躺在工作区未暂存**——实际工作区干净、全部已提交推送。**这条最误导**:会让下一次会话去做无用的 `git status` 排查
+- `README.md:44` 技术栈写 Room **2.7** / Media3 **1.4** /「EncryptedSharedPreferences(DataStore 迁移规划中)」——实际 Room **2.8.5** / Media3 **1.9.4** / 早已迁到 **Keystore AES-GCM**
+- `README.md:115` 路线图里「依赖升级(Media3 1.9 / Room 2.8 / Sherpa 2.0.4)」未打勾,三项**全部做完**;「真机全链路回归测试」也跑了六轮
+- `.gitignore` 未包含 `.idea/.name`(CLAUDE.md 明令不得提交,应加一行 `/.idea/.name` 把约束变成机制);另有一条 Vosk 模型的忽略规则,Vosk 已删除
+- **价值:** 文档可信度;`CLAUDE.md` 那条直接影响后续会话的判断
+
+### 45. 视频导出没走「讲忆」目录约定 ✅已复核
+- **位置:** `data/local/ScopedStorageDataSource.kt:132`(`copyVideoToPublicAlbum`)
+- **现状:** `RELATIVE_PATH = Environment.DIRECTORY_MOVIES`(即根 `Movies/`),文件名 `"${title}_${timestamp}.mp4"`;而 CLAUDE.md 与用户约定的是 `Pictures/讲忆`(图片)、`Music/讲忆`(音频/视频)。对照 `CorrectedImageGallerySaver.kt:35` 用的是 `Pictures/讲忆`,是对的
+- **失败场景:** 用户按文档去 `Music/讲忆` 找导出视频,实际躺在 `Movies/` 根目录;多门课的视频全混在系统相册根目录,没有按 App 归类
+- **方案:** 改成 `"Movies/讲忆"`(或按约定用 `Music/讲忆`),文件名前缀补「讲忆」;同时把 `saveToDownloadsFolder` 的兜底路径一起对齐
+- **注意:** CLAUDE.md「命名」段写的是 `Pictures/讲忆` + `Music/讲忆`,如果最终确定视频归 `Movies/讲忆`,要同步改文档,别让两边继续不一致
+- **价值:** 用户可感知(找不到导出的视频)
+- **状态:** ✅ 完成（2026-12-16 第三轮：改为 `Movies/讲忆` + 文件名前缀「讲忆_」，兜底下载目录对齐 `Download/讲忆`。**待真机**）
+
+---
+
+### 2026-12-16 审计结论与建议顺序
+
+**先做 3 条用户直接撞上的**:#28(删课不清文件)、#32(AI 摘要是假的)、#33(悬浮停止后 UI 卡死)——改动都不大。
+**再批量做**:#29 / #30 / #34 / #35 / #36(都是几行到十几行)。
+**先真机确认再动**:#31、#37。
+**独立一批**:#42 / #44(清理)、#43(需实测)、#39 / #40 / #41。
+
+**提交纪律**:一次只提交一组,每组跑 `compileDebugKotlin` + `testDebugUnitTest`;涉及录制/合成的(#29、#37、#39、#40)留到真机回归那轮一起验,不在纯代码提交里声称已修好。
+
+---
+
+## 📅 2026-12-16 第三轮：批量修复(#28~#41 / #45)
+
+> 用户要求「按 OPTIMIZATION_TODO 优化一下，然后优化 README，提交」。
+> 验证：`:app:compileDebugKotlin` ✅、`:app:testDebugUnitTest` ✅（21 用例）。
+> **标注「待真机」的条目改的是录制 / 合成 / 相册路径，必须真机跑一遍再声称修好。**
+
+**改动文件：**
+- `data/repository/LectureRepoImpl.kt`（#28 删课连文件一起删 + 清 `ai_results`；#38 `updateTitle` 定向 UPDATE）
+- `domain/repository/ILectureRepo.kt`、`domain/usecase/LectureManageUseCase.kt`（#38 新接口，改名不再整行写回）
+- `data/local/dao/LectureSessionDao.kt`（#38 新增 `updateTitle`，纯查询/UPDATE，**不改 schema、无需迁移**）
+- `worker/LectureProcessingWorker.kt`（#30 NO_AUDIO 写终态；#32 改调 `AiAnalysisUseCase`，未配置 → `SKIPPED_NOT_CONFIGURED`）
+- `domain/usecase/LocalAiSummaryUseCase.kt`（删除 `generateSummary`——它就是「把字幕拼成一行」冒充摘要）
+- `feature/ui/record/RecordViewModel.kt` + `RecordScreen.kt`（#33 订阅 `sessionState` 兜底悬浮面板停止；#29 `BackHandler`；#37 factory 每次都初始化相机）
+- `feature/ui/analysis/AiAnalysisViewModel.kt`（#34 保存 key 后重算状态）
+- `feature/ui/playback/VideoPlayerViewModel.kt`（#35 播完回 0 再播）、`PlaybackViewModel.kt`（#36 非终态订阅 Room Flow；摘要改走 `AiAnalysisUseCase`）
+- `data/local/AudioRecordDataSource.kt`（#31 资源创建失败复位 IDLE）
+- `data/local/Media3ComposeDataSource.kt`（#39 `compareAndSet` 互斥 + 清理旧 `final_*`；#40 Pass1 改用 `slideshow_` 前缀）
+- `data/local/ScopedStorageDataSource.kt`（#40 `createSlideshowFile`；#45 导出到 `Movies/讲忆` + 「讲忆_」前缀）
+- `core/EncryptedPrefsManager.kt`（#41 运行期 Keystore 失效重试；setter 返回 Boolean）
+- `feature/ui/settings/SettingsViewModel.kt`（#41 保存失败不再假装成功）
+- `LectureApplication.kt`（#42 部分：`CrashHandler.register()` —— 此前从未安装，App 实际没有崩溃处理器）
+- `README.md`（技术栈/路线图过时内容修正，见 #44）
+- `app/src/test/.../LectureManageUseCaseTest.kt`（改名测试改验证定向 UPDATE）
+
+**仍开着：**
+- **#42** 只做了 `CrashHandler` 接线，约 600 行死代码与 24 个无调用方的 repo 方法**未删**。
+  注意：删 `AppConfigEntity` 会改变 Room identityHash → 现有库会因校验失败打不开，
+  必须配一次迁移，不能顺手删。
+- **#43** ABI 过滤未实测（要跑一次 `assembleDebug` 看体积）。
+- **#44** README/CLAUDE.md 已修一部分，`.gitignore` 仍缺 `/.idea/.name`。

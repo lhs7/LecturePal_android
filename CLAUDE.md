@@ -4,25 +4,28 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-**应用中文名是「讲忆」，英文名保持 LecturePal**（用户 2026-12-15 确认）：`strings.xml` 的 `app_name`、首页大标题、设置页关于信息、导出目录 `Pictures/讲忆`、`Music/讲忆`、相册文件名前缀用中文名；首页副标题仍是「LecturePal · 我的课堂笔记」，包名 `com.lecturepal.app`、类名、日志 TAG、主题名 `Theme.LecturePal` 也保持英文，**不要跟着改成中文**。
+**应用中文名是「讲忆」，英文名保持 LecturePal**（用户 2026-12-15 确认）：`strings.xml` 的 `app_name`、首页大标题、设置页关于信息、导出目录 `Pictures/讲忆`（矫正图）、`Music/讲忆`（Worker 抽出的音频）、`Movies/讲忆`（成片，2026-12-16 从 `Movies/` 根目录改正）、相册文件名前缀「讲忆_」；首页副标题仍是「LecturePal · 我的课堂笔记」，包名 `com.lecturepal.app`、类名、日志 TAG、主题名 `Theme.LecturePal` 也保持英文，**不要跟着改成中文**。
 
-LecturePal is an Android app that records a lecture (audio + periodic PPT captures via CameraX), runs offline ASR (Sherpa-ONNX) to build subtitles, optionally generates an AI summary, and composes a final video with subtitles overlaid (Media3 Transformer). Single-Activity + Jetpack Compose, clean architecture (domain/data/feature layers), Hilt DI, Room v8, WorkManager for post-recording processing. minSdk 29 / targetSdk 35, Kotlin 2.2, Java 17.
+LecturePal is an Android app that records a lecture (audio + periodic PPT captures via CameraX), runs offline ASR (Sherpa-ONNX) to build subtitles, optionally runs AI analysis, and composes a final video with subtitles overlaid (Media3 Transformer). Single-Activity + Jetpack Compose, clean architecture (domain/data/feature layers), Hilt DI, Room v9, WorkManager for post-recording processing. minSdk 29 / targetSdk 35, Kotlin 2.2, Java 17.
 
-The project was migrated from a HarmonyOS/ArkTS codebase and the migration is essentially complete; the old `com.lecturepal.{model,ui,viewmodel,di}` packages have been removed in favor of `com.lecturepal.app.{domain,data,feature}`. **Two legacy top-level locations survive** (not under `com.lecturepal.app.*`): `com.lecturepal.service.{SherpaModelAssets,SherpaModelManager}` (imported by `data/local/SherpaSubtitleDataSource.kt` and `data/local/SubtitleGenerator.kt`) and `com.lecturepal.worker.{LectureProcessingWorker,PptCorrectionWorker}` (imported by `LectureSessionManager`, `RecordViewModel`, `LectureApplication`) — don't delete these without relocating them first. `com.lecturepal.LectureApplication` also lives at the root package.
+The project was migrated from a HarmonyOS/ArkTS codebase and the migration is essentially complete; the old `com.lecturepal.{model,ui,viewmodel,di}` packages have been removed in favor of `com.lecturepal.app.{domain,data,feature}`. **Two legacy top-level locations survive** (not under `com.lecturepal.app.*`): `com.lecturepal.service.{SherpaModelAssets,SherpaModelManager}` (imported by `data/local/SherpaSubtitleDataSource.kt`) and `com.lecturepal.worker.{LectureProcessingWorker,PptCorrectionWorker}` (imported by `LectureSessionManager`, `RecordViewModel`, `LectureApplication`) — don't delete these without relocating them first. `com.lecturepal.LectureApplication` also lives at the root package.
 
 ## Build & run
 
 Standard Gradle wrapper on Windows (use `./gradlew` in this bash shell; `gradlew.bat` in cmd):
 
 ```bash
-./gradlew :app:assembleDebug          # debug APK (~253MB — see APK size below)
+./gradlew :app:compileDebugKotlin     # fastest compile check — use this after edits
+./gradlew :app:assembleDebug          # debug APK (~550MB — see APK size below)
 ./gradlew :app:assembleRelease        # R8 + resource shrinking; needs signing config
 ./gradlew :app:bundleRelease          # AAB — preferred for distribution (per-ABI, ~40MB installed)
 ./gradlew test                        # JVM unit tests
-./gradlew connectedAndroidTest       # instrumented tests (needs device/emulator)
-./gradlew :app:testDebugUnitTest --tests "com.lecturepal.SomeClass"   # single test class
+./gradlew connectedAndroidTest        # instrumented tests (needs device/emulator)
+./gradlew :app:testDebugUnitTest --tests "com.lecturepal.app.domain.usecase.AiAnalysisUseCaseTest"  # single class
 ./gradlew checkSherpaModel            # verifies Sherpa model assets present (runs in preBuild)
 ```
+
+Existing test classes (all JVM, `app/src/test`): `AiAnalysisUseCaseTest`, `LectureManageUseCaseTest`, `LocalAiSummaryUseCaseTest`. The only instrumented test is `LectureDatabaseMigrationTest` (Room `MigrationTestHelper`).
 
 No custom lint config beyond AGP defaults. There is no `lint` task tuning — `./gradlew :app:lintDebug` works as standard.
 
@@ -38,7 +41,7 @@ This is the core flow that spans multiple files and is not obvious from any sing
 
 1. **RecordScreen / RecordViewModel** → starts `RecordForegroundService` (foregroundServiceType=`microphone`, holds WakeLock) and `RecordFloatButtonService` (overlay, see next section).
 2. **`LectureSessionManager`** (`data/manager`, `@Singleton`) is the orchestrator. It owns the session state machine, drives `AudioRecordDataSource` (audio: AudioRecord→MediaCodec AAC→MediaMuxer, 16kHz/mono/16-bit, 1280-byte = 40ms slices) and `CameraXDataSource` (periodic PPT capture + `PerspectiveCorrector`/`PptCorrectionProcessor` via OpenCV). Start/stop are idempotent; stop order is fixed: PPT scheduler → video stop → audio stop → verify → DB → WorkManager enqueue.
-3. On stop, a **`LectureProcessingWorker`** (`@HiltWorker`, `worker/`) is enqueued as unique work `lecture_processing_{lectureId}`. Pipeline: validate video → extract audio → ASR (Sherpa-ONNX) → generate subtitles (SRT/VTT) → AI summary → update DB. Each component has its own success/failure flag; **failures are degraded, not fatal** — e.g. Sherpa unavailable → `transcriptionState=UNAVAILABLE` but recording stays SUCCESS.
+3. On stop, a **`LectureProcessingWorker`** (`@HiltWorker`, `worker/`) is enqueued as unique work `lecture_processing_{lectureId}`. Pipeline: validate video → extract audio → ASR (Sherpa-ONNX) → generate subtitles (SRT/VTT) → "AI summary" (**currently a placeholder that just joins the subtitle text** — see Known issues #32) → update DB. Each component has its own success/failure flag; **failures are degraded, not fatal** — e.g. Sherpa unavailable → `transcriptionState=UNAVAILABLE` but recording stays SUCCESS.
 4. Results land in Room (`lecture_sessions`, `capture_images`, `audio_slices`, `subtitles`, `ai_results`, `app_config` tables).
 
 **Recovery on cold start:** `LectureApplication.onCreate()` queries for sessions stuck in `PENDING`/`IN_PROGRESS` and re-enqueues their workers (FAILED sessions are deliberately *not* retried, to avoid infinite loops). Any change to the processing-status string values must keep `LectureSessionDao.getInterruptedSessions()` SQL `IN(...)` matching exactly — it does prefix-free exact match, so a status like `"PROCESSING"` (vs `"PROCESSING_IN_PROGRESS"`) silently orphans the session forever. This has bitten before.
@@ -59,11 +62,15 @@ When recording starts and the overlay permission is granted, `RecordViewModel` s
 
 ## Storage layout
 
-All media is written under `context.filesDir/lecture/{lectureId}/` (audio `.aac`, image `.jpg`, corrected images, subtitles, composed video). `ScopedStorageDataSource` owns this. **Never use `cacheDir`** for anything that must survive the session — Android may evict it mid-processing. `MediaStoreManager` handles optional gallery export (controlled by `app_config.autoSaveAlbum`).
+All media is written under `context.filesDir/lecture/{lectureId}/` — audio `.aac`, raw captures `.jpg`, corrected images in `corrected/`, subtitles, composed video. `ScopedStorageDataSource` owns this layout. **Never use `cacheDir`** for anything that must survive the session — Android may evict it mid-processing.
+
+Corrected images used to land in a *shared* `files/lecture/corrected/` (the path stepped one level too far up), so deleting a session never cleaned them. They now live in `files/lecture/{lectureId}/corrected/`; `LegacyCorrectedDirMigration` moves the old files and rewrites the absolute `capture_images.correctedImagePath` values on first launch. Keep that call **before** worker recovery in `LectureApplication` — composing and playback read the absolute path straight from the DB, so a half-migrated state is a dead link.
+
+Gallery export: corrected images → `Pictures/讲忆` (`CorrectedImageGallerySaver`); composed video → `Movies/讲忆`, filename prefix `讲忆_` (`copyVideoToPublicAlbum`); the Downloads fallback goes to `Download/讲忆`. `MediaStoreManager` and the entire `app_config` table are **dead code** (`MediaStoreManager` is never injected and writes to the *root* album dirs — don't revive it; `autoSaveAlbum` is never read) — see #42.
 
 ## AI providers
 
-`AiProvider` interface with three implementations: `OpenAiProvider`, `ClaudeAiProvider`, `GeminiAiProvider` (`data/ai/`). Selected via `AiProviderType` enum. API keys are stored encrypted via `EncryptedPrefsManager` (androidx.security.crypto) — not in `app_config` Room table. The `INTERNET` permission is required and present (its absence once caused every provider request to throw `UnknownHostException`).
+`AiProvider` interface with three implementations: `OpenAiProvider`, `ClaudeAiProvider`, `GeminiAiProvider` (`data/ai/`). Selected via `AiProviderType` enum. API keys are stored encrypted via `EncryptedPrefsManager` — **Android Keystore AES/GCM for the values, plain `SharedPreferences` for persistence** (migrated off the EOL `androidx.security.crypto`; that AAR stays on the classpath only for the one-shot legacy migration) — not in the `app_config` Room table. The `INTERNET` permission is required and present (its absence once caused every provider request to throw `UnknownHostException`).
 
 **Provider 装配方式（曾踩坑，勿回退）：** 三个 Provider 都是 `@Inject constructor(EncryptedPrefsManager)`，`apiKey` 与 `model` 都是实时从 `EncryptedPrefsManager` 读取的 getter，**没有内存 `configure()` 方法、没有可变 `var`**。这是修复两个旧 Bug 的结果——(1) 此前 `configure(key)` 只设内存变量，杀进程后 `isConfigured` 立即变 false（设置页明明显示已配好却提示"请先配置"）；(2) 设置页保存的 model 从不被 Provider 读取，用户改模型名根本不生效。现在 key/model 只存在 `EncryptedPrefsManager` 一处，保存即生效、冷启动自动恢复，**不要再在 `LectureApplication.onCreate()` 加恢复逻辑**（getter 实时读盘，无需预热）。
 
@@ -80,9 +87,26 @@ All media is written under `context.filesDir/lecture/{lectureId}/` (audio `.aac`
 
 ## Known issues / not yet actioned
 
-- **`OPTIMIZATION_TODO.md` is the live optimization roadmap** — 27 prioritized items (dependency upgrades, verified bugs like `AudioRecordDataSource` trailing-frame loss, dead code to delete). Check it before planning fix/refactor work.
-- **APK size:** debug APK ~253MB, 179.5MB of `.so` across 7 ABIs (OpenCV + Sherpa-ONNX + CameraX image_processing). Current AGP removed `android.ndk.abiFilters`; `splits.abi` doesn't apply when disabled. Resolution is **AAB release** (`bundleRelease`) — bundletool delivers per-device ABI, ~40MB installed. Noted in `app/build.gradle.kts`.
-- **Uncommitted work:** the Vosk → Sherpa-ONNX ASR migration (new `SherpaSubtitleDataSource`, `SherpaModelManager`/`SherpaModelAssets`, deleted Vosk files) plus `OPTIMIZATION_TODO.md` updates are sitting in the working tree unstaged.
+- **`OPTIMIZATION_TODO.md` is the live optimization roadmap** — 45 items. #1–#27 done; **#28–#41 / #45 fixed on 2026-12-16** (compile + 21 unit tests green — the ones touching recording/composition/gallery are marked 待真机 there and still need a device pass); **#42–#44 still open**:
+  - **#42 ~600 lines of dead code** remains, including `MediaStoreManager` (writes to the *root* `Pictures`/`Music` — a trap if someone revives it). `CrashHandler` is now wired up in `LectureApplication.onCreate()`. ⚠️ Deleting `AppConfigEntity` changes the Room identity hash and would make existing DBs unopenable — that needs a migration, don't "clean it up" casually.
+  - **#43** debug APK has no ABI filter (~180MB of x86 that no real device uses) — unverified whether `android.ndk.abiFilters` still works on AGP 8.7. Measure before believing the comment in `app/build.gradle.kts`.
+  - **#44** docs: README/CLAUDE.md refreshed, `.gitignore` now ignores `/.idea/.name`; `AGENTS.md` is still stale.
+- **Behaviour contracts added 2026-12-16 — don't regress these:**
+  - The worker's AI step calls `AiAnalysisUseCase.analyzeLecture()`; **not configured ⇒ `SKIPPED_NOT_CONFIGURED`, never "success"**. `LocalAiSummaryUseCase.generateSummary` (the subtitle-join masquerading as a summary) is deleted on purpose.
+  - Renaming a lecture goes through `LectureSessionDao.updateTitle` (targeted UPDATE). Never `getSessionById → copy(title) → saveSession` — that overwrites concurrent `videoPath`/progress writes.
+  - `LectureRepoImpl.deleteSession()` deletes files too (it delegates to `deleteSessionWithFiles`, which also clears `ai_results` — that table has no FK).
+  - `RecordViewModel` observes `LectureSessionManager.sessionState`, so a stop initiated by the floating panel (which bypasses the ViewModel) still finalises the UI and schedules the Worker.
+  - Pass 1 of composition writes `slideshow_<ts>.mp4`; only the camera recording may use the `video_` prefix (`findRawVideoPath` picks the largest `video_*`).
+- **APK size:** debug APK ~550MB — 7 ABIs of `.so` (OpenCV + Sherpa-ONNX + CameraX image_processing; x86/x86_64 alone are ~180MB) plus ~190MB of Sherpa assets. Release should ship as an **AAB** (`bundleRelease`) so bundletool delivers the per-device ABI (~40MB installed). The comment in `app/build.gradle.kts` claims AGP removed `android.ndk.abiFilters`; that looks wrong for AGP 8.7 and is unverified — see `OPTIMIZATION_TODO.md` #43.
+
+## Verifying on the real device (vivo V2057A, Android 10 / API 29)
+
+- **This device only persists E-level logcat for apps.** `Log.i`/`Log.d` never reach the main buffer, so "I see no logs" does not mean the code didn't run. Don't design verification steps around log output, and don't resize the logd buffer (`logcat -G 16M` made it strictly worse; the device default is 1M).
+- **Verify against the DB and the artifacts instead.** Pull `databases/lecture_pal_db` **and** `-wal` (row data lives in the WAL — a lone `.db` is a 4KB shell) and query it with Python `sqlite3`; inspect `files/lecture/{id}/`; use `ffprobe` on the composed video and extract frames to measure black bars.
+- **`adb exec-out run-as com.lecturepal.app cat` needs paths relative to the app data dir** (`files/lecture/...`, `databases/...`). Absolute `/data/user/0/com.lecturepal.app/...` paths return a 142-byte error. Always use `exec-out`, never `shell cat` — the latter corrupts binaries via CRLF translation.
+- **Run `adb shell am force-stop com.lecturepal.app` before a regression recording.** A killed process leaves `recordingState=RECORDING_IN_PROGRESS` in the DB (cold start does not self-heal it) and can leave the floating overlay on screen.
+- **The vivo USB install dialog times out almost immediately** — a ~550MB debug APK is usually rejected (`INSTALL_FAILED_ABORTED`) unless "USB 安装" is enabled in developer options or someone taps it on screen. `connectedAndroidTest` uninstalls both APKs when it finishes.
+- `.idea/.name` is untracked and **must never be committed**.
 
 ## Code conventions
 
