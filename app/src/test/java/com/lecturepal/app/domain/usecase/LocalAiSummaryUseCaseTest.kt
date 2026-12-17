@@ -1,5 +1,6 @@
 package com.lecturepal.app.domain.usecase
 
+import com.lecturepal.app.data.local.ScopedStorageDataSource
 import com.lecturepal.app.data.local.SherpaSubtitleDataSource
 import com.lecturepal.app.domain.model.Subtitle
 import com.lecturepal.app.domain.repository.ILectureRepo
@@ -29,6 +30,7 @@ class LocalAiSummaryUseCaseTest {
     private lateinit var subtitleRepo: ISubtitleRepo
     private lateinit var lectureRepo: ILectureRepo
     private lateinit var sherpa: SherpaSubtitleDataSource
+    private lateinit var storage: ScopedStorageDataSource
     private lateinit var useCase: LocalAiSummaryUseCase
 
     @Before
@@ -36,7 +38,9 @@ class LocalAiSummaryUseCaseTest {
         subtitleRepo = mockk()
         lectureRepo = mockk(relaxed = true)
         sherpa = mockk()
-        useCase = LocalAiSummaryUseCase(subtitleRepo, lectureRepo, sherpa)
+        // 本测试只覆盖 SRT 导出（纯内存字符串），不触发字幕文件落盘
+        storage = mockk(relaxed = true)
+        useCase = LocalAiSummaryUseCase(subtitleRepo, lectureRepo, sherpa, storage)
     }
 
     private fun subtitle(startMs: Long, endMs: Long, text: String) = Subtitle(

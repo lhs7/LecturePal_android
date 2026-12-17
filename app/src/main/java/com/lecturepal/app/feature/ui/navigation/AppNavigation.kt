@@ -15,6 +15,7 @@ import com.lecturepal.app.feature.ui.home.HomeScreen
 import com.lecturepal.app.feature.ui.playback.PlaybackScreen
 import com.lecturepal.app.feature.ui.playback.VideoPlayerScreen
 import com.lecturepal.app.feature.ui.record.RecordScreen
+import com.lecturepal.app.feature.ui.search.SearchScreen
 import com.lecturepal.app.feature.ui.settings.SettingsScreen
 import java.net.URLDecoder
 import java.net.URLEncoder
@@ -60,6 +61,10 @@ fun AppNavigation(
                 },
                 onOpenAiAnalysis = { lectureId ->
                     navController.navigate("ai_analysis/$lectureId")
+                },
+                onOpenSearch = { query ->
+                    val encoded = URLEncoder.encode(query, "UTF-8")
+                    navController.navigate("search?q=$encoded")
                 }
             )
         }
@@ -76,28 +81,35 @@ fun AppNavigation(
             )
         }
         composable(
-            "playback/{lectureId}",
-            arguments = listOf(navArgument("lectureId") { type = NavType.StringType })
+            "playback/{lectureId}?subtitleId={subtitleId}",
+            arguments = listOf(
+                navArgument("lectureId") { type = NavType.StringType },
+                navArgument("subtitleId") { type = NavType.StringType; defaultValue = "" }
+            )
         ) { backStackEntry ->
             val lectureId = backStackEntry.arguments?.getString("lectureId") ?: return@composable
+            val subtitleId = backStackEntry.arguments?.getString("subtitleId")
+                ?.takeIf { it.isNotEmpty() }
             PlaybackScreen(
                 lectureId = lectureId,
+                initialSubtitleId = subtitleId,
                 onBack = {
                     navController.popBackStack()
                 },
-                onPlayVideo = { lid, videoPath, subtitlePath ->
+                onPlayVideo = { lid, videoPath, subtitlePath, startTimeMs ->
                     val encodedVideo = URLEncoder.encode(videoPath, "UTF-8")
                     val encodedSub = if (subtitlePath != null) URLEncoder.encode(subtitlePath, "UTF-8") else ""
-                    navController.navigate("video_player/$lid?path=$encodedVideo&sub=$encodedSub")
+                    navController.navigate("video_player/$lid?path=$encodedVideo&sub=$encodedSub&t=$startTimeMs")
                 }
             )
         }
         composable(
-            "video_player/{lectureId}?path={videoPath}&sub={subtitlePath}",
+            "video_player/{lectureId}?path={videoPath}&sub={subtitlePath}&t={startMs}",
             arguments = listOf(
                 navArgument("lectureId") { type = NavType.StringType },
                 navArgument("videoPath") { type = NavType.StringType; defaultValue = "" },
-                navArgument("subtitlePath") { type = NavType.StringType; defaultValue = "" }
+                navArgument("subtitlePath") { type = NavType.StringType; defaultValue = "" },
+                navArgument("startMs") { type = NavType.LongType; defaultValue = 0L }
             )
         ) { backStackEntry ->
             val lectureId = backStackEntry.arguments?.getString("lectureId") ?: return@composable
@@ -111,8 +123,27 @@ fun AppNavigation(
                 lectureId = lectureId,
                 videoPath = videoPath,
                 subtitlePath = subtitlePath,
+                startTimeMs = backStackEntry.arguments?.getLong("startMs") ?: 0L,
                 onBack = {
                     navController.popBackStack()
+                }
+            )
+        }
+        composable(
+            "search?q={query}",
+            arguments = listOf(
+                navArgument("query") { type = NavType.StringType; defaultValue = "" }
+            )
+        ) { backStackEntry ->
+            val query = URLDecoder.decode(
+                backStackEntry.arguments?.getString("query") ?: "", "UTF-8"
+            )
+            SearchScreen(
+                initialQuery = query,
+                onBack = { navController.popBackStack() },
+                onOpenLecture = { lectureId, subtitleId ->
+                    val suffix = subtitleId?.let { "?subtitleId=${URLEncoder.encode(it, "UTF-8")}" } ?: ""
+                    navController.navigate("playback/$lectureId$suffix")
                 }
             )
         }

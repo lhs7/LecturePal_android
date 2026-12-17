@@ -15,6 +15,7 @@ import com.lecturepal.app.domain.model.Subtitle
 import com.lecturepal.app.domain.usecase.AiAnalysisUseCase
 import com.lecturepal.app.domain.usecase.AudioSliceUseCase
 import com.lecturepal.app.domain.usecase.CapturePptUseCase
+import com.lecturepal.app.domain.usecase.ExportNotesUseCase
 import com.lecturepal.app.domain.usecase.LectureManageUseCase
 import com.lecturepal.app.domain.usecase.LocalAiSummaryUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -39,6 +40,7 @@ class PlaybackViewModel @Inject constructor(
     private val aiAnalysisUseCase: AiAnalysisUseCase,
     private val audioSliceUseCase: AudioSliceUseCase,
     private val capturePptUseCase: CapturePptUseCase,
+    private val exportNotesUseCase: ExportNotesUseCase,
     private val media3ComposeDataSource: Media3ComposeDataSource,
     private val scopedStorageDataSource: ScopedStorageDataSource,
     @ApplicationContext private val context: Context
@@ -58,6 +60,18 @@ class PlaybackViewModel @Inject constructor(
 
     private val _captureImages = MutableStateFlow<List<CaptureImage>>(emptyList())
     val captureImages: StateFlow<List<CaptureImage>> = _captureImages
+
+    /** 一次性提示（导出成功路径、字幕保存失败等），UI 消费后调 [consumeMessage]。 */
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message
+
+    fun consumeMessage() {
+        _message.value = null
+    }
+
+    /** 笔记导出进行中，UI 用来禁用入口、防止连点导出多份文件。 */
+    private val _exportingNotes = MutableStateFlow(false)
+    val exportingNotes: StateFlow<Boolean> = _exportingNotes
 
     /**
      * 已经自动触发过合成的会话。防止「合成失败 → 刷新页面 → 再触发」的死循环：
@@ -419,6 +433,42 @@ class PlaybackViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             lectureManageUseCase.updateSessionTitle(lectureId, title)
             loadSession(lectureId)
+        }
+    }
+
+    /**
+     * 修正一条字幕的识别文本。
+     *
+     * 用例内部会把改后的字幕重写成会话目录里的 SRT/VTT——播放器读的是 VTT 文件，
+     * 只改 DB 会出现「页面里改过了、视频里还是错字」。
+     */
+    fun updateSubtitleText(lectureId: String, subtitleId: String, newText: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = localAiSummaryUseCase.updateSubtitleText(lectureId, subtitleId, newText)
+            if (result.isSuccess) {
+                loadSubtitles(lectureId)
+            } else {
+                _message.value = result.message
+            }
+        }
+    }
+
+    /**
+     * 导出 Markdown 笔记到 `Download/讲忆/`，成功后 Snackbar 显示落盘路径。
+     *
+     * 连点保护用 [_exportingNotes]：每次导出文件名带毫秒时间戳，连点会生成
+     * 多份内容相同的 .md，用户还得自己去下载目录清理。
+     */
+    fun exportNotes(lectureId: String) {
+        if (_exportingNotes.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _exportingNotes.value = true
+            try {
+                val result = exportNotesUseCase.export(lectureId)
+                _message.value = if (result.isSuccess) result.message else "导出失败：${result.message}"
+            } finally {
+                _exportingNotes.value = false
+            }
         }
     }
 }

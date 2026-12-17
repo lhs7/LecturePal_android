@@ -3,22 +3,46 @@ package com.lecturepal.app.feature.ui.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lecturepal.app.domain.model.LectureSession
+import com.lecturepal.app.domain.repository.ICaptureImageRepo
 import com.lecturepal.app.domain.usecase.LectureManageUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class HomeViewModel @Inject constructor(
-    private val lectureManageUseCase: LectureManageUseCase
+    private val lectureManageUseCase: LectureManageUseCase,
+    private val captureImageRepo: ICaptureImageRepo
 ) : ViewModel() {
 
-    val sessions: StateFlow<List<LectureSession>> =
+    /**
+     * 讲座列表。**初始值是 null 而不是空列表**：冷启动时 Room 查询 + 迁移检查
+     * 要几百毫秒，若先给 emptyList 再换成真实数据，首页会先闪一下「还没有讲座记录」
+     * 的空状态（真机 2026-12-17 截图时遇到），观感像丢数据。null = 还没查到。
+     */
+    val sessions: StateFlow<List<LectureSession>?> =
         lectureManageUseCase.getAllSessions()
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    /**
+     * 首页缩略图：lectureId → 第一张 PPT 的本地路径。
+     *
+     * 订阅 sessions 再查一次 capture_images，而不是另开一个 Flow：
+     * 录制 / 矫正 / 删除都会改动 lecture_sessions（imageCount、processingStatus
+     * 或整行消失），列表一变就重查，缩略图和卡片永远同批刷新。
+     * 查询是主键 + orderIndex 索引上的小结果集，几十场讲座也只是一次毫秒级读。
+     */
+    val thumbnails: StateFlow<Map<String, String>> =
+        sessions
+            .mapLatest { list ->
+                if (list.isNullOrEmpty()) emptyMap() else captureImageRepo.getFirstImagePaths()
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     suspend fun deleteSession(lectureId: String) {
         lectureManageUseCase.deleteSession(lectureId)

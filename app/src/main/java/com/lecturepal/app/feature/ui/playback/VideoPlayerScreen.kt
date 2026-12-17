@@ -85,13 +85,15 @@ fun VideoPlayerScreen(
     lectureId: String,
     videoPath: String,
     subtitlePath: String? = null,
+    /** 起始播放时刻（点字幕行跳转），0 = 从头播放。 */
+    startTimeMs: Long = 0L,
     onBack: () -> Unit,
     viewModel: VideoPlayerViewModel = hiltViewModel()
 ) {
     val playerState by viewModel.playerState.collectAsState()
 
-    LaunchedEffect(lectureId, videoPath, subtitlePath) {
-        viewModel.preparePlayer(lectureId, videoPath, subtitlePath)
+    LaunchedEffect(lectureId, videoPath, subtitlePath, startTimeMs) {
+        viewModel.preparePlayer(lectureId, videoPath, subtitlePath, startTimeMs)
     }
 
     val activity = LocalContext.current as? Activity
@@ -129,7 +131,7 @@ fun VideoPlayerScreen(
             playerState.error != null -> PlayerErrorState(
                 message = playerState.error.orEmpty(),
                 detail = playerState.videoPath,
-                onRetry = { viewModel.preparePlayer(lectureId, videoPath, subtitlePath) },
+                onRetry = { viewModel.preparePlayer(lectureId, videoPath, subtitlePath, startTimeMs) },
                 onBack = {
                     viewModel.releasePlayer()
                     onBack()

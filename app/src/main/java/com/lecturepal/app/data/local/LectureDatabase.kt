@@ -4,12 +4,10 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
-import com.lecturepal.app.data.local.dao.AppConfigDao
 import com.lecturepal.app.data.local.dao.AudioSliceDao
 import com.lecturepal.app.data.local.dao.CaptureImageDao
 import com.lecturepal.app.data.local.dao.LectureSessionDao
 import com.lecturepal.app.data.local.dao.SubtitleDao
-import com.lecturepal.app.data.local.entity.AppConfigEntity
 import com.lecturepal.app.data.local.entity.AudioSliceEntity
 import com.lecturepal.app.data.local.entity.CaptureImageEntity
 import com.lecturepal.app.data.local.entity.LectureSessionEntity
@@ -21,10 +19,9 @@ import com.lecturepal.app.data.local.entity.SubtitleEntity
         CaptureImageEntity::class,
         AudioSliceEntity::class,
         SubtitleEntity::class,
-        AppConfigEntity::class,
         com.lecturepal.app.data.local.entity.AiResultEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = true
 )
 abstract class LectureDatabase : RoomDatabase() {
@@ -33,7 +30,6 @@ abstract class LectureDatabase : RoomDatabase() {
     abstract fun captureImageDao(): CaptureImageDao
     abstract fun audioSliceDao(): AudioSliceDao
     abstract fun subtitleDao(): SubtitleDao
-    abstract fun appConfigDao(): AppConfigDao
     abstract fun aiResultDao(): com.lecturepal.app.data.local.dao.AiResultDao
 
     companion object {
@@ -238,6 +234,16 @@ abstract class LectureDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // v10 删除 app_config 表：它是从 HarmonyOS 迁移时代留下的死代码
+                // （`autoSaveAlbum` 等字段全仓零读取，key 早已搬到 EncryptedPrefsManager）。
+                // 删实体必然改变 Room identityHash —— 不配这条迁移，所有老库升级后
+                // 都会在 onOpen 完整性校验时抛 IllegalStateException（等于打不开）。
+                db.execSQL("DROP TABLE IF EXISTS app_config")
+            }
+        }
+
         // 迁移链必须与 Room 生成的 schema 逐列等价，否则 Room 在 onOpen 做完整性校验时会抛
         // IllegalStateException。规则（2026-12-15 真机迁移测试固化）：
         //   1. 可空性必须与实体一致：实体非空 → SQL 必须 NOT NULL DEFAULT（ALTER ADD COLUMN
@@ -247,6 +253,6 @@ abstract class LectureDatabase : RoomDatabase() {
         //      defaultValue 严格比对；Kotlin 构造默认值不进 schema，不算数。
         //   3. 升 version + 对照 app/schemas/ 新增的版本 JSON 人工核对 +
         //      跑 androidTest 的 LectureDatabaseMigrationTest。
-        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
     }
 }

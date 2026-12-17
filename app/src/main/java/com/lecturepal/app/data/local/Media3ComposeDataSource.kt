@@ -287,13 +287,6 @@ class Media3ComposeDataSource @Inject constructor(
                     }
                     android.util.Log.d(TAG, "Image $index: ${file.name}, duration: ${input.durationUs / 1000000.0}s")
                 }
-                is MediaInput.VideoClip -> {
-                    val file = File(input.uri.path ?: "")
-                    if (!file.exists()) {
-                        throw Exception("Video file not found at index $index: ${input.uri}")
-                    }
-                    android.util.Log.d(TAG, "VideoClip $index: ${file.name}")
-                }
             }
         }
 
@@ -364,14 +357,6 @@ class Media3ComposeDataSource @Inject constructor(
                         .build()
                     videoEditedItems.add(editedImageItem)
                     android.util.Log.d(TAG, "Added image: ${input.uri}, duration: ${input.durationUs / 1000000.0}s")
-                }
-                is MediaInput.VideoClip -> {
-                    val videoItem = MediaItem.fromUri(input.uri)
-                    val editedVideoItem = EditedMediaItem.Builder(videoItem)
-                        .setEffects(fitEffects)
-                        .build()
-                    videoEditedItems.add(editedVideoItem)
-                    android.util.Log.d(TAG, "Added video clip: ${input.uri}")
                 }
             }
         }

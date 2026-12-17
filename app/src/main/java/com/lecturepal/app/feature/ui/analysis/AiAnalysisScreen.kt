@@ -1,8 +1,13 @@
 package com.lecturepal.app.feature.ui.analysis
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,38 +17,34 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -62,8 +63,27 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.lecturepal.app.domain.ai.AiProviderType
 import com.lecturepal.app.feature.ui.analysis.AiAnalysisViewModel.UiState
+import com.lecturepal.app.feature.ui.components.EmptyState
+import com.lecturepal.app.feature.ui.components.IconBadge
+import com.lecturepal.app.feature.ui.components.LectureTopBar
+import com.lecturepal.app.feature.ui.components.PillTabRow
+import com.lecturepal.app.feature.ui.components.SectionLabel
+import com.lecturepal.app.feature.ui.components.SurfaceCard
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * AI 分析页。
+ *
+ * 2026-12-17 视觉精修（软著说明书截图用）：
+ * - TabRow 换成分段胶囊；四个 Tab 的排版各自做了信息设计：
+ *   总结用大行高正文卡、重点用编号徽标列表、关键词用流式标签云、问答用聊天气泡。
+ * - 「AI 服务」配置条从一张塞满下拉框和两个按钮的灰卡，改成
+ *   「厂商胶囊（点开菜单）+ 测试连接 + 重新分析」一行，视觉权重更低。
+ * - 所有空 / 加载 / 未配置 / 失败状态统一走 EmptyState，配色走语义色
+ *   （此前测试结果成功色是硬编码的 0xFF4CAF50）。
+ * 业务逻辑（加载、分析、重跑、测试连接、问答、API Key 配置）保持原样。
+ */
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AiAnalysisScreen(
     lectureId: String,
@@ -100,17 +120,18 @@ fun AiAnalysisScreen(
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                title = { Text("AI 分析") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Default.KeyboardArrowLeft, contentDescription = "返回")
-                    }
-                },
+            LectureTopBar(
+                title = "AI 分析",
+                onBack = onBack,
                 actions = {
                     IconButton(onClick = { viewModel.showApiKeyDialog() }) {
-                        Icon(Icons.Default.Settings, contentDescription = "API 配置")
+                        Icon(
+                            Icons.Default.Settings,
+                            contentDescription = "API 配置",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             )
@@ -123,71 +144,75 @@ fun AiAnalysisScreen(
         ) {
             when (val state = uiState) {
                 is UiState.Idle -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.height(64.dp), tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.height(16.dp))
-                            Text("AI 讲座分析", style = MaterialTheme.typography.headlineSmall)
-                            Spacer(Modifier.height(8.dp))
-                            Text("点击下方按钮开始分析", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Spacer(Modifier.height(24.dp))
-                            Button(onClick = { viewModel.startAnalysis(lectureId) }) {
-                                Text("开始分析")
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        EmptyState(
+                            icon = Icons.Default.AutoAwesome,
+                            title = "让 AI 帮你读懂这节课",
+                            description = "生成课堂总结、提取重点与关键词，\n还可以就讲座内容向 AI 提问",
+                            action = {
+                                Button(
+                                    onClick = { viewModel.startAnalysis(lectureId) },
+                                    shape = RoundedCornerShape(24.dp)
+                                ) {
+                                    Text("开始分析")
+                                }
                             }
-                        }
+                        )
                     }
                 }
+
                 is UiState.Loading -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            CircularProgressIndicator()
+                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.height(16.dp))
-                            Text("AI 分析中...")
+                            Text(
+                                "AI 正在阅读这场讲座…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
+
                 is UiState.NotConfigured -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(
-                                Icons.Default.Settings,
-                                contentDescription = null,
-                                modifier = Modifier.size(64.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(Modifier.height(16.dp))
-                            Text(
-                                "请先配置 AI 服务",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                "需要配置 LLM 厂商的 API Key 才能使用 AI 分析功能",
-                                fontSize = 14.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 32.dp)
-                            )
-                            Spacer(Modifier.height(16.dp))
-                            Button(onClick = { viewModel.showApiKeyDialog() }) {
-                                Text("去配置")
+                        EmptyState(
+                            icon = Icons.Default.Settings,
+                            title = "请先配置 AI 服务",
+                            description = "需要配置 LLM 厂商的 API Key 才能使用 AI 分析。\nKey 只保存在本机。",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            container = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            action = {
+                                Button(
+                                    onClick = { viewModel.showApiKeyDialog() },
+                                    shape = RoundedCornerShape(24.dp)
+                                ) {
+                                    Text("去配置")
+                                }
                             }
-                        }
+                        )
                     }
                 }
+
                 is UiState.NoData -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("暂无分析结果", style = MaterialTheme.typography.titleMedium)
-                            Spacer(Modifier.height(16.dp))
-                            Button(onClick = { viewModel.startAnalysis(lectureId) }) {
-                                Text("开始 AI 分析")
+                        EmptyState(
+                            icon = Icons.Default.AutoAwesome,
+                            title = "暂无分析结果",
+                            description = "分析完成后，这里会显示总结、重点、关键词与问答",
+                            action = {
+                                Button(
+                                    onClick = { viewModel.startAnalysis(lectureId) },
+                                    shape = RoundedCornerShape(24.dp)
+                                ) {
+                                    Text("开始 AI 分析")
+                                }
                             }
-                        }
+                        )
                     }
                 }
+
                 is UiState.Success -> {
                     AnalysisContent(
                         result = state.result,
@@ -204,15 +229,24 @@ fun AiAnalysisScreen(
                         onClearTestResult = { viewModel.clearTestResult() }
                     )
                 }
+
                 is UiState.Error -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("分析失败: ${state.message}", color = MaterialTheme.colorScheme.error)
-                            Spacer(Modifier.height(16.dp))
-                            OutlinedButton(onClick = { viewModel.startAnalysis(lectureId) }) {
-                                Text("重试")
+                        EmptyState(
+                            icon = Icons.Default.Close,
+                            title = "分析失败",
+                            description = state.message,
+                            tint = MaterialTheme.colorScheme.error,
+                            container = MaterialTheme.colorScheme.errorContainer,
+                            action = {
+                                OutlinedButton(
+                                    onClick = { viewModel.startAnalysis(lectureId) },
+                                    shape = RoundedCornerShape(24.dp)
+                                ) {
+                                    Text("重试")
+                                }
                             }
-                        }
+                        )
                     }
                 }
             }
@@ -238,7 +272,6 @@ private fun AnalysisContent(
     val tabs = listOf("总结", "重点", "关键词", "问答")
 
     Column(Modifier.fillMaxSize()) {
-        // Provider 选择器 + 重新分析
         ProviderReAnalyzeBar(
             currentProvider = providerType,
             testResult = testResult,
@@ -247,15 +280,15 @@ private fun AnalysisContent(
             onClearTestResult = onClearTestResult
         )
 
-        TabRow(selectedTabIndex = selectedTab) {
-            tabs.forEachIndexed { index, title ->
-                Tab(
-                    selected = selectedTab == index,
-                    onClick = { onTabSelected(index) },
-                    text = { Text(title) }
-                )
-            }
-        }
+        PillTabRow(
+            labels = tabs,
+            selectedIndex = selectedTab,
+            onSelect = onTabSelected,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+        )
+        Spacer(Modifier.height(12.dp))
 
         when (selectedTab) {
             0 -> SummaryTab(result.summary, onStartAnalysis)
@@ -266,7 +299,7 @@ private fun AnalysisContent(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** AI 服务配置条：厂商胶囊（可点开切换）+ 测试连接 + 重新分析。 */
 @Composable
 private fun ProviderReAnalyzeBar(
     currentProvider: AiProviderType,
@@ -277,99 +310,110 @@ private fun ProviderReAnalyzeBar(
 ) {
     var expanded by remember { mutableStateOf(false) }
     var selectedProvider by remember { mutableStateOf(currentProvider) }
-    var isTesting by remember { mutableStateOf(false) }
 
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    SurfaceCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 4.dp)
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("AI 服务", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                // Provider 下拉
-                ExposedDropdownMenuBox(
-                    expanded = expanded,
-                    onExpandedChange = { expanded = it }
-                ) {
-                    OutlinedTextField(
-                        value = selectedProvider.displayName,
-                        onValueChange = {},
-                        readOnly = true,
-                        modifier = Modifier.width(140.dp).menuAnchor(MenuAnchorType.PrimaryNotEditable),
-                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-                        singleLine = true
-                    )
-                    ExposedDropdownMenu(
-                        expanded = expanded,
-                        onDismissRequest = { expanded = false }
-                    ) {
-                        AiProviderType.implemented.forEach { provider ->
-                            DropdownMenuItem(
-                                text = {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(provider.displayName, fontSize = 13.sp)
-                                        Text(provider.description, fontSize = 10.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                IconBadge(
+                    icon = Icons.Default.AutoAwesome,
+                    size = 36.dp,
+                    container = MaterialTheme.colorScheme.primaryContainer,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    iconSize = 18.dp
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    SectionLabel("AI 服务")
+                    Box {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.padding(top = 4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .clickableNoIndication { expanded = true }
+                                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    selectedProvider.displayName,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("▾", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = expanded,
+                            onDismissRequest = { expanded = false },
+                            shape = RoundedCornerShape(16.dp),
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                        ) {
+                            AiProviderType.implemented.forEach { provider ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(provider.displayName, style = MaterialTheme.typography.titleSmall)
+                                            Text(
+                                                provider.description,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    trailingIcon = if (selectedProvider == provider) {
+                                        {
+                                            Icon(
+                                                Icons.Default.Check,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    } else null,
+                                    onClick = {
+                                        selectedProvider = provider
+                                        expanded = false
                                     }
-                                },
-                                onClick = {
-                                    selectedProvider = provider
-                                    expanded = false
-                                }
-                            )
+                                )
+                            }
                         }
                     }
                 }
-            }
-
-            Spacer(Modifier.height(8.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // 重新分析
+                TextButton(onClick = {
+                    onClearTestResult()
+                    onTestConnection(selectedProvider)
+                }) {
+                    Text("测试", style = MaterialTheme.typography.labelMedium)
+                }
                 Button(
                     onClick = {
                         onClearTestResult()
                         onReAnalyze(selectedProvider)
                     },
-                    modifier = Modifier.weight(1f),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    shape = RoundedCornerShape(50),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
                 ) {
-                    Text("重新分析", fontSize = 12.sp)
-                }
-                // 测试连接
-                OutlinedButton(
-                    onClick = {
-                        isTesting = true
-                        onTestConnection(selectedProvider)
-                    },
-                    modifier = Modifier.weight(1f),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                ) {
-                    Text("测试连接", fontSize = 12.sp)
+                    Text("重新分析", style = MaterialTheme.typography.labelMedium)
                 }
             }
 
-            // 测试结果
             if (testResult != null) {
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(8.dp))
                 Text(
-                    testResult,
-                    fontSize = 12.sp,
-                    color = if (testResult.contains("成功"))
-                        Color(0xFF4CAF50)
-                    else
-                        MaterialTheme.colorScheme.error
+                    text = testResult,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (testResult.contains("成功")) MaterialTheme.colorScheme.tertiary
+                    else MaterialTheme.colorScheme.error
                 )
             }
         }
@@ -380,32 +424,37 @@ private fun ProviderReAnalyzeBar(
 private fun SummaryTab(summary: String, onStartAnalysis: () -> Unit) {
     if (summary.isBlank()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("暂无摘要", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(16.dp))
-                Button(onClick = onStartAnalysis) {
-                    Text("生成摘要")
+            EmptyState(
+                icon = Icons.Default.AutoAwesome,
+                title = "暂无摘要",
+                description = "点击下方按钮生成课堂总结",
+                action = {
+                    Button(onClick = onStartAnalysis, shape = RoundedCornerShape(24.dp)) {
+                        Text("生成摘要")
+                    }
                 }
-            }
+            )
         }
     } else {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp)
+                .padding(horizontal = 20.dp)
         ) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-            ) {
-                Text(
-                    text = summary,
-                    modifier = Modifier.padding(16.dp),
-                    fontSize = 15.sp,
-                    lineHeight = 24.sp
-                )
+            SurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(20.dp)) {
+                    SectionLabel("课堂总结")
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = summary,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        lineHeight = 27.sp
+                    )
+                }
             }
+            Spacer(Modifier.height(24.dp))
         }
     }
 }
@@ -414,27 +463,44 @@ private fun SummaryTab(summary: String, onStartAnalysis: () -> Unit) {
 private fun KeyPointsTab(keyPoints: List<String>) {
     if (keyPoints.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("暂无重点提取", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            EmptyState(
+                icon = Icons.Default.AutoAwesome,
+                title = "暂无重点提取",
+                description = "分析完成后，这里会按重要程度列出课堂重点"
+            )
         }
     } else {
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(keyPoints) { point ->
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-                ) {
+            itemsIndexed(keyPoints) { index, point ->
+                SurfaceCard(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.padding(16.dp),
                         verticalAlignment = Alignment.Top
                     ) {
-                        Text("•", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        Spacer(Modifier.width(8.dp))
-                        Text(point, fontSize = 14.sp, lineHeight = 20.sp)
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = String.format("%02d", index + 1),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = point,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            lineHeight = 24.sp,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
             }
@@ -442,40 +508,49 @@ private fun KeyPointsTab(keyPoints: List<String>) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun KeywordsTab(keywords: List<String>) {
     if (keywords.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("暂无关键词", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            EmptyState(
+                icon = Icons.Default.AutoAwesome,
+                title = "暂无关键词",
+                description = "分析完成后，这里会显示这节课的核心术语"
+            )
         }
     } else {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(16.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
         ) {
-            // FlowRow-like layout using multiple rows
-            val chunks = keywords.chunked(3)
-            chunks.forEach { row ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    row.forEach { keyword ->
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
-                        ) {
-                            Text(
-                                text = keyword,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                fontSize = 13.sp
-                            )
+            SurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    SectionLabel("核心术语")
+                    Spacer(Modifier.height(12.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        keywords.forEach { keyword ->
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                            ) {
+                                Text(
+                                    text = keyword,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                                )
+                            }
                         }
                     }
                 }
-                Spacer(Modifier.height(8.dp))
             }
+            Spacer(Modifier.height(24.dp))
         }
     }
 }
@@ -488,72 +563,174 @@ private fun QATab(
 ) {
     var question by remember { mutableStateOf("") }
 
-    Column(
-        modifier = Modifier.fillMaxSize()
-    ) {
-        // 问答历史
+    Column(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             if (qaHistory.isEmpty()) {
                 item {
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Text("输入问题开始 AI 问答", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Box(Modifier.fillMaxWidth().padding(top = 40.dp), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            IconBadge(
+                                icon = Icons.Default.AutoAwesome,
+                                size = 56.dp,
+                                container = MaterialTheme.colorScheme.primaryContainer,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                iconSize = 26.dp
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            Text(
+                                "就这节课的内容提问",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "例如：这节课讲了哪些公式？",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
-            items(qaHistory) { qa ->
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text("问: ${qa.question}", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        Spacer(Modifier.height(4.dp))
-                        Text("答: ${qa.answer}", fontSize = 14.sp, lineHeight = 20.sp)
+            itemsIndexed(qaHistory) { _, qa ->
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // 用户问题：右对齐
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.fillMaxWidth(0.82f)
+                        ) {
+                            Text(
+                                text = qa.question,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                            )
+                        }
+                    }
+                    // AI 回答：左对齐
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        Surface(
+                            shape = RoundedCornerShape(topStart = 6.dp, topEnd = 20.dp, bottomEnd = 20.dp, bottomStart = 20.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.fillMaxWidth(0.9f)
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Default.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        "AI",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = qa.answer,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    lineHeight = 22.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (isLoadingQA) {
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "AI 正在思考…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
         }
 
-        // 输入框
+        // 输入栏
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            OutlinedTextField(
+            TextField(
                 value = question,
                 onValueChange = { question = it },
                 modifier = Modifier.weight(1f),
-                placeholder = { Text("输入问题...") },
+                placeholder = {
+                    Text(
+                        "输入你的问题",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
                 singleLine = true,
-                shape = RoundedCornerShape(24.dp)
+                shape = CircleShape,
+                textStyle = MaterialTheme.typography.bodyMedium,
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                    disabledIndicatorColor = Color.Transparent,
+                    cursorColor = MaterialTheme.colorScheme.primary
+                )
             )
-            Spacer(Modifier.width(8.dp))
-            Button(
+            Spacer(Modifier.width(10.dp))
+            FilledIconButton(
                 onClick = {
                     onAskQuestion(question)
                     question = ""
                 },
                 enabled = question.isNotBlank() && !isLoadingQA,
-                shape = RoundedCornerShape(24.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 if (isLoadingQA) {
-                    CircularProgressIndicator(modifier = Modifier.width(20.dp).height(20.dp), strokeWidth = 2.dp)
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                 } else {
-                    Icon(Icons.Default.Chat, contentDescription = "发送")
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "发送")
                 }
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private fun Modifier.clickableNoIndication(onClick: () -> Unit): Modifier =
+    this.then(
+        Modifier.clickable(
+            interactionSource = androidx.compose.foundation.interaction.MutableInteractionSource(),
+            indication = null,
+            onClick = onClick
+        )
+    )
+
 @Composable
 private fun ApiKeyDialog(
     currentProvider: AiProviderType,
@@ -565,63 +742,70 @@ private fun ApiKeyDialog(
     var apiKey by remember { mutableStateOf("") }
     var showKey by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
-    var isSaving by remember { mutableStateOf(false) }
     var saveResult by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = {
-            Text("配置 AI API Key", fontWeight = FontWeight.Bold)
-        },
+        shape = RoundedCornerShape(28.dp),
+        title = { Text("配置 AI API Key", style = MaterialTheme.typography.titleLarge) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // 厂商选择
-                ExposedDropdownMenuBox(
-                    expanded = expanded,
-                    onExpandedChange = { expanded = it }
-                ) {
-                    OutlinedTextField(
-                        value = selectedProvider.displayName,
-                        onValueChange = {},
-                        readOnly = true,
-                        modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable),
-                        label = { Text("LLM 厂商") },
-                        trailingIcon = {
-                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
+                Box {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .clickableNoIndication { expanded = true }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                SectionLabel("LLM 厂商")
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    selectedProvider.displayName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Text("▾", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                    )
-                    ExposedDropdownMenu(
+                    }
+                    DropdownMenu(
                         expanded = expanded,
-                        onDismissRequest = { expanded = false }
+                        onDismissRequest = { expanded = false },
+                        shape = RoundedCornerShape(16.dp),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                     ) {
                         AiProviderType.implemented.forEach { provider ->
                             DropdownMenuItem(
                                 text = {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Column {
-                                            Text(provider.displayName)
-                                            Text(
-                                                provider.description,
-                                                fontSize = 11.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        if (selectedProvider == provider) {
-                                            Icon(
-                                                Icons.Default.Check,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
+                                    Column {
+                                        Text(provider.displayName, style = MaterialTheme.typography.titleSmall)
+                                        Text(
+                                            provider.description,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                 },
+                                trailingIcon = if (selectedProvider == provider) {
+                                    {
+                                        Icon(
+                                            Icons.Default.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else null,
                                 onClick = {
                                     selectedProvider = provider
                                     expanded = false
@@ -641,6 +825,7 @@ private fun ApiKeyDialog(
                     label = { Text("${selectedProvider.displayName} API Key") },
                     placeholder = { Text("sk-...") },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     visualTransformation = if (showKey)
                         VisualTransformation.None
                     else
@@ -655,39 +840,30 @@ private fun ApiKeyDialog(
                 // 获取 API Key 链接
                 OutlinedButton(
                     onClick = { onOpenUrl(selectedProvider.apiKeyUrl) },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
                 ) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.OpenInNew,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text("获取 ${selectedProvider.displayName} API Key", fontSize = 13.sp)
+                    Text("获取 ${selectedProvider.displayName} API Key", style = MaterialTheme.typography.labelMedium)
                 }
 
                 // 保存结果
                 if (saveResult != null) {
                     Text(
                         saveResult!!,
-                        fontSize = 13.sp,
-                        color = if (saveResult!!.contains("成功"))
-                            MaterialTheme.colorScheme.primary
-                        else
-                            MaterialTheme.colorScheme.error
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.tertiary
                     )
                 }
 
                 // 保存按钮
                 Button(
                     onClick = {
-                        isSaving = true
                         onConfigure(selectedProvider, apiKey)
-                        isSaving = false
                         saveResult = "${selectedProvider.displayName} 配置完成"
                     },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !isSaving && apiKey.isNotBlank()
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    enabled = apiKey.isNotBlank(),
+                    shape = RoundedCornerShape(14.dp)
                 ) {
                     Text("保存配置")
                 }

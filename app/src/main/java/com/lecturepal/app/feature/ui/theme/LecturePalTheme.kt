@@ -4,6 +4,7 @@ import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -16,16 +17,25 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 
 /**
- * LecturePal 品牌色板
+ * LecturePal 品牌色板 —— 「学院笔记本」。
  *
  * 此前用的是 Material 默认紫 #6200EE + 青 #03DAC6 —— 即 Android Studio
  * “New Project”模板原样未动的配色，视觉上一眼“生成感 / 模板感”。
  * 改为“学院笔记本”取向：暖纸底 + 深墨蓝主色 + 暖陶土副色 + 鼠尾草绿点缀，
  * 像一本好用的笔记本，而不是一个初创 demo。
+ *
+ * 2026-12-17 视觉精修（软著说明书截图用）：
+ * - 补齐 M3 的 surfaceContainer 色阶。以前全用 surfaceVariant 一种灰，
+ *   卡片 / 输入框 / 胶囊挤在同一层级，整屏没有纵深；现在纸面由浅到深分五档，
+ *   列表用 surface、输入区用 containerLow、分段控件底用 containerHigh，
+ *   层次靠明度差而不是阴影堆出来（大厂 App 基本都不加投影）。
+ * - onSurface 从纯黑 #1A1C1E 改为暖近黑 #1C1B18，和暖纸底同色温，避免“黑字发蓝”。
+ * - 主色 / 副色 / 点缀色的色相不变（CLAUDE.md 的品牌约定），只微调容器色亮度。
  *
  * 主色 ink 不用纯蓝，略带灰度，避免“科技蓝”廉价感；
  * 副色 terracotta 给列表项 / FAB 一点人味温度；
@@ -34,15 +44,23 @@ import androidx.core.view.WindowCompat
 
 // ---- Light ----
 private val InkBlue = Color(0xFF2E5C8A)
-private val InkBlueContainer = Color(0xFFD6E4F5)
+private val InkBlueContainer = Color(0xFFDCE7F3)
 private val Terracotta = Color(0xFFB8704F)
-private val TerracottaContainer = Color(0xFFF4E4DA)
+private val TerracottaContainer = Color(0xFFF4E3D8)
 private val Sage = Color(0xFF5C7A52)
-private val SageContainer = Color(0xFFDCE8D2)
+private val SageContainer = Color(0xFFDFEAD6)
+
 private val PaperBg = Color(0xFFFAF7F2)
 private val WarmSurface = Color(0xFFFFFDFA)
-private val WarmSurfaceVariant = Color(0xFFEDE7DE)
-private val WarmOutline = Color(0xFF9A938A)
+private val WarmSurfaceLowest = Color(0xFFFFFFFF)
+private val WarmSurfaceLow = Color(0xFFF7F2EA)
+private val WarmSurfaceContainer = Color(0xFFF1EBE2)
+private val WarmSurfaceHigh = Color(0xFFEAE3D8)
+private val WarmSurfaceHighest = Color(0xFFE3DBD0)
+private val WarmOnSurface = Color(0xFF1C1B18)
+private val WarmOnSurfaceVariant = Color(0xFF57514A)
+private val WarmOutline = Color(0xFF8C857C)
+private val WarmOutlineVariant = Color(0xFFE2DAD0)
 
 // ---- Dark（深色不是简单反相：主色提亮、容器色加深，保持暖调不偏冷） ----
 private val InkBlueDark = Color(0xFF9EC5F2)
@@ -51,43 +69,63 @@ private val TerracottaDark = Color(0xFFD8A584)
 private val TerracottaContainerDark = Color(0xFF5A3B2A)
 private val SageDark = Color(0xFFA4C298)
 private val SageContainerDark = Color(0xFF3A4A33)
-private val DarkBg = Color(0xFF16181A)
-private val DarkSurface = Color(0xFF1E2124)
-private val DarkSurfaceVariant = Color(0xFF43474C)
+
+private val DarkBg = Color(0xFF141517)
+private val DarkSurface = Color(0xFF1B1D1F)
+private val DarkSurfaceLowest = Color(0xFF0F1011)
+private val DarkSurfaceLow = Color(0xFF1F2124)
+private val DarkSurfaceContainer = Color(0xFF24262A)
+private val DarkSurfaceHigh = Color(0xFF2B2E32)
+private val DarkSurfaceHighest = Color(0xFF33363A)
+private val DarkOnSurface = Color(0xFFE8E4DD)
+private val DarkOnSurfaceVariant = Color(0xFFC9C2B8)
 private val DarkOutline = Color(0xFF8E8A82)
+private val DarkOutlineVariant = Color(0xFF3C3F43)
 
 private val DarkColorScheme = darkColorScheme(
     primary = InkBlueDark,
     onPrimary = Color(0xFF0A2540),
     primaryContainer = InkBlueContainerDark,
-    onPrimaryContainer = Color(0xFFD6E4F5),
+    onPrimaryContainer = Color(0xFFDCE7F3),
     secondary = TerracottaDark,
     onSecondary = Color(0xFF3A2418),
     secondaryContainer = TerracottaContainerDark,
-    onSecondaryContainer = Color(0xFFF4E4DA),
+    onSecondaryContainer = Color(0xFFF4E3D8),
     tertiary = SageDark,
     onTertiary = Color(0xFF1A2A14),
     tertiaryContainer = SageContainerDark,
-    onTertiaryContainer = Color(0xFFDCE8D2),
+    onTertiaryContainer = Color(0xFFDFEAD6),
     background = DarkBg,
-    onBackground = Color(0xFFE4E2DC),
+    onBackground = DarkOnSurface,
     surface = DarkSurface,
-    onSurface = Color(0xFFE4E2DC),
-    surfaceVariant = DarkSurfaceVariant,
-    onSurfaceVariant = Color(0xFFCFC6BA),
+    onSurface = DarkOnSurface,
+    surfaceVariant = DarkSurfaceHigh,
+    onSurfaceVariant = DarkOnSurfaceVariant,
+    surfaceTint = InkBlueDark,
+    surfaceDim = DarkBg,
+    surfaceBright = DarkSurfaceHigh,
+    surfaceContainerLowest = DarkSurfaceLowest,
+    surfaceContainerLow = DarkSurfaceLow,
+    surfaceContainer = DarkSurfaceContainer,
+    surfaceContainerHigh = DarkSurfaceHigh,
+    surfaceContainerHighest = DarkSurfaceHighest,
+    inverseSurface = Color(0xFFE8E4DD),
+    inverseOnSurface = Color(0xFF2B2E31),
+    inversePrimary = InkBlue,
     outline = DarkOutline,
-    outlineVariant = Color(0xFF43474C),
+    outlineVariant = DarkOutlineVariant,
     error = Color(0xFFF2B8B5),
     onError = Color(0xFF601410),
     errorContainer = Color(0xFF8C1D18),
     onErrorContainer = Color(0xFFF9DEDC),
+    scrim = Color(0xFF000000),
 )
 
 private val LightColorScheme = lightColorScheme(
     primary = InkBlue,
     onPrimary = Color.White,
     primaryContainer = InkBlueContainer,
-    onPrimaryContainer = Color(0xFF102A45),
+    onPrimaryContainer = Color(0xFF0E2A45),
     secondary = Terracotta,
     onSecondary = Color.White,
     secondaryContainer = TerracottaContainer,
@@ -97,72 +135,133 @@ private val LightColorScheme = lightColorScheme(
     tertiaryContainer = SageContainer,
     onTertiaryContainer = Color(0xFF1A2A14),
     background = PaperBg,
-    onBackground = Color(0xFF1A1C1E),
+    onBackground = WarmOnSurface,
     surface = WarmSurface,
-    onSurface = Color(0xFF1A1C1E),
-    surfaceVariant = WarmSurfaceVariant,
-    onSurfaceVariant = Color(0xFF4B4640),
+    onSurface = WarmOnSurface,
+    surfaceVariant = WarmSurfaceHigh,
+    onSurfaceVariant = WarmOnSurfaceVariant,
+    surfaceTint = InkBlue,
+    surfaceDim = WarmSurfaceHigh,
+    surfaceBright = WarmSurfaceLowest,
+    surfaceContainerLowest = WarmSurfaceLowest,
+    surfaceContainerLow = WarmSurfaceLow,
+    surfaceContainer = WarmSurfaceContainer,
+    surfaceContainerHigh = WarmSurfaceHigh,
+    surfaceContainerHighest = WarmSurfaceHighest,
+    inverseSurface = Color(0xFF2F2E2B),
+    inverseOnSurface = Color(0xFFF4F0E9),
+    inversePrimary = InkBlueDark,
     outline = WarmOutline,
-    outlineVariant = Color(0xFFE0D8CD),
+    outlineVariant = WarmOutlineVariant,
     error = Color(0xFFB3261E),
     onError = Color.White,
     errorContainer = Color(0xFFF9DEDC),
     onErrorContainer = Color(0xFF410E0B),
+    scrim = Color(0xFF000000),
 )
 
 /**
  * 字体微调：系统默认字体族（不引入额外字体资产，避免增包体），
  * 但把标题加重、正文行高放宽、label 加字间距——这一点点调整就能把
  * “模板感”拉低，读起来更像有人排过版。
+ *
+ * 2026-12-17：补齐 display / headline / titleSmall / bodySmall / labelMedium，
+ * 让页面能用“大标题 → 分区小标题 → 正文 → 辅助说明”四级落差建立层级。
+ * 大字号统一收紧字距（-0.5sp 左右），小字号统一放宽（+0.4~0.8sp），
+ * 这是编辑部排版的常规做法，也是大厂 App 和模板 App 最明显的观感差。
  */
 private val AppTypography = Typography(
+    displaySmall = TextStyle(
+        fontWeight = FontWeight.Bold,
+        fontSize = 34.sp,
+        lineHeight = 42.sp,
+        letterSpacing = (-0.6).sp,
+    ),
+    headlineLarge = TextStyle(
+        fontWeight = FontWeight.Bold,
+        fontSize = 30.sp,
+        lineHeight = 38.sp,
+        letterSpacing = (-0.5).sp,
+    ),
     headlineMedium = TextStyle(
         fontWeight = FontWeight.SemiBold,
-        fontSize = 28.sp,
-        lineHeight = 36.sp,
-        letterSpacing = (-0.25).sp,
+        fontSize = 26.sp,
+        lineHeight = 34.sp,
+        letterSpacing = (-0.4).sp,
     ),
     headlineSmall = TextStyle(
         fontWeight = FontWeight.SemiBold,
         fontSize = 22.sp,
-        lineHeight = 28.sp,
+        lineHeight = 29.sp,
+        letterSpacing = (-0.3).sp,
     ),
     titleLarge = TextStyle(
         fontWeight = FontWeight.SemiBold,
         fontSize = 20.sp,
-        lineHeight = 26.sp,
-        letterSpacing = (-0.1).sp,
+        lineHeight = 27.sp,
+        letterSpacing = (-0.2).sp,
     ),
     titleMedium = TextStyle(
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 17.sp,
+        lineHeight = 24.sp,
+        letterSpacing = (-0.1).sp,
+    ),
+    titleSmall = TextStyle(
         fontWeight = FontWeight.Medium,
-        fontSize = 16.sp,
-        lineHeight = 22.sp,
-        letterSpacing = 0.1.sp,
+        fontSize = 15.sp,
+        lineHeight = 21.sp,
+        letterSpacing = 0.sp,
     ),
     bodyLarge = TextStyle(
         fontWeight = FontWeight.Normal,
         fontSize = 16.sp,
-        lineHeight = 24.sp,
-        letterSpacing = 0.25.sp,
+        lineHeight = 26.sp,
+        letterSpacing = 0.2.sp,
     ),
     bodyMedium = TextStyle(
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
-        lineHeight = 20.sp,
+        lineHeight = 22.sp,
         letterSpacing = 0.2.sp,
+    ),
+    bodySmall = TextStyle(
+        fontWeight = FontWeight.Normal,
+        fontSize = 12.sp,
+        lineHeight = 18.sp,
+        letterSpacing = 0.3.sp,
     ),
     labelLarge = TextStyle(
         fontWeight = FontWeight.Medium,
         fontSize = 14.sp,
         lineHeight = 20.sp,
-        letterSpacing = 0.4.sp,
+        letterSpacing = 0.3.sp,
+    ),
+    labelMedium = TextStyle(
+        fontWeight = FontWeight.Medium,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        letterSpacing = 0.5.sp,
     ),
     labelSmall = TextStyle(
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.5.sp,
+        lineHeight = 15.sp,
+        letterSpacing = 0.7.sp,
     ),
+)
+
+/**
+ * 形状：整体比 M3 默认更大一档。
+ * 卡片 20dp、输入框 14dp、胶囊 50%、对话框 28dp——
+ * 大圆角 + 细描边是 2026 年主流 App（Notion / Linear / Things）的通用观感。
+ */
+private val AppShapes = Shapes(
+    extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(6.dp),
+    small = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+    medium = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+    large = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+    extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
 )
 
 @Composable
@@ -190,6 +289,7 @@ fun LecturePalTheme(
             // 旧调用 window.statusBarColor = ... 在 targetSdk 35 下会产生废弃警告。
             WindowCompat.getInsetsController(window, view).apply {
                 isAppearanceLightStatusBars = !darkTheme
+                isAppearanceLightNavigationBars = !darkTheme
             }
         }
     }
@@ -197,6 +297,7 @@ fun LecturePalTheme(
     MaterialTheme(
         colorScheme = colorScheme,
         typography = AppTypography,
+        shapes = AppShapes,
         content = content
     )
 }

@@ -11,9 +11,6 @@ interface AudioSliceDao {
     @Query("SELECT * FROM audio_slices WHERE lectureId = :lectureId ORDER BY startTimeUs")
     suspend fun getSlicesByLectureId(lectureId: String): List<AudioSliceEntity>
 
-    @Query("SELECT * FROM audio_slices WHERE sliceId = :id")
-    suspend fun getSliceById(id: String): AudioSliceEntity?
-
     @Upsert
     suspend fun upsertSlice(slice: AudioSliceEntity)
 
@@ -25,16 +22,4 @@ interface AudioSliceDao {
 
     @Query("DELETE FROM audio_slices WHERE lectureId = :lectureId")
     suspend fun deleteSlicesByLectureId(lectureId: String)
-
-    @Query("UPDATE audio_slices SET isProcessed = :processed WHERE sliceId = :id")
-    suspend fun updateProcessedStatus(id: String, processed: Boolean)
-
-    @Query("UPDATE audio_slices SET isProcessed = :processed WHERE lectureId = :lectureId")
-    suspend fun updateAllProcessedStatus(lectureId: String, processed: Boolean)
-
-    @Query("SELECT COUNT(*) FROM audio_slices WHERE lectureId = :lectureId")
-    suspend fun countSlicesByLectureId(lectureId: String): Int
-
-    @Query("SELECT * FROM audio_slices WHERE lectureId = :lectureId AND isProcessed = 0 ORDER BY startTimeUs")
-    suspend fun getUnprocessedSlicesByLectureId(lectureId: String): List<AudioSliceEntity>
 }

@@ -22,10 +22,6 @@ class CaptureImageRepoImpl @Inject constructor(
         database.captureImageDao().upsertImage(image.toEntity())
     }
 
-    override suspend fun deleteImage(id: String) {
-        database.captureImageDao().deleteImageById(id)
-    }
-
     override suspend fun deleteImagesByLectureId(lectureId: String) {
         database.captureImageDao().deleteImagesByLectureId(lectureId)
     }
@@ -48,6 +44,11 @@ class CaptureImageRepoImpl @Inject constructor(
 
     override suspend fun countImagesByLectureId(lectureId: String): Int {
         return database.captureImageDao().countImagesByLectureId(lectureId)
+    }
+
+    override suspend fun getFirstImagePaths(): Map<String, String> {
+        return database.captureImageDao().getFirstImagePaths()
+            .associate { it.lectureId to it.path }
     }
 
     private fun CaptureImageEntity.toDomain(): CaptureImage {

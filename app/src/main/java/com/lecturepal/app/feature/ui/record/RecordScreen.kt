@@ -1,7 +1,12 @@
 package com.lecturepal.app.feature.ui.record
 
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.camera.view.PreviewView
-import com.lecturepal.app.MainActivity
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -9,12 +14,14 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,13 +32,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Camera
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.Button
-import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -46,6 +57,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -55,17 +67,32 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.lecturepal.app.MainActivity
+import com.lecturepal.app.feature.ui.components.ChipTone
+import com.lecturepal.app.feature.ui.components.EmptyState
+import com.lecturepal.app.feature.ui.components.IconBadge
+import com.lecturepal.app.feature.ui.components.LectureTopBar
+import com.lecturepal.app.feature.ui.components.SettingRow
+import com.lecturepal.app.feature.ui.components.StatTile
+import com.lecturepal.app.feature.ui.components.StatusChip
+import com.lecturepal.app.feature.ui.components.SurfaceCard
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import android.Manifest
-import android.content.Intent
-import android.net.Uri
-import android.os.Build
-import android.provider.Settings
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * 录制页。
+ *
+ * 2026-12-17 视觉精修（软著说明书截图用）：
+ * - 空闲态从「圆环 + 两行字 + 按钮」升级为功能预告卡：三个能力各一行图标 + 标题 + 说明，
+ *   让第一次打开的用户在点录制前就知道这个 App 会做录音、抓拍和悬浮控制。
+ * - 录制态把相机预览收进 28dp 圆角卡片，计时 / 抓拍计数 / 抓拍键 / 结束键重排为
+ *   一条完整的相机式控制区；结束按钮在悬浮按钮可用时收起（保留原有 fallback 逻辑）。
+ * - 完成态用成功徽标 + 两个统计块 + 处理进度卡，替代原来居中堆文字。
+ *
+ * ⚠️ 相机绑定、悬浮窗 fallback、音量键回调、BackHandler 停止录制这些行为逻辑
+ * 一律保持原样，本次只动视觉层。
+ */
+
 @Composable
 fun RecordScreen(
     onBack: () -> Unit,
@@ -100,10 +127,6 @@ fun RecordScreen(
     BackHandler(enabled = uiState.value is RecordViewModel.UiState.Recording) {
         viewModel.stopRecording()
     }
-
-    // 页面退出时释放相机
-    // 录制会话的释放由 RecordViewModel.onCleared() → lectureSessionManager.release()
-    // 统一负责，这里不再重复（release() 是幂等的）。
 
     // 音量键拍照。必须用 DisposableEffect 并在 onDispose 里复位回调——
     // 🔴 原先用 LaunchedEffect 设置后从不重置，Activity 会一直持有指向已销毁
@@ -169,17 +192,25 @@ fun RecordScreen(
         requestRecordingPermissions()
     }
 
+    val state = uiState.value
+
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            CenterAlignedTopAppBar(
-                title = { Text("录制讲座") }
+            LectureTopBar(
+                title = "录制讲座",
+                onBack = {
+                    // 录制中从顶栏返回 = 停止录制（与系统返回键同一语义），
+                    // 否则会绕过 BackHandler 直接弹出路由，留下幽灵会话。
+                    if (state is RecordViewModel.UiState.Recording) viewModel.stopRecording()
+                    else onBack()
+                }
             )
         }
     ) { padding ->
-        Box(modifier = Modifier.fillMaxSize()) {
-            when (uiState.value) {
+        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+            when (state) {
                 RecordViewModel.UiState.Idle -> {
-                    // 空闲状态：hero 引导 —— 大圆环开始按钮 + 说明
                     RecordIdleHero(
                         onStart = {
                             if (!overlayGranted) {
@@ -193,15 +224,14 @@ fun RecordScreen(
                             } else {
                                 requestRecordingPermissions()
                             }
-                        },
-                        modifier = Modifier.padding(padding)
+                        }
                     )
                 }
 
                 // Preparing 和 Recording 共享同一个 CameraPreview 实例
                 RecordViewModel.UiState.Preparing,
                 RecordViewModel.UiState.Recording -> {
-                    Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+                    Column(modifier = Modifier.fillMaxSize()) {
                         // 🔴 取景框必须和预览同尺寸，所以先把预览包进一层同样大小的
                         // Box，引导框再盖在它上面。
                         // 为什么要引导框：用户手持拍笔记本屏幕时最常见的失误是
@@ -210,14 +240,19 @@ fun RecordScreen(
                         // 矫正不了（见 PerspectiveCorrector 里 PAD 的注释）。
                         // 与其在算法里猜出画的边，不如先把画面拍全。
                         Box(
-                            modifier = if (uiState.value is RecordViewModel.UiState.Recording) {
-                                Modifier.fillMaxWidth().height(280.dp)
-                            } else {
-                                Modifier.fillMaxSize()
-                            }
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                                .clip(RoundedCornerShape(28.dp))
+                                .then(
+                                    if (state is RecordViewModel.UiState.Recording) {
+                                        Modifier.height(300.dp)
+                                    } else {
+                                        Modifier.weight(1f)
+                                    }
+                                )
+                                .background(Color.Black)
                         ) {
-                            // CameraPreview 始终显示实时画面
-                            // 使用 remember 确保 PreviewView 只创建一次，跨状态变化保持
                             AndroidView(
                                 factory = { ctx ->
                                     val existing = previewViewRef[0]
@@ -225,7 +260,6 @@ fun RecordScreen(
                                         implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                                         scaleType = PreviewView.ScaleType.FILL_CENTER
                                         previewViewRef[0] = this
-                                        android.util.Log.d("RecordScreen", "PREVIEW_VIEW_CREATED surfaceProvider=${surfaceProvider}")
                                     }
                                     // 🔴 每次 factory 重走都要通知 ViewModel，不能只在「新建
                                     // PreviewView」时调：从 Completed 点「新建录制」回到 Idle 后
@@ -252,28 +286,49 @@ fun RecordScreen(
                                 modifier = Modifier.fillMaxSize()
                             )
                             FramingGuide(modifier = Modifier.fillMaxSize())
+
+                            if (state is RecordViewModel.UiState.Recording) {
+                                // 预览卡左上角的实时状态：呼吸红点 + 已拍张数
+                                Row(
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(12.dp)
+                                        .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    LiveRecDot()
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "REC · 已拍 ${imageCount.value} 张",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+
+                            if (state is RecordViewModel.UiState.Preparing) {
+                                // 准备中：盖在预览上的半透明遮罩 + 加载提示
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Color.Black.copy(alpha = 0.35f)),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    CircularProgressIndicator(color = Color.White)
+                                    Spacer(Modifier.height(16.dp))
+                                    Text(
+                                        text = "准备相机中...",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color.White
+                                    )
+                                }
+                            }
                         }
 
-                        // 状态覆盖层
-                        if (uiState.value is RecordViewModel.UiState.Preparing) {
-                            // 准备中：半透明遮罩 + 加载提示
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(Color.Black.copy(alpha = 0.35f)),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
-                            ) {
-                                CircularProgressIndicator(color = Color.White)
-                                Spacer(modifier = Modifier.height(16.dp))
-                                Text(
-                                    text = "准备相机中...",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = Color.White
-                                )
-                            }
-                        } else {
-                            // Recording：底部控制面板
+                        // 录制中：预览下方的控制区
+                        if (state is RecordViewModel.UiState.Recording) {
                             RecordingControlPanel(
                                 durationFlow = viewModel.recordedDuration,
                                 imageCount = imageCount.value,
@@ -288,121 +343,73 @@ fun RecordScreen(
                 }
 
                 is RecordViewModel.UiState.Completed -> {
-                    val session = (uiState.value as RecordViewModel.UiState.Completed).session
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(padding),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        // 显示 Worker 处理进度（如果还在处理中）
-                        if (processingProgress.value < 100) {
-                            CircularProgressIndicator(
-                                progress = { processingProgress.value / 100f },
-                                modifier = Modifier.size(80.dp)
-                            )
-                            Spacer(modifier = Modifier.height(24.dp))
-                            Text(
-                                text = processingStage.value.ifEmpty { "正在生成讲座资料..." },
-                                fontSize = 18.sp,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                        } else {
-                            Text("录制完成", fontSize = 20.sp)
-                        }
-                        // Completed 后时长不再变化，一次性读取即可，不订阅
-                        Text("时长: ${formatDuration(viewModel.recordedDuration.value)}", fontSize = 16.sp)
-                        Text("图片: ${imageCount.value}张", fontSize = 16.sp)
-                        Spacer(modifier = Modifier.height(16.dp))
-                        // 允许立即开始新录制
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            // 用标准 Button 而非 FAB——FAB 是圆形单图标容器，塞文字语义不对、
-                            // 宽度无约束，视觉上像补丁；这里和 Home 页按钮风格统一。
-                            Button(
-                                onClick = onRecordingComplete,
-                                shape = RoundedCornerShape(24.dp),
-                                modifier = Modifier.width(120.dp)
-                            ) {
-                                Text("确定")
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    viewModel.resetToIdle()
-                                },
-                                shape = RoundedCornerShape(24.dp),
-                                modifier = Modifier.width(120.dp)
-                            ) {
-                                Text("新建录制")
-                            }
-                        }
-                    }
+                    val session = (state as RecordViewModel.UiState.Completed).session
+                    RecordCompleted(
+                        durationMs = session.durationMs,
+                        imageCount = imageCount.value,
+                        processingProgress = processingProgress.value,
+                        processingStage = processingStage.value,
+                        onConfirm = onRecordingComplete,
+                        onNewRecording = { viewModel.resetToIdle() }
+                    )
                 }
 
                 is RecordViewModel.UiState.Failed -> {
                     Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(padding),
+                        modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text(
-                            (uiState.value as RecordViewModel.UiState.Failed).message,
-                            fontSize = 18.sp,
-                            color = MaterialTheme.colorScheme.error
+                        EmptyState(
+                            icon = Icons.Default.Camera,
+                            title = "录制没有开始成功",
+                            description = (state as RecordViewModel.UiState.Failed).message,
+                            tint = MaterialTheme.colorScheme.error,
+                            container = MaterialTheme.colorScheme.errorContainer,
+                            action = {
+                                OutlinedButton(
+                                    onClick = onBack,
+                                    shape = RoundedCornerShape(24.dp),
+                                    modifier = Modifier.width(140.dp)
+                                ) {
+                                    Text("返回")
+                                }
+                            }
                         )
-                        OutlinedButton(
-                            onClick = onBack,
-                            shape = RoundedCornerShape(24.dp),
-                            modifier = Modifier.width(120.dp)
-                        ) {
-                            Text("返回")
-                        }
                     }
                 }
 
                 RecordViewModel.UiState.PermissionDenied -> {
                     Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(padding),
+                        modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text(
-                            "需要麦克风和相机权限",
-                            fontSize = 18.sp,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                        Text(
-                            "请在设置中授予权限后重试",
-                            fontSize = 14.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(0.7f),
-                            modifier = Modifier.padding(top = 8.dp)
-                        )
-                        Column(
-                            modifier = Modifier.padding(top = 24.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            Button(
-                                onClick = requestRecordingPermissions,
-                                shape = RoundedCornerShape(24.dp),
-                                modifier = Modifier.width(160.dp)
-                            ) {
-                                Text("重试")
+                        EmptyState(
+                            icon = Icons.Default.Mic,
+                            title = "需要麦克风和相机权限",
+                            description = "录音需要麦克风，自动抓拍 PPT 需要相机。\n请在设置中授予权限后重试。",
+                            tint = MaterialTheme.colorScheme.error,
+                            container = MaterialTheme.colorScheme.errorContainer,
+                            action = {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Button(
+                                        onClick = requestRecordingPermissions,
+                                        shape = RoundedCornerShape(24.dp),
+                                        modifier = Modifier.width(160.dp)
+                                    ) {
+                                        Text("重新授权")
+                                    }
+                                    OutlinedButton(
+                                        onClick = onBack,
+                                        shape = RoundedCornerShape(24.dp),
+                                        modifier = Modifier.width(160.dp)
+                                    ) {
+                                        Text("返回")
+                                    }
+                                }
                             }
-                            OutlinedButton(
-                                onClick = onBack,
-                                shape = RoundedCornerShape(24.dp),
-                                modifier = Modifier.width(160.dp)
-                            ) {
-                                Text("返回")
-                            }
-                        }
+                        )
                     }
                 }
             }
@@ -410,80 +417,117 @@ fun RecordScreen(
     }
 }
 
-/** 空闲 hero：外圈呼吸圆环 + 内实心圆 + 相机图标，下方标题与引导。 */
+/**
+ * 空闲态：呼吸圆环 + 大标题 + 三张能力卡。
+ * 这三行不是装饰——它们分别对应录制时真正会发生的三件事（离线转写、定时抓拍、
+ * 悬浮控制），第一次用的人不用先去设置页猜功能。
+ */
 @Composable
-private fun RecordIdleHero(
-    onStart: () -> Unit,
-    modifier: Modifier = Modifier
-) {
+private fun RecordIdleHero(onStart: () -> Unit) {
     val transition = rememberInfiniteTransition(label = "idlePulse")
     val ringAlpha by transition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.6f,
+        initialValue = 0.2f,
+        targetValue = 0.55f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1400),
+            animation = tween(1600),
             repeatMode = RepeatMode.Reverse
         ),
         label = "ringAlpha"
     )
 
     Column(
-        modifier = modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(contentAlignment = Alignment.Center) {
-            // 呼吸圆环
             Box(
                 modifier = Modifier
-                    .size(152.dp)
+                    .size(168.dp)
                     .border(
-                        width = 3.dp,
+                        width = 2.dp,
                         color = MaterialTheme.colorScheme.secondary.copy(alpha = ringAlpha),
                         shape = CircleShape
                     )
             )
             Box(
                 modifier = Modifier
-                    .size(112.dp)
-                    .background(MaterialTheme.colorScheme.secondaryContainer, CircleShape)
-                    .clickable(onClick = onStart),
+                    .size(124.dp)
+                    .background(MaterialTheme.colorScheme.secondaryContainer, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    Icons.Default.Camera,
-                    contentDescription = "开始录制",
-                    modifier = Modifier.size(44.dp),
+                    Icons.Default.Mic,
+                    contentDescription = null,
+                    modifier = Modifier.size(46.dp),
                     tint = MaterialTheme.colorScheme.onSecondaryContainer
                 )
             }
         }
-        Spacer(modifier = Modifier.height(32.dp))
+
+        Spacer(Modifier.height(28.dp))
         Text(
-            "点击开始录制",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.SemiBold
+            "开始一节新的讲座",
+            style = MaterialTheme.typography.headlineMedium,
+            color = MaterialTheme.colorScheme.onBackground,
+            textAlign = TextAlign.Center
         )
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
         Text(
-            "录音 + 自动抓拍 PPT，支持悬浮窗停止\n录制结束后离线生成字幕与摘要",
+            "录音、抓拍 PPT、生成字幕与摘要，一次完成",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            lineHeight = 22.sp
+            textAlign = TextAlign.Center
         )
-        Spacer(modifier = Modifier.height(28.dp))
+
+        Spacer(Modifier.height(28.dp))
+        SurfaceCard(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                SettingRow(
+                    icon = Icons.Default.Mic,
+                    title = "录音转写",
+                    subtitle = "离线语音识别，自动生成字幕与摘要",
+                    container = MaterialTheme.colorScheme.secondaryContainer,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+                SettingRow(
+                    icon = Icons.Default.Slideshow,
+                    title = "自动抓拍 PPT",
+                    subtitle = "定时拍照并矫正透视，导出带字幕的成片",
+                    container = MaterialTheme.colorScheme.primaryContainer,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                SettingRow(
+                    icon = Icons.Default.Widgets,
+                    title = "悬浮控制",
+                    subtitle = "切到其他应用时，也能用悬浮按钮结束录制",
+                    container = MaterialTheme.colorScheme.tertiaryContainer,
+                    tint = MaterialTheme.colorScheme.onTertiaryContainer
+                )
+            }
+        }
+
+        Spacer(Modifier.height(28.dp))
         Button(
             onClick = onStart,
-            shape = RoundedCornerShape(24.dp)
+            modifier = Modifier.fillMaxWidth().height(56.dp),
+            shape = RoundedCornerShape(18.dp)
         ) {
-            Text("开始录制", style = MaterialTheme.typography.labelLarge)
+            Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(
+                "开始录制",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold
+            )
         }
     }
 }
 
 /**
- * 取景引导框：一个 16:9 的虚线感边框 + 一行提示，告诉用户「屏幕要整个落在框里」。
+ * 取景引导框：一个 16:9 的边框 + 一行提示，告诉用户「屏幕要整个落在框里」。
  *
  * 抓拍流本身就是 16:9，所以框的比例和最终产物一致——用户把屏幕对齐这个框，
  * 拍出来的每一张也就刚好是屏幕的构图，透视矫正才有四边形可找。
@@ -500,22 +544,22 @@ private fun FramingGuide(modifier: Modifier = Modifier) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp)
+                    .padding(horizontal = 18.dp)
                     .aspectRatio(16f / 9f)
                     .border(
-                        width = 2.dp,
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
-                        shape = RoundedCornerShape(12.dp)
+                        width = 1.5.dp,
+                        color = Color.White.copy(alpha = 0.85f),
+                        shape = RoundedCornerShape(10.dp)
                     )
             )
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(Modifier.height(10.dp))
             Surface(
                 color = Color.Black.copy(alpha = 0.45f),
-                shape = RoundedCornerShape(50)
+                shape = CircleShape
             ) {
                 Text(
                     text = "把屏幕放进取景框内 · 四边别出框",
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelSmall,
                     color = Color.White,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )
@@ -524,7 +568,12 @@ private fun FramingGuide(modifier: Modifier = Modifier) {
     }
 }
 
-/** 录制中底部控制面板：计时胶囊（含呼吸红点）+ 抓拍计数胶囊 + 抓拍/停止按钮。 */
+/**
+ * 录制中控制区：计时 / 状态 / 抓拍 / 结束。
+ *
+ * 计时订阅下沉并量化到秒：源每 100ms 更新，显示精度只有秒，
+ * map 到秒级 + distinctUntilChanged，重组从 10Hz 降到 1Hz 且仅限本面板。
+ */
 @Composable
 private fun RecordingControlPanel(
     durationFlow: kotlinx.coroutines.flow.StateFlow<Long>,
@@ -535,99 +584,215 @@ private fun RecordingControlPanel(
     onCapture: () -> Unit,
     onStop: () -> Unit
 ) {
-    // 订阅下沉 + 量化：源每 100ms 更新，显示精度只有秒，
-    // map 到秒级 + distinctUntilChanged，重组从 10Hz 降到 1Hz 且仅限本面板。
     val durationSec by remember(durationFlow) {
         durationFlow.map { it / 1000 }.distinctUntilChanged()
     }.collectAsState(initial = 0L)
+
     Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.Bottom,
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 24.dp, vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(20.dp),
-            modifier = Modifier.padding(bottom = 40.dp)
+        // 计时 + 抓拍状态
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // 计时胶囊：呼吸红点 + 计时
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                border = androidx.compose.foundation.BorderStroke(
-                    1.dp,
-                    MaterialTheme.colorScheme.outlineVariant
-                )
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp)
-                ) {
-                    LiveRecDot()
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        formatDuration(durationSec * 1000),
-                        fontSize = 32.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
-
-            // 抓拍计数 / 状态胶囊
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = if (lastCaptureFailed) MaterialTheme.colorScheme.errorContainer
-                        else MaterialTheme.colorScheme.primaryContainer
-            ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                LiveRecDot()
+                Spacer(Modifier.width(10.dp))
                 Text(
-                    text = when {
-                        isCapturingPpt -> "拍摄中..."
-                        lastCaptureFailed -> "拍照失败，请重试"
-                        else -> "已拍 $imageCount 张 PPT"
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (lastCaptureFailed) MaterialTheme.colorScheme.onErrorContainer
-                            else MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                    text = formatDuration(durationSec * 1000),
+                    fontSize = 40.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.5.sp,
+                    color = MaterialTheme.colorScheme.onBackground
                 )
             }
+        }
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(32.dp)
+        Spacer(Modifier.height(12.dp))
+        StatusChip(
+            text = when {
+                isCapturingPpt -> "正在拍摄 PPT…"
+                lastCaptureFailed -> "拍照失败，请重试"
+                else -> "已拍 $imageCount 张 PPT"
+            },
+            tone = when {
+                lastCaptureFailed -> ChipTone.Error
+                isCapturingPpt -> ChipTone.Primary
+                else -> ChipTone.Success
+            }
+        )
+
+        // 🔴 上下各留一个等权重的弹性空隙，让「抓拍键」落在剩余空间的正中。
+        // 此前只在抓拍键**上方**放了一个 weight(1f)：预览卡固定 300dp 后，
+        // 控制区剩余空间全堆在计时与快门之间，真机看是一大块空洞，
+        // 而底部的停止提示被压到导航栏边缘。
+        Spacer(Modifier.weight(1f))
+
+        // 抓拍键：外圈描边 + 内圈实心，相机快门的通用造型
+        Box(
+            modifier = Modifier
+                .size(88.dp)
+                .border(3.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.9f), CircleShape)
+                .padding(7.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.secondary)
+                .clickable(onClick = onCapture),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                Icons.Default.Camera,
+                contentDescription = "抓拍",
+                tint = MaterialTheme.colorScheme.onSecondary,
+                modifier = Modifier.size(32.dp)
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "抓拍 PPT · 也可按音量键",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Spacer(Modifier.weight(1f))
+
+        // 悬浮按钮【确实在显示】→ 停止入口由 overlay 控制面板提供,
+        // Compose 不再显示,保证「替代大按钮」;
+        // 悬浮按钮没显示(无权限 / 服务启动失败)→ 保留 Compose
+        // 停止按钮作为 fallback,确保录制始终可以停止。
+        if (!floatButtonShown) {
+            Button(
+                onClick = onStop,
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                )
             ) {
-                FloatingActionButton(
-                    onClick = onCapture,
-                    containerColor = MaterialTheme.colorScheme.secondary,
-                    contentColor = MaterialTheme.colorScheme.onSecondary,
-                    modifier = Modifier.size(72.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Camera,
-                        contentDescription = "抓拍",
-                        modifier = Modifier.size(36.dp)
+                Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("结束录制", style = MaterialTheme.typography.labelLarge)
+            }
+        } else {
+            Text(
+                "用屏幕上的悬浮按钮结束录制",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+/** 完成态：成功徽标 + 两个统计块 + 后台处理进度。 */
+@Composable
+private fun RecordCompleted(
+    durationMs: Long,
+    imageCount: Int,
+    processingProgress: Int,
+    processingStage: String,
+    onConfirm: () -> Unit,
+    onNewRecording: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        IconBadge(
+            icon = Icons.Default.Check,
+            size = 84.dp,
+            container = MaterialTheme.colorScheme.tertiaryContainer,
+            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+            iconSize = 40.dp
+        )
+        Spacer(Modifier.height(20.dp))
+        Text(
+            "录制完成",
+            style = MaterialTheme.typography.headlineMedium,
+            color = MaterialTheme.colorScheme.onBackground
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "已保存到讲座列表",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Spacer(Modifier.height(24.dp))
+        SurfaceCard(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                StatTile(
+                    value = formatDuration(durationMs),
+                    label = "时长",
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                )
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(36.dp)
+                        .background(MaterialTheme.colorScheme.outlineVariant)
+                )
+                StatTile(
+                    value = "$imageCount 张",
+                    label = "PPT 抓拍",
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                )
+            }
+        }
+
+        if (processingProgress < 100) {
+            Spacer(Modifier.height(16.dp))
+            SurfaceCard(
+                modifier = Modifier.fillMaxWidth(),
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                borderColor = MaterialTheme.colorScheme.primaryContainer
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = processingStage.ifEmpty { "正在生成讲座资料…" },
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    LinearProgressIndicator(
+                        progress = { (processingProgress.coerceIn(0, 100)) / 100f },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.15f)
                     )
                 }
+            }
+        }
 
-                // 悬浮按钮【确实在显示】→ 停止入口由 overlay 控制面板提供,
-                // Compose 不再显示,保证「替代大按钮」;
-                // 悬浮按钮没显示(无权限 / 服务启动失败)→ 保留 Compose
-                // 停止按钮作为 fallback,确保录制始终可以停止。
-                if (!floatButtonShown) {
-                    FloatingActionButton(
-                        onClick = onStop,
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                        modifier = Modifier.size(72.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.Stop,
-                            contentDescription = "停止",
-                            modifier = Modifier.size(36.dp)
-                        )
-                    }
-                }
+        Spacer(Modifier.height(24.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(
+                onClick = onNewRecording,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.weight(1f).height(50.dp)
+            ) {
+                Text("新建录制")
+            }
+            Button(
+                onClick = onConfirm,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.weight(1f).height(50.dp)
+            ) {
+                Text("查看讲座")
             }
         }
     }
@@ -638,7 +803,7 @@ private fun RecordingControlPanel(
 private fun LiveRecDot() {
     val transition = rememberInfiniteTransition(label = "recDot")
     val alpha by transition.animateFloat(
-        initialValue = 0.35f,
+        initialValue = 0.3f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = tween(900),
@@ -648,11 +813,8 @@ private fun LiveRecDot() {
     )
     Box(
         modifier = Modifier
-            .size(12.dp)
-            .background(
-                MaterialTheme.colorScheme.error.copy(alpha = alpha),
-                CircleShape
-            )
+            .size(10.dp)
+            .background(MaterialTheme.colorScheme.error.copy(alpha = alpha), CircleShape)
     )
 }
 

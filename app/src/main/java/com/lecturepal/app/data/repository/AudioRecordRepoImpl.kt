@@ -16,27 +16,11 @@ class AudioRecordRepoImpl @Inject constructor(
         return audioRecordDataSource.stopRecording()
     }
 
-    override suspend fun pauseRecording() {
-        audioRecordDataSource.pauseRecording()
-    }
-
-    override suspend fun resumeRecording() {
-        audioRecordDataSource.resumeRecording()
-    }
-
     override fun isRecording(): Boolean {
         return audioRecordDataSource.isRecording()
     }
 
     override fun getCurrentRecordingOffsetUs(): Long {
         return audioRecordDataSource.getCurrentRecordingOffsetUs()
-    }
-
-    override fun addTimestampAnchor(imagePath: String?): String {
-        return audioRecordDataSource.addTimestampAnchor(imagePath)
-    }
-
-    override fun hasAudioPermission(): Boolean {
-        return audioRecordDataSource.hasAudioPermission()
     }
 }

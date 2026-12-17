@@ -444,6 +444,7 @@
 - 另有 **24 个 repository 接口方法全库无调用方**:`getFullSessionData / insertCaptureImages / insertSubtitles / updateCaptureImageCorrectedPath / getCaptureImages / getSubtitles / updateProcessingStatus / getCompletedSessions / deleteImage / getAnalysisResults / deleteAnalysis / saveSlice / saveSubtitle / deleteSubtitle / pauseRecording / resumeRecording / addTimestampAnchor / hasAudioPermission / getSliceById / updateProcessedStatus / countSlicesByLectureId / getSubtitleById / countSubtitlesByLectureId`
 - **方案:** 删除上述死类/死接口并同步删 DI provider;`CrashHandler` 二选一——要么在 `LectureApplication.onCreate` 里 install,要么删掉
 - **价值:** 维护成本(不是用户可见 bug),但体量大且含「错误目录」地雷
+- **状态:** ✅ 完成(2026-12-17:删除 `MediaStoreManager` / `CodecCompatUtil` / `AudioTrimmer` + `AudioTrimUseCase` / `AppConfigEntity` + `AppConfigDao` / `MediaInput.VideoClip`(含 `Media3ComposeDataSource` 两条不可达分支)/ `FileUtils` 四个无调用方方法 / `LectureFullData` 模型 / `AudioRecordDataSource.pause·resume·addTimestampAnchor`(连同 `isPaused` 状态),以及 **~30 个零调用方 repository/DAO 方法**(清单里 24 个中 `saveSubtitle` / `getSubtitleById` / `hasAudioPermission` 实为在用,保留;另补删 DAO 层 `upsertSessions` / `deleteAllSessions` / `resetProcessingStatus` / `updateCompletedStatus` / `countSessions` / `getCompletedSessions` / `getResultById` / `deleteResultById` / `countResultsByLectureId` / `upsertImages` / `deleteImageById` / `getCorrectedImagesByLectureId` / `getSliceById` / `updateProcessedStatus` / `updateAllProcessedStatus` / `countSlicesByLectureId` / `getUnprocessedSlicesByLectureId` / `deleteSubtitleById` / `countSubtitlesByLectureId` / `deleteAnalysis`)。**删 `AppConfigEntity` 配了 Room v10 + `MIGRATION_9_10`(`DROP TABLE IF EXISTS app_config`)**,schema JSON `10.json` 已导出,迁移测试 `CURRENT_VERSION` 升 10 并新增「app_config 必须消失」用例。`compileDebugKotlin` ✅、40 单测 ✅)
 
 ### 43. debug 构建没做 ABI 过滤,552MB APK 里约 180MB 是设备用不到的 x86 ⚠️待验证
 - **位置:** `app/build.gradle.kts:16-24`(注释)、`defaultConfig`(`:26-38`,无 `ndk { abiFilters }`)
@@ -451,6 +452,7 @@
 - **待验证:** 注释断言「当前 AGP 版本已移除 `android.ndk.abiFilters`」——AGP 8.7 应仍支持 `defaultConfig { ndk { abiFilters += listOf("arm64-v8a","armeabi-v7a") } }`。**需实测**:加上后跑 `assembleDebug`,确认能构建且 APK 体积下降
 - **注意:** 若团队常用 x86_64 模拟器,需用 productFlavor 保留该 ABI
 - **价值:** 开发体验(每次 `assembleDebug` + `adb install` 传 552MB);release 走 AAB 不受影响
+- **状态:** ✅ 完成(2026-12-17 实测:AGP 8.7.3 上 `defaultConfig { ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") } }` **完全有效**,旧注释「AGP 已移除 abiFilters」是错的。debug APK **552,959,802 → 362,189,759 字节(527.3MB → 345.4MB,−34.5%)**,包内 `lib/` 只剩两个 ARM ABI(100.4MB;原 281.8MB,其中 x86 83.8MB + x86_64 97.6MB 是白占)。注意:在 x86_64 模拟器上跑 `connectedAndroidTest` 需临时加回 `"x86_64"`;release 仍建议 `bundleRelease`)
 - **状态:** ⬜
 
 ### 44. 文档与仓库卫生:CLAUDE.md / AGENTS.md / README 均有过时内容 ✅已复核
@@ -460,6 +462,7 @@
 - `README.md:115` 路线图里「依赖升级(Media3 1.9 / Room 2.8 / Sherpa 2.0.4)」未打勾,三项**全部做完**;「真机全链路回归测试」也跑了六轮
 - `.gitignore` 未包含 `.idea/.name`(CLAUDE.md 明令不得提交,应加一行 `/.idea/.name` 把约束变成机制);另有一条 Vosk 模型的忽略规则,Vosk 已删除
 - **价值:** 文档可信度;`CLAUDE.md` 那条直接影响后续会话的判断
+- **状态:** ✅ 完成(2026-12-17:README 技术栈/路线图/APK 体积、CLAUDE.md(Room v10、ABI 过滤实测结论、复习能力章节、死代码已删)、`.gitignore` 早已含 `/.idea/.name`。**`AGENTS.md` 不再维护副本,改写为指向 `CLAUDE.md` 的简短指针**——之前那份手工副本正是漂移的根源)
 
 ### 45. 视频导出没走「讲忆」目录约定 ✅已复核
 - **位置:** `data/local/ScopedStorageDataSource.kt:132`(`copyVideoToPublicAlbum`)
@@ -513,3 +516,25 @@
   必须配一次迁移，不能顺手删。
 - **#43** ABI 过滤未实测（要跑一次 `assembleDebug` 看体积）。
 - **#44** README/CLAUDE.md 已修一部分，`.gitignore` 仍缺 `/.idea/.name`。
+
+---
+
+## 📅 2026-12-17 第四轮：清死代码 + ABI 过滤 + 文档收口(#42 / #43 / #44)
+
+> 用户要求「完整优化一下，我说 handoff 再停」。本轮把清单里最后三项全部关掉。
+> 验证：`:app:compileDebugKotlin` ✅、`:app:testDebugUnitTest` ✅（40 用例）、`:app:assembleDebug` ✅。
+
+**改动文件：**
+- 删除：`core/MediaStoreManager.kt`、`core/CodecCompatUtil.kt`、`data/local/AudioTrimmer.kt`、`domain/usecase/AudioTrimUseCase.kt`、`data/local/dao/AppConfigDao.kt`、`data/local/entity/AppConfigEntity.kt`、`domain/model/LectureFullData.kt`
+- `di/AppGlobalModule.kt`（删 3 个死 provider + 无用 import）
+- `data/local/LectureDatabase.kt`（v9→v10、删 `AppConfigEntity`/`appConfigDao()`、新增 `MIGRATION_9_10`）
+- `app/schemas/.../10.json`（KSP 重新导出，表只剩 5 张）
+- `androidTest/.../LectureDatabaseMigrationTest.kt`（`CURRENT_VERSION`=10、新增「app_config 必须消失」用例）
+- `data/local/MediaInput.kt` + `Media3ComposeDataSource.kt`（删 `VideoClip` 及两条不可达分支）
+- `core/FileUtils.kt`（删 `copyFile`/`getFileSize`/`deleteFile`/`isFileExists`）
+- `data/local/AudioRecordDataSource.kt`（删 pause/resume/addTimestampAnchor 与 `isPaused`）
+- 5 个 repository 接口 + 实现 + 5 个 DAO（删零调用方方法，详见 #42）
+- `app/build.gradle.kts`（`ndk.abiFilters`，并改正「AGP 已移除该 DSL」的错误注释）
+- `AGENTS.md`（改写为指向 CLAUDE.md 的指针）、`README.md`、`CLAUDE.md`
+
+**结论：** 清单 45 项全部关闭（其中录制/合成/相册路径类仍需真机回归，已在各条标注「待真机」）。

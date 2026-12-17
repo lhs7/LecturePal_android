@@ -15,17 +15,28 @@ interface LectureSessionDao {
     @Query("SELECT * FROM lecture_sessions WHERE lectureId = :id")
     suspend fun getSessionById(id: String): LectureSessionEntity?
 
+    /**
+     * 按标题搜索讲座（跨讲座搜索页用）。
+     *
+     * 转义规则与 [SubtitleDao.searchSubtitles] 一致：`%` / `_` / `\` 必须当普通
+     * 字符处理。个人 App 的讲座量级下 `LIKE '%q%'` 全表扫描足够快，不为此引入 FTS 表
+     * （那要额外的触发器 + 迁移，收益不成比例）。
+     */
+    @Query(
+        """
+        SELECT * FROM lecture_sessions
+        WHERE title LIKE '%' || :escapedQuery || '%' ESCAPE '\'
+        ORDER BY startTime DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun searchByTitle(escapedQuery: String, limit: Int): List<LectureSessionEntity>
+
     @Upsert
     suspend fun upsertSession(session: LectureSessionEntity)
 
-    @Upsert
-    suspend fun upsertSessions(sessions: List<LectureSessionEntity>)
-
     @Query("DELETE FROM lecture_sessions WHERE lectureId = :id")
     suspend fun deleteSessionById(id: String)
-
-    @Query("DELETE FROM lecture_sessions")
-    suspend fun deleteAllSessions()
 
     // 视频合成完成后回写：不仅更新路径，还标记 isVideoGenerated=1、isCompleted=1，
     // 这样播放页的"播放视频"按钮和完成判定都能立即生效。
@@ -45,9 +56,6 @@ interface LectureSessionDao {
      */
     @Query("UPDATE lecture_sessions SET title = :title WHERE lectureId = :id")
     suspend fun updateTitle(id: String, title: String): Int
-
-    @Query("UPDATE lecture_sessions SET processingStatus = :status, lastError = :error, errorCode = :errorCode WHERE lectureId = :id")
-    suspend fun updateProcessingStatus(id: String, status: String, error: String = "", errorCode: Int = 0)
 
     @Query("UPDATE lecture_sessions SET processingProgress = :progress, processingStage = :stage, processingStageDetail = :detail WHERE lectureId = :id")
     suspend fun updateProcessingProgress(id: String, progress: Int, stage: String, detail: String = "")
@@ -115,16 +123,4 @@ interface LectureSessionDao {
      */
     @Query("SELECT * FROM lecture_sessions WHERE processingStatus IN ('PROCESSING_PENDING', 'PROCESSING_IN_PROGRESS', 'PROCESSING_FAILED')")
     suspend fun getInterruptedSessions(): List<LectureSessionEntity>
-
-    @Query("UPDATE lecture_sessions SET processingStatus = 'PROCESSING_NONE' WHERE lectureId = :id")
-    suspend fun resetProcessingStatus(id: String)
-
-    @Query("UPDATE lecture_sessions SET isCompleted = :completed WHERE lectureId = :id")
-    suspend fun updateCompletedStatus(id: String, completed: Boolean)
-
-    @Query("SELECT COUNT(*) FROM lecture_sessions")
-    suspend fun countSessions(): Int
-
-    @Query("SELECT * FROM lecture_sessions WHERE isVideoGenerated = 1 ORDER BY createTime DESC")
-    fun getCompletedSessions(): Flow<List<LectureSessionEntity>>
 }

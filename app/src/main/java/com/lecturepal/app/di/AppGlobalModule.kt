@@ -2,15 +2,11 @@ package com.lecturepal.app.di
 
 import android.content.Context
 import androidx.room.Room
-import com.lecturepal.app.core.CodecCompatUtil
 import com.lecturepal.app.core.CrashHandler
 import com.lecturepal.app.core.DefaultDispatcherProvider
 import com.lecturepal.app.core.DispatcherProvider
-import com.lecturepal.app.core.LogTrack
-import com.lecturepal.app.core.MediaStoreManager
 import com.lecturepal.app.data.local.AudioRecordDataSource
 import com.lecturepal.app.data.local.AudioSliceDataSource
-import com.lecturepal.app.data.local.AudioTrimmer
 import com.lecturepal.app.data.local.CameraXDataSource
 import com.lecturepal.app.data.local.LectureDatabase
 import com.lecturepal.app.data.local.Media3ComposeDataSource
@@ -125,20 +121,8 @@ object AppGlobalModule {
 
     @Provides
     @Singleton
-    fun provideCodecCompatUtil(): CodecCompatUtil {
-        return CodecCompatUtil()
-    }
-
-    @Provides
-    @Singleton
     fun provideCrashHandler(@ApplicationContext context: Context): CrashHandler {
         return CrashHandler(context)
-    }
-
-    @Provides
-    @Singleton
-    fun provideMediaStoreManager(@ApplicationContext context: Context): MediaStoreManager {
-        return MediaStoreManager(context)
     }
 
     @Provides
@@ -182,12 +166,6 @@ object AppGlobalModule {
         database: LectureDatabase
     ): IAudioSliceRepo {
         return AudioSliceRepoImpl(audioSliceDataSource, database)
-    }
-
-    @Provides
-    @Singleton
-    fun provideAudioTrimmer(): AudioTrimmer {
-        return AudioTrimmer()
     }
 
     @Provides

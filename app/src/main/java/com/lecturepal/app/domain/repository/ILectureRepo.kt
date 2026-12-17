@@ -1,17 +1,15 @@
 package com.lecturepal.app.domain.repository
 
 import com.lecturepal.app.core.Result
-import com.lecturepal.app.domain.model.CaptureImage
-import com.lecturepal.app.domain.model.LectureFullData
 import com.lecturepal.app.domain.model.LectureSession
-import com.lecturepal.app.domain.model.Subtitle
 import kotlinx.coroutines.flow.Flow
 
 interface ILectureRepo {
     fun getAllSessions(): Flow<List<LectureSession>>
-    fun getCompletedSessions(): Flow<List<LectureSession>>
     suspend fun getSessionById(id: String): Result<LectureSession>
-    suspend fun getFullSessionData(sessionId: String): Result<LectureFullData>
+
+    /** 按标题搜索讲座（跨讲座搜索页用；转义由实现层负责）。 */
+    suspend fun searchSessionsByTitle(query: String, limit: Int = 50): List<LectureSession>
     suspend fun saveSession(session: LectureSession): Result<Unit>
     /**
      * 定向改名（原子 UPDATE，只动 title 一列）。
@@ -24,7 +22,6 @@ interface ILectureRepo {
     suspend fun deleteSessionWithFiles(id: String): Result<Unit>
     suspend fun updateVideoPath(id: String, videoPath: String): Result<Unit>
     suspend fun updateSummary(id: String, summaryText: String): Result<Unit>
-    suspend fun updateProcessingStatus(id: String, status: String, error: String = "", errorCode: Int = 0): Result<Unit>
     suspend fun updateProcessingProgress(id: String, progress: Int, stage: String, detail: String = ""): Result<Unit>
 
     /**
@@ -51,9 +48,4 @@ interface ILectureRepo {
     suspend fun getProcessingSessions(): Result<List<LectureSession>>
     suspend fun getFailedSessions(): Result<List<LectureSession>>
     suspend fun getInterruptedSessions(): Result<List<LectureSession>>
-    suspend fun insertCaptureImages(images: List<CaptureImage>): Result<Unit>
-    suspend fun insertSubtitles(subtitles: List<Subtitle>): Result<Unit>
-    suspend fun updateCaptureImageCorrectedPath(captureId: String, correctedPath: String): Result<Unit>
-    suspend fun getCaptureImages(sessionId: String): Result<List<CaptureImage>>
-    suspend fun getSubtitles(sessionId: String): Result<List<Subtitle>>
 }

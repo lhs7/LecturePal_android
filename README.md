@@ -35,6 +35,7 @@
 | 🧠 | **AI 摘要(可选)** | OpenAI / Claude / Gemini 三家,API Key 本地加密存储 |
 | 🎬 | **字幕视频合成** | Media3 Transformer 把字幕烧录进成片,导出到相册 `Movies/讲忆` |
 | 🖼️ | **PPT 纠偏** | OpenCV 透视校正,斜拍的 PPT 自动拉正 |
+| 🔎 | **复习套件** | 字幕可编辑、跨讲座全文搜索(标题/字幕/AI 笔记)、点字幕跳到视频对应时刻、一键导出 Markdown 笔记 |
 | 🔄 | **断点恢复** | 冷启动自动重启中断的转写任务,失败可降级不崩整条链路 |
 
 ## 🛠️ 技术栈
@@ -42,7 +43,7 @@
 - **语言 / UI:** Kotlin 2.2 · Jetpack Compose · Material 3(自定义「学院笔记本」主题)
 - **架构:** Clean Architecture(domain / data / feature)· MVVM · 单 Activity
 - **DI / 异步:** Hilt 2.58 · Coroutines + Flow
-- **数据:** Room 2.8.5(schema v9,含完整迁移链)· WorkManager 2.12
+- **数据:** Room 2.8.5(schema v10,含完整迁移链)· WorkManager 2.12
 - **密钥存储:** Android Keystore AES/GCM + SharedPreferences(已迁离 EOL 的 security-crypto)
 - **媒体:** Media3 / Transformer 1.9.4 · CameraX 1.5.3 · MediaCodec
 - **AI:** OpenAI / Claude / Gemini REST · Sherpa-ONNX 2.0.4 离线 ASR · OpenCV 4.13
@@ -79,8 +80,9 @@ scripts/download_sherpa_model.bat
 ./gradlew test                     # JVM 单元测试
 ```
 
-> 💡 **APK 体积:** Debug APK ~550MB —— 7 个 ABI 的 `.so`(OpenCV + Sherpa-ONNX + CameraX,
-> x86/x86_64 两个模拟器 ABI 就占 ~180MB)+ ~190MB 的 Sherpa 模型 assets。
+> 💡 **APK 体积:** Debug APK ~345MB —— 已用 `ndk.abiFilters` 只保留真机 ABI
+> (arm64-v8a + armeabi-v7a),`.so` 合计 ~100MB,另有 ~190MB 的 Sherpa 模型 assets。
+> (过滤前 7 个 ABI 合计 553MB,x86/x86_64 两个模拟器 ABI 白占 ~180MB。)
 > 正式分发请用 `bundleRelease`,bundletool 会按设备下发对应 ABI,**实机安装约 40MB**。
 
 **首次录制需要:**
@@ -111,6 +113,8 @@ app/src/main/java/com/lecturepal/app/
 - [x] 依赖升级(Media3 1.9.4 / Room 2.8.5 / WorkManager 2.12 / CameraX 1.5.3 / Sherpa-ONNX 2.0.4)
 - [x] 真机全链路回归(vivo V2057A / Android 10,六轮)
 - [x] 第二轮审计修复:删讲座同时清磁盘、AI 摘要真调 Provider、悬浮面板停止后 UI 不再卡死、录制中返回键不再丢会话(OPTIMIZATION_TODO #28~#41)
+- [x] 复习能力:字幕编辑 / 跨讲座全文搜索(标题 + 字幕 + AI 笔记)/ 点字幕跳视频时刻 / Markdown 笔记导出
+- [x] 卫生收尾:清掉 ~600 行死代码、Room v10 迁移删 `app_config` 死表、ABI 过滤把 debug APK 从 553MB 降到 362MB、文档同步
 - [ ] 单元测试继续覆盖(ViewModel / Repository 层)
 - [ ] 多语言界面
 

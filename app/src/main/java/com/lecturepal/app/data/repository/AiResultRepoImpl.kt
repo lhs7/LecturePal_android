@@ -3,11 +3,13 @@ package com.lecturepal.app.data.repository
 import com.lecturepal.app.core.Result
 import com.lecturepal.app.data.local.dao.AiResultDao
 import com.lecturepal.app.data.local.entity.AiResultEntity
+import com.lecturepal.app.data.local.escapeLike
 import com.lecturepal.app.domain.ai.AiAnalysisResult
 import com.lecturepal.app.domain.ai.AiQA
 import com.lecturepal.app.domain.ai.KnowledgeEdge
 import com.lecturepal.app.domain.ai.KnowledgeGraph
 import com.lecturepal.app.domain.ai.KnowledgeNode
+import com.lecturepal.app.domain.model.AiSearchHit
 import com.lecturepal.app.domain.repository.IAiResultRepo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -63,13 +65,30 @@ class AiResultRepoImpl @Inject constructor(
         }
     }
 
-    override suspend fun deleteAnalysis(lectureId: String): Result<Unit> = withContext(Dispatchers.IO) {
-        try {
-            aiResultDao.deleteResultsByLectureId(lectureId)
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(500, e.message ?: "删除分析结果失败")
-        }
+    /**
+     * SQL 已按「讲座时间倒序 + 分析时间倒序」排好，`distinctBy` 取每场讲座最新一条。
+     * JSON 解析失败时退化为空列表——搜索不该因为一条脏数据整场报错。
+     */
+    override suspend fun searchAnalyses(query: String, limit: Int): List<AiSearchHit> {
+        return aiResultDao.searchAiResults(escapeLike(query), limit)
+            .distinctBy { it.lectureId }
+            .map { row ->
+                AiSearchHit(
+                    lectureId = row.lectureId,
+                    lectureTitle = row.lectureTitle,
+                    lectureStartTime = row.lectureStartTime,
+                    summary = row.summaryText,
+                    keyPoints = parseStringArray(row.keyPointsJson),
+                    keywords = parseStringArray(row.keywordsJson)
+                )
+            }
+    }
+
+    private fun parseStringArray(json: String): List<String> = try {
+        val arr = JSONArray(json)
+        (0 until arr.length()).map { arr.getString(it) }
+    } catch (_: Exception) {
+        emptyList()
     }
 
     private fun AiResultEntity.toDomain(): AiAnalysisResult {

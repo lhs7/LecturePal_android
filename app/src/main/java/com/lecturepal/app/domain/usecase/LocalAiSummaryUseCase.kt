@@ -1,6 +1,7 @@
 package com.lecturepal.app.domain.usecase
 
 import com.lecturepal.app.core.Result
+import com.lecturepal.app.data.local.ScopedStorageDataSource
 import com.lecturepal.app.data.local.SherpaSubtitleDataSource
 import com.lecturepal.app.domain.model.Subtitle
 import com.lecturepal.app.domain.repository.ILectureRepo
@@ -22,7 +23,8 @@ import java.util.UUID
 class LocalAiSummaryUseCase @Inject constructor(
     private val subtitleRepo: ISubtitleRepo,
     private val lectureRepo: ILectureRepo,
-    private val sherpaSubtitleDataSource: SherpaSubtitleDataSource
+    private val sherpaSubtitleDataSource: SherpaSubtitleDataSource,
+    private val scopedStorageDataSource: ScopedStorageDataSource
 ) {
 
     suspend fun generateSubtitles(lectureId: String, audioPath: String): Result<Unit> {
@@ -79,8 +81,55 @@ class LocalAiSummaryUseCase @Inject constructor(
         }
     }
 
-    suspend fun exportSubtitlesToSrt(lectureId: String, outputPath: String): Result<String> {
-        return withContext(Dispatchers.IO) {
+    /**
+     * 修正一条字幕的识别文本。
+     *
+     * ASR 对专业术语、人名几乎必错，不让人改就永远是一份读不顺的逐字稿。
+     * 改完立刻重写会话目录里的 SRT/VTT —— 播放器读的是 VTT 文件而不是 DB，
+     * 只改 DB 会出现「页面上是改过的、视频里还是错字」。
+     */
+    suspend fun updateSubtitleText(
+        lectureId: String,
+        subtitleId: String,
+        newText: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val existing = subtitleRepo.getSubtitleById(subtitleId)
+                ?: return@withContext Result.failure(404, "字幕不存在，可能已被重新生成")
+            subtitleRepo.saveSubtitle(existing.copy(text = newText.trim()))
+            writeSubtitleFiles(lectureId)
+            Result.success()
+        } catch (e: Exception) {
+            android.util.Log.e("LocalAiSummaryUseCase", "Update subtitle failed: ${e.message}", e)
+            Result.failure(500, e.message ?: "保存字幕失败")
+        }
+    }
+
+    /**
+     * 按 DB 当前字幕重写 `files/lecture/{lectureId}/subtitles.{srt,vtt}`，
+     * 并把绝对路径回写 lecture_sessions。
+     *
+     * 用固定文件名原地覆盖：编辑字幕不会产生一串 `subtitles_<ts>` 历史文件，
+     * 删课删目录时也一定跟着走。
+     */
+    private suspend fun writeSubtitleFiles(lectureId: String): Int {
+        val subtitles = subtitleRepo.getSubtitlesByLectureId(lectureId)
+        if (subtitles.isEmpty()) return 0
+
+        val srtFile = scopedStorageDataSource.createSubtitleFile(lectureId, "srt")
+        val vttFile = scopedStorageDataSource.createSubtitleFile(lectureId, "vtt")
+        srtFile.writeText(buildSrtContent(subtitles))
+        vttFile.writeText(buildVttContent(subtitles))
+        lectureRepo.updateSubtitleFiles(
+            lectureId,
+            srtFile.absolutePath,
+            vttFile.absolutePath,
+            subtitles.size
+        )
+        return subtitles.size
+    }
+
+    suspend fun exportSubtitlesToSrt(lectureId: String, outputPath: String): Result<String> {        return withContext(Dispatchers.IO) {
             try {
                 val subtitles = subtitleRepo.getSubtitlesByLectureId(lectureId)
                 if (subtitles.isEmpty()) {
@@ -114,6 +163,16 @@ class LocalAiSummaryUseCase @Inject constructor(
         return builder.toString()
     }
 
+    private fun buildVttContent(subtitles: List<Subtitle>): String {
+        val builder = StringBuilder("WEBVTT\n\n")
+        subtitles.sortedBy { it.startTimeMs }.forEach { subtitle ->
+            builder.appendLine("${formatVttTime(subtitle.startTimeMs)} --> ${formatVttTime(subtitle.endTimeMs)}")
+            builder.appendLine(subtitle.text)
+            builder.appendLine()
+        }
+        return builder.toString()
+    }
+
     private fun formatTime(milliseconds: Long): String {
         val hours = (milliseconds / 3600000).toInt()
         val minutes = ((milliseconds % 3600000) / 60000).toInt()
@@ -121,5 +180,10 @@ class LocalAiSummaryUseCase @Inject constructor(
         val ms = (milliseconds % 1000).toInt()
 
         return String.format("%02d:%02d:%02d,%03d", hours, minutes, seconds, ms)
+    }
+
+    /** VTT 时间格式：`HH:MM:SS.mmm`（与 SRT 只差逗号/句点）。 */
+    private fun formatVttTime(milliseconds: Long): String {
+        return formatTime(milliseconds).replace(',', '.')
     }
 }

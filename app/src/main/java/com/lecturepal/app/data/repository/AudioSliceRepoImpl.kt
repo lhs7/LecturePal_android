@@ -66,28 +66,12 @@ class AudioSliceRepoImpl @Inject constructor(
         return database.audioSliceDao().getSlicesByLectureId(lectureId).map { it.toDomain() }
     }
 
-    override suspend fun getSliceById(id: String): AudioSlice? {
-        return database.audioSliceDao().getSliceById(id)?.toDomain()
-    }
-
-    override suspend fun saveSlice(slice: AudioSlice) {
-        database.audioSliceDao().upsertSlice(slice.toEntity())
-    }
-
     override suspend fun deleteSlice(id: String) {
         database.audioSliceDao().deleteSliceById(id)
     }
 
     override suspend fun deleteSlicesByLectureId(lectureId: String) {
         database.audioSliceDao().deleteSlicesByLectureId(lectureId)
-    }
-
-    override suspend fun updateProcessedStatus(id: String, processed: Boolean) {
-        database.audioSliceDao().updateProcessedStatus(id, processed)
-    }
-
-    override suspend fun countSlicesByLectureId(lectureId: String): Int {
-        return database.audioSliceDao().countSlicesByLectureId(lectureId)
     }
 
     private fun AudioSliceEntity.toDomain(): AudioSlice {

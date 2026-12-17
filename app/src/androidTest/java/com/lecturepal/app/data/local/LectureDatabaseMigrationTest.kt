@@ -27,7 +27,7 @@ class LectureDatabaseMigrationTest {
     // Room 2.7 已不再暴露 RoomDatabase.VERSION 常量，所以这里只能硬编码；
     // 若忘了同步，下面的测试会因为 schema JSON 缺失而直接失败。
     private companion object {
-        const val CURRENT_VERSION = 9
+        const val CURRENT_VERSION = 10
     }
 
     private val dbName = "migration_test.db"
@@ -48,7 +48,7 @@ class LectureDatabaseMigrationTest {
 
     /** 每一步迁移完成后，表结构都必须与 Room 编译期生成的期望 schema 一致。 */
     @Test
-    fun migrationChain_v4_to_v8_satisfiesRoomSchema() {
+    fun migrationChain_v4_to_current_satisfiesRoomSchema() {
         helper.createDatabase(dbName, 4)
         // validateDroppedTables = true：迁移后若残留未注册表也会失败
         helper.runMigrationsAndValidate(
@@ -89,8 +89,27 @@ class LectureDatabaseMigrationTest {
         assertEquals(captureImageRequiredColumns(), captureImageColumns(dbAfter))
     }
 
-    /** MIGRATION_3_4 建好的 lecture_sessions 表，经过后续迁移后结构必须不变。 */
+    /**
+     * v10 删除 app_config 死表。
+     * `runMigrationsAndValidate(validateDroppedTables = true)` 已覆盖这一点，这里再显式
+     * 断言一次——将来若有人放宽那个开关，也不至于让死表静默残留。
+     */
     @Test
+    fun migrationChain_drops_app_config_table() {
+        helper.createDatabase(dbName, 4)
+        val dbAfter = helper.runMigrationsAndValidate(
+            dbName,
+            CURRENT_VERSION,
+            true,
+            *LectureDatabase.ALL_MIGRATIONS
+        )
+        val stillExists = dbAfter.query(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='app_config'"
+        ).use { it.moveToFirst() }
+        assertEquals("app_config 应在 v10 迁移后被删除", false, stillExists)
+    }
+
+    /** MIGRATION_3_4 建好的 lecture_sessions 表，经过后续迁移后结构必须不变。 */    @Test
     fun migrationChain_preserves_lecture_sessions_schema() {
         helper.createDatabase(dbName, 4)
         val dbAfter = helper.runMigrationsAndValidate(

@@ -47,10 +47,21 @@ class ScopedStorageDataSource @Inject constructor(
      * 会让 MediaStore 插入失败或产生怪名，这里统一替换成下划线。
      */
     private fun buildVideoDisplayName(title: String): String {
-        val safeTitle = title.replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_")
+        return "$ALBUM_FILE_PREFIX${sanitizeTitle(title)}_${System.currentTimeMillis()}.mp4"
+    }
+
+    /**
+     * 导出笔记的文件名：`讲忆_<标题>_<时间戳>.md`。
+     * 与视频一样走「讲忆」前缀，用户在下载目录里一眼能认出是哪门课。
+     */
+    fun buildNotesDisplayName(title: String): String {
+        return "$ALBUM_FILE_PREFIX${sanitizeTitle(title)}_${System.currentTimeMillis()}.md"
+    }
+
+    private fun sanitizeTitle(title: String): String {
+        return title.replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_")
             .trim('_')
             .ifBlank { "讲座" }
-        return "$ALBUM_FILE_PREFIX${safeTitle}_${System.currentTimeMillis()}.mp4"
     }
 
     private fun getLectureDir(lectureId: String): File {
@@ -150,6 +161,19 @@ class ScopedStorageDataSource @Inject constructor(
         val timestamp = System.currentTimeMillis()
         val file = File(dir, "slice_${timestamp}.m4a")
         return file.absolutePath
+    }
+
+    /**
+     * 字幕文件：`files/lecture/{lectureId}/subtitles.{srt,vtt}`。
+     *
+     * 🔴 此前 Worker 把 SRT/VTT 写进共享的 `files/subtitles/`（文件名只带 lectureId
+     * 前 8 位），既不符合「所有媒体都归会话目录」的存储约定，`deleteSessionWithFiles()`
+     * 也永远清不掉它们。现在固定落会话目录，删课即删字幕，编辑字幕时原地覆盖，
+     * DB 里记录的绝对路径也就不需要搬家。
+     */
+    fun createSubtitleFile(lectureId: String, extension: String): File {
+        val dir = getLectureDir(lectureId)
+        return File(dir, "subtitles.$extension")
     }
 
     suspend fun copyVideoToPublicAlbum(videoPath: String, title: String): Boolean {
@@ -283,6 +307,51 @@ class ScopedStorageDataSource @Inject constructor(
 
     fun getLectureDirPath(lectureId: String): String {
         return getLectureDir(lectureId).absolutePath
+    }
+
+    /**
+     * 把文本（Markdown 笔记等）写进 `Download/讲忆/`。
+     *
+     * 返回给用户看的相对路径（如 `Download/讲忆/讲忆_线性代数_173....md`），
+     * 失败返回 null。API 29+ 向 MediaStore 插入自己 App 的文件无需存储权限；
+     * 先写会话目录再复制是视频的老路，文本直接在内存里写 ContentResolver 即可，
+     * 不必落临时文件。
+     */
+    suspend fun saveTextToDownloads(
+        displayName: String,
+        content: String,
+        mimeType: String = "text/markdown"
+    ): String? = withContext(Dispatchers.IO) {
+        try {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, displayName)
+                put(MediaStore.Downloads.MIME_TYPE, mimeType)
+                put(MediaStore.Downloads.RELATIVE_PATH, DOWNLOADS_ALBUM_RELATIVE_PATH)
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = context.contentResolver.insert(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                values
+            ) ?: return@withContext null
+
+            try {
+                context.contentResolver.openOutputStream(uri)?.use { stream ->
+                    stream.write(content.toByteArray(Charsets.UTF_8))
+                    stream.flush()
+                }
+                values.clear()
+                values.put(MediaStore.Downloads.IS_PENDING, 0)
+                context.contentResolver.update(uri, values, null, null)
+                "$DOWNLOADS_ALBUM_RELATIVE_PATH/$displayName"
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to write notes to Downloads: ${e.message}", e)
+                try { context.contentResolver.delete(uri, null, null) } catch (_: Exception) {}
+                null
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to insert notes into Downloads: ${e.message}", e)
+            null
+        }
     }
 
     fun deleteLectureDir(lectureId: String) {

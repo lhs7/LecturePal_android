@@ -76,7 +76,12 @@ class VideoPlayerViewModel @Inject constructor(
 
     private var currentLectureId: String = ""
 
-    fun preparePlayer(lectureId: String, videoPath: String, subtitlePath: String? = null) {
+    fun preparePlayer(
+        lectureId: String,
+        videoPath: String,
+        subtitlePath: String? = null,
+        startTimeMs: Long = 0L
+    ) {
         currentLectureId = lectureId
         viewModelScope.launch {
             // Step 1: 媒体完整性验证
@@ -157,6 +162,13 @@ class VideoPlayerViewModel @Inject constructor(
                         setMediaItem(mediaItem)
                         prepare()
 
+                        // 从字幕行 / 搜索结果跳进来时带一个起始时刻。
+                        // 🔴 不能在 prepare() 之后立刻 seekTo：此时媒体还没解析出
+                        // 时长，seek 会被随后的 prepare 重置回 0。必须等 STATE_READY，
+                        // 且只执行一次——seek 本身会再次触发 READY，不设标志位
+                        // 会把用户之后的拖动位置反复拽回起点。
+                        var initialSeekApplied = startTimeMs <= 0L
+
                         addListener(object : Player.Listener {
                             override fun onPlaybackStateChanged(state: Int) {
                                 when (state) {
@@ -167,6 +179,18 @@ class VideoPlayerViewModel @Inject constructor(
                                             isReady = true,
                                             durationMs = duration
                                         )
+                                        if (!initialSeekApplied) {
+                                            initialSeekApplied = true
+                                            // duration 在未知时是 C.TIME_UNSET（负数），不能直接取 min
+                                            val target = if (duration > 0L) {
+                                                startTimeMs.coerceIn(0L, duration)
+                                            } else {
+                                                startTimeMs
+                                            }
+                                            LogTrack.lectureI(lectureId, "VIDEO_PLAYER_INITIAL_SEEK",
+                                                "target=${target}ms")
+                                            seekTo(target)
+                                        }
                                     }
                                     Player.STATE_ENDED -> {
                                         _playerState.value = _playerState.value.copy(isPlaying = false)

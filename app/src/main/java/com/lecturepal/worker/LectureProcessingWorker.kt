@@ -17,6 +17,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.lecturepal.app.core.FileUtils
 import com.lecturepal.app.core.LogTrack
+import com.lecturepal.app.data.local.ScopedStorageDataSource
 import com.lecturepal.app.data.local.SherpaSubtitleDataSource
 import com.lecturepal.app.data.service.ComposeForegroundService
 import com.lecturepal.app.domain.model.LectureSession
@@ -56,7 +57,8 @@ class LectureProcessingWorker @AssistedInject constructor(
     private val lectureRepo: ILectureRepo,
     private val subtitleRepo: ISubtitleRepo,
     private val sherpaSubtitleDataSource: SherpaSubtitleDataSource,
-    private val aiAnalysisUseCase: AiAnalysisUseCase
+    private val aiAnalysisUseCase: AiAnalysisUseCase,
+    private val scopedStorageDataSource: ScopedStorageDataSource
 ) : CoroutineWorker(appContext, workerParams) {
 
     companion object {
@@ -397,14 +399,16 @@ class LectureProcessingWorker @AssistedInject constructor(
 
     /**
      * 生成 SRT 字幕文件
+     *
+     * 🔴 落点必须在会话目录（`files/lecture/{lectureId}/`）。此前写进共享的
+     * `files/subtitles/`，文件名只带 lectureId 前 8 位——删课清不掉、也不符合
+     * 存储布局约定。固定文件名，重跑字幕与用户编辑都原地覆盖。
      */
     private fun generateSrtFile(
         lectureId: String,
         subtitles: List<com.lecturepal.app.domain.model.Subtitle>
     ): String {
-        val dir = java.io.File(applicationContext.filesDir, "subtitles")
-        if (!dir.exists()) dir.mkdirs()
-        val srtFile = java.io.File(dir, "lecture_${lectureId.take(8)}.srt")
+        val srtFile = scopedStorageDataSource.createSubtitleFile(lectureId, "srt")
 
         val sorted = subtitles.sortedBy { it.startTimeMs }
         val sb = StringBuilder()
@@ -425,9 +429,7 @@ class LectureProcessingWorker @AssistedInject constructor(
         lectureId: String,
         subtitles: List<com.lecturepal.app.domain.model.Subtitle>
     ): String {
-        val dir = java.io.File(applicationContext.filesDir, "subtitles")
-        if (!dir.exists()) dir.mkdirs()
-        val vttFile = java.io.File(dir, "lecture_${lectureId.take(8)}.vtt")
+        val vttFile = scopedStorageDataSource.createSubtitleFile(lectureId, "vtt")
 
         val sorted = subtitles.sortedBy { it.startTimeMs }
         val sb = StringBuilder()

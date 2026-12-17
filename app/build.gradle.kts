@@ -15,13 +15,13 @@ android {
     // 所有 .so 均来自 AAR（opencv / sherpa-onnx / camera image_processing），
     // 因此不需要指定 ndkVersion——它既不影响构建也不影响上游预编译库。
     //
-    // ⚠️ 已知问题：debug APK 约 253MB，其中 .so 179.5MB 覆盖 7 个 ABI
-    //（x86_64 67.8MB + x86 52.8MB 设备端用不到）。当前 AGP 版本已移除
-    // android.ndk.abiFilters，splits.abi.include 在 isEnable=false 时也不生效，
-    // 因此这里暂不做过滤。解决方向（二选一）：
-    //   A. 升级 AGP 后加回 ndk { abiFilters("arm64-v8a", "armeabi-v7a") }
-    //   B. 发布走 AAB（bundleRelease），由 bundletool 按设备 ABI 下发，
-    //      实际安装体积约 40MB——这对含 OpenCV/Sherpa 的 App 是标准做法
+    // ⚠️ APK 体积：debug APK 曾达 ~550MB，其中 .so 覆盖 7 个 ABI。x86 / x86_64
+    // 只有模拟器用得到，真机全是 ARM，却在包里占了约 180MB。2026-12-17 实测
+    // AGP 8.7.3 上 `ndk { abiFilters }` 依然有效（旧注释断言「已被 AGP 移除」是错的），
+    // 因此这里只保留真机 ABI。注意：
+    //   - 若要在 x86_64 模拟器上跑 connectedAndroidTest，需临时加回 "x86_64"；
+    //   - 发布仍推荐 `bundleRelease`（AAB），bundletool 会按设备 ABI 下发，
+    //     实机安装体积约 40MB——含 OpenCV/Sherpa 的 App 的标准做法。
 
     defaultConfig {
         applicationId = "com.lecturepal.app"
@@ -34,6 +34,10 @@ android {
 
         vectorDrawables {
             useSupportLibrary = true
+        }
+
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
     }
 

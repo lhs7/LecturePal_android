@@ -21,7 +21,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -59,7 +58,6 @@ class AudioRecordDataSource @Inject constructor(
     private var audioTrackIndex = -1
     private var muxerStarted = false
     private val isRecording = AtomicBoolean(false)
-    private val isPaused = AtomicBoolean(false)
     private var recordingOffsetUs = AtomicLong(0)
     private var currentLectureId = ""
     private var audioFilePath = ""
@@ -143,7 +141,6 @@ class AudioRecordDataSource @Inject constructor(
                 mediaMuxer = MediaMuxer(audioFilePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
 
                 isRecording.set(true)
-                isPaused.set(false)
                 recordingOffsetUs.set(0)
 
                 audioRecord?.startRecording()
@@ -259,7 +256,6 @@ class AudioRecordDataSource @Inject constructor(
         muxerStarted = false
         audioTrackIndex = -1
 
-        isPaused.set(false)
         // 恢复到 IDLE，确保下一次 startRecording 可以重新创建 AudioRecord
         audioState = AudioState.IDLE
         android.util.Log.d(TAG, "AUDIO_RESET_TO_IDLE")
@@ -279,11 +275,6 @@ class AudioRecordDataSource @Inject constructor(
             var presentationTimeUs = 0L
 
             while (isRecording.get() && currentCoroutineContext().isActive) {
-                if (isPaused.get()) {
-                    Thread.sleep(100)
-                    continue
-                }
-
                 val bytesRead = try {
                     record.read(pcmBuffer, 0, pcmBuffer.size)
                 } catch (e: Exception) {
@@ -405,17 +396,7 @@ class AudioRecordDataSource @Inject constructor(
         }
     }
 
-    suspend fun pauseRecording() {
-        lifecycleMutex.withLock { isPaused.set(true) }
-    }
-
-    suspend fun resumeRecording() {
-        lifecycleMutex.withLock { isPaused.set(false) }
-    }
-
     fun isRecording(): Boolean = isRecording.get()
 
     fun getCurrentRecordingOffsetUs(): Long = recordingOffsetUs.get()
-
-    fun addTimestampAnchor(imagePath: String?): String = UUID.randomUUID().toString()
 }
