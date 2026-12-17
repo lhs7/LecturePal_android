@@ -136,13 +136,17 @@ fun PlaybackScreen(
 
     // 从搜索结果点进来：字幕加载完后切到「字幕」Tab 并滚到命中的那条。
     // +1 是列表顶部的「点按任意一行可修正识别文本」提示项。
+    //
+    // 🔴 只做一次。此前每次 `subtitles` 变化（编辑后重载、处理完成后重拉）都会重跑：
+    // 用户切到「会话」Tab 再改一条字幕，就被硬拉回「字幕」Tab 并滚到搜索命中项。
+    var didScrollToHit by rememberSaveable(lectureId) { mutableStateOf(false) }
     LaunchedEffect(initialSubtitleId, subtitles) {
-        if (!initialSubtitleId.isNullOrEmpty() && subtitles.isNotEmpty()) {
-            val index = subtitles.indexOfFirst { it.subtitleId == initialSubtitleId }
-            if (index >= 0) {
-                activeTab = 1
-                subtitleListState.scrollToItem(index + 1)
-            }
+        if (didScrollToHit || initialSubtitleId.isNullOrEmpty() || subtitles.isEmpty()) return@LaunchedEffect
+        val index = subtitles.indexOfFirst { it.subtitleId == initialSubtitleId }
+        if (index >= 0) {
+            activeTab = 1
+            subtitleListState.scrollToItem(index + 1)
+            didScrollToHit = true
         }
     }
 

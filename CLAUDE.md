@@ -25,7 +25,7 @@ Standard Gradle wrapper on Windows (use `./gradlew` in this bash shell; `gradlew
 ./gradlew checkSherpaModel            # verifies Sherpa model assets present (runs in preBuild)
 ```
 
-Existing test classes (all JVM, `app/src/test`): `AiAnalysisUseCaseTest`, `LectureManageUseCaseTest`, `LocalAiSummaryUseCaseTest`. The only instrumented test is `LectureDatabaseMigrationTest` (Room `MigrationTestHelper`).
+Existing test classes (all JVM, `app/src/test`): `AiAnalysisUseCaseTest`, `LectureManageUseCaseTest`, `LectureSearchUseCaseTest`, `ExportNotesUseCaseTest`, `LocalAiSummaryUseCaseTest`, `AiSearchHitTest`, `LegacySubtitleDirMigrationTest`, `OrphanSessionDirCleanupTest` — 49 tests. The only instrumented test is `LectureDatabaseMigrationTest` (Room `MigrationTestHelper`).
 
 No custom lint config beyond AGP defaults. There is no `lint` task tuning — `./gradlew :app:lintDebug` works as standard.
 
@@ -54,6 +54,7 @@ This is the core flow that spans multiple files and is not obvious from any sing
 - **跨讲座全文搜索**：`LectureSearchUseCase` 合并三路结果（标题 `LIKE`、字幕 `LIKE`、`ai_results` 的摘要/重点/关键词 `LIKE`）。转义统一走 `data/local/SqlLike.kt` 的 `escapeLike()`，**不要在 DAO 调用点自己拼转义**；AI 查询失败降级为空列表，不让整次搜索失败。
 - **Markdown 笔记导出**：`ExportNotesUseCase` + 纯函数 `LectureNotesFormatter`，写 `Download/讲忆/讲忆_<标题>_<时间戳>.md`。没有 AI 结果就省略对应章节（不写占位），字幕与 AI 都为空时直接失败，不产出空文件。
 - **点字幕跳视频时刻**：导航路由 `video_player/{lectureId}?path=&sub=&t={startMs}`，播放器在 `STATE_READY` 后 seek 一次。没有成片的会话 `onJumpTo = null`，字幕行退回「点按编辑」。
+- **搜索结果定位**：`PlaybackScreen` 里 `LaunchedEffect(initialSubtitleId, subtitles)` 切到「字幕」Tab 并 `scrollToItem`。**只做一次**（`didScrollToHit` 门闩）——否则编辑字幕或处理完成触发重载时，会把用户从别的 Tab 硬拉回来。
 
 ## Overlay services (in-recording stop control)
 
@@ -63,7 +64,7 @@ When recording starts and the overlay permission is granted, `RecordViewModel` s
 
 ## Critical invariants (do not break these)
 
-- **Room migrations are mandatory.** `LectureDatabase` is at `version = 9` with `ALL_MIGRATIONS` covering 1→9. `AppGlobalModule` intentionally does **not** use `fallbackToDestructiveMigration()` (only `...OnDowngrade`). Adding/modifying an entity field requires: (a) a new `MIGRATION_N_N+1` with the matching `ALTER TABLE`, (b) bump `version`, (c) verify the exported schema JSON in `app/schemas/com.lecturepal.app.data.local.LectureDatabase/{N}.json` matches column-for-column — Room's `onOpen` integrity check will throw `IllegalStateException` on mismatch. Migration tests live in `androidTest` (uses `MigrationTestHelper` reading schemas from `androidTest.assets`). **2026-12-15 真机迁移测试固化的三条规则**:实体非空列的 `ALTER TABLE ADD COLUMN` 必须写 `NOT NULL DEFAULT`(可空性比对严格);迁移 SQL 的 `DEFAULT` 字面量必须与实体 `@ColumnInfo(defaultValue)` 一致(Kotlin 构造默认值不进 schema,不算数);迁移里建的索引必须在实体 `indices` 里同步声明,否则新装库缺索引。
+- **Room migrations are mandatory.** `LectureDatabase` is at `version = 10` with `ALL_MIGRATIONS` covering 1→10. `AppGlobalModule` intentionally does **not** use `fallbackToDestructiveMigration()` (only `...OnDowngrade`). Adding/modifying an entity field requires: (a) a new `MIGRATION_N_N+1` with the matching `ALTER TABLE`, (b) bump `version`, (c) verify the exported schema JSON in `app/schemas/com.lecturepal.app.data.local.LectureDatabase/{N}.json` matches column-for-column — Room's `onOpen` integrity check will throw `IllegalStateException` on mismatch. Migration tests live in `androidTest` (uses `MigrationTestHelper` reading schemas from `androidTest.assets`). **2026-12-15 真机迁移测试固化的三条规则**:实体非空列的 `ALTER TABLE ADD COLUMN` 必须写 `NOT NULL DEFAULT`(可空性比对严格);迁移 SQL 的 `DEFAULT` 字面量必须与实体 `@ColumnInfo(defaultValue)` 一致(Kotlin 构造默认值不进 schema,不算数);迁移里建的索引必须在实体 `indices` 里同步声明,否则新装库缺索引。**删实体同样必须配迁移**(删表改变 identityHash),见 `MIGRATION_9_10`。
 - **WorkManager is manually initialized** in `LectureApplication.onCreate()` (the default `WorkManagerInitializer` ContentProvider is removed in the manifest) because the ContentProvider runs before Hilt injects `HiltWorkerFactory`. Do not re-enable the default initializer.
 - **`foregroundServiceType` on services is required, not optional** under targetSdk 35: `RecordForegroundService`=microphone, `ComposeForegroundService`=mediaPlayback. Removing them causes `SecurityException` on Android 14+.
 - **`debug-android10-crash.md` is stale and wrong.** Its own header says so. It claims permissions/`foregroundServiceType` were removed and that DI was switched to Koin — none of that is true (project uses Hilt, manifest keeps the permissions). Do not make architecture decisions based on it.
@@ -74,6 +75,12 @@ When recording starts and the overlay permission is granted, `RecordViewModel` s
 All media is written under `context.filesDir/lecture/{lectureId}/` — audio `.aac`, raw captures `.jpg`, corrected images in `corrected/`, subtitles, composed video. `ScopedStorageDataSource` owns this layout. **Never use `cacheDir`** for anything that must survive the session — Android may evict it mid-processing.
 
 Corrected images used to land in a *shared* `files/lecture/corrected/` (the path stepped one level too far up), so deleting a session never cleaned them. They now live in `files/lecture/{lectureId}/corrected/`; `LegacyCorrectedDirMigration` moves the old files and rewrites the absolute `capture_images.correctedImagePath` values on first launch. Keep that call **before** worker recovery in `LectureApplication` — composing and playback read the absolute path straight from the DB, so a half-migrated state is a dead link.
+
+**启动期三个磁盘维护任务，顺序不能乱**（`LectureApplication.recoverInterruptedSessions()` 里依次调用，都在 Worker 恢复之前）：
+1. `LegacyCorrectedDirMigration` —— 搬矫正图（见上）。
+2. `LegacySubtitleDirMigration` —— 旧 Worker 把 SRT/VTT 写在共享的 `files/subtitles/`（文件名只带 lectureId 前 8 位），删课清不掉。这个类把文件搬进 `files/lecture/{lectureId}/subtitles.{srt,vtt}` 并**只**更新 `subtitleSrtPath`/`subtitleVttPath` 两列，然后删掉旧目录里没人引用的残留。
+3. `OrphanSessionDirCleanup` —— 回收「有目录、没 DB 行」的 `files/lecture/{id}/`（#28 修复前的历史遗留）。安全约束：查不到 DB 就不动、跳过 `corrected/`、只删静默 ≥1 小时的目录（录制中目录 `lastModified` 一直在变）。
+另外 `deleteSessionWithFiles()` 会**额外**按 DB 里记的绝对路径删一次会话目录之外的字幕文件 —— 迁移没跑成时也不漏。这三处任何一处被删掉，都会回到「删了课存储不降」。
 
 Gallery export: corrected images → `Pictures/讲忆` (`CorrectedImageGallerySaver`); composed video → `Movies/讲忆`, filename prefix `讲忆_` (`copyVideoToPublicAlbum`); the Downloads fallback goes to `Download/讲忆`. `MediaStoreManager`（写根目录 `Pictures`/`Music`，违反命名约定）与整个 `app_config` 表已于 2026-12-17 删除：Room 升 v10 + `MIGRATION_9_10` 里 `DROP TABLE app_config`（删实体必然改变 identityHash，不配迁移老库就打不开）。别再把导出逻辑往「根相册目录」写。
 
@@ -92,6 +99,7 @@ Gallery export: corrected images → `Pictures/讲忆` (`CorrectedImageGallerySa
 - **`dynamicColor = false` 是默认**：Material You 动态取色会被壁纸色覆盖、破坏这套品牌色，不要默认打开（`LecturePalTheme` 保留参数供将来做「跟随壁纸」开关）。
 - **不引入字体资产**：主题只用系统字体族，靠字重/行高/字距微调营造排版感。这是有意取舍（APK 已 ~345MB），不是疏漏。
 - 界面改动应沿用 `MaterialTheme.colorScheme.{primary,secondary,tertiary,...}` 语义色，**不要硬编码新的 hex**；卡片「装订脊」色条、状态胶囊、呼吸红点等细节风格见 `HomeScreen`/`RecordScreen` 注释。
+- **系统 overlay 是 Compose 管不到的唯一例外**：`RecordFloatButtonService` / `ControlPanelService` 用裸 View 绘制，颜色统一收在 `res/values/colors.xml` 的 `overlay_*`（卡片半透明墨底、停止暖红、次要文字），不要再往 Kotlin 里写 `Color.parseColor("#...")`。这两处是录制期唯一的停止入口，改成 ComposeView 需要自建 Lifecycle/SavedStateRegistryOwner，风险（面板空白 = 停不下来）大于收益，保持 View 实现。
 - 若有人想改回 Material 默认紫、加字体资产或默认打开动态取色，先读下面「APK 大小」已知问题再动手。
 
 ## Known issues / not yet actioned

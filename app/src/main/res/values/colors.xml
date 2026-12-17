@@ -9,6 +9,13 @@
     <color name="brand_paper_bg">#FFFAF7F2</color>
     <color name="brand_dark_bg">#FF16181A</color>
 
+    <!-- 系统 overlay（悬浮停止按钮 / 控制面板）：Compose 主题管不到，只能走 View。
+         之前这两个服务里各写了一份 #E6000000 / #E53935 / #B0FFFFFF，散落在代码里
+         无人知道它们是设计决定还是随手取色。统一收在这里，两处共用。 -->
+    <color name="overlay_panel_scrim">#E6000000</color>
+    <color name="overlay_stop">#FFE53935</color>
+    <color name="overlay_text_secondary">#B0FFFFFF</color>
+
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
 </resources>

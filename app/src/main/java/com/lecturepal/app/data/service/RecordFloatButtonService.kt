@@ -14,8 +14,10 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.lecturepal.R
 import com.lecturepal.app.core.LogTrack
 import com.lecturepal.app.data.manager.LectureSessionManager
 import dagger.hilt.android.AndroidEntryPoint
@@ -256,6 +258,8 @@ class RecordFloatButtonService : Service() {
      */
     private inner class StopButtonView(context: Context) : View(context) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        // 颜色只在构造时解析一次：onDraw 每次拖动都会重画，别每帧查资源表
+        private val stopColor = ContextCompat.getColor(context, R.color.overlay_stop)
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
@@ -263,7 +267,7 @@ class RecordFloatButtonService : Service() {
             val cy = height / 2f
             val radius = min(width, height) / 2f
             // 红底圆
-            paint.color = Color.parseColor("#E53935")
+            paint.color = stopColor
             canvas.drawCircle(cx, cy, radius, paint)
             // 白色方块(停止符号)
             val s = radius * 0.55f

@@ -12,6 +12,8 @@ import com.lecturepal.app.core.CrashHandler
 import com.lecturepal.app.domain.model.LectureSession
 import com.lecturepal.app.domain.model.LectureSession.ProcessingStatus
 import com.lecturepal.app.data.local.LegacyCorrectedDirMigration
+import com.lecturepal.app.data.local.LegacySubtitleDirMigration
+import com.lecturepal.app.data.local.OrphanSessionDirCleanup
 import com.lecturepal.app.domain.repository.ILectureRepo
 import com.lecturepal.worker.LectureProcessingWorker
 import dagger.hilt.android.HiltAndroidApp
@@ -43,6 +45,12 @@ class LectureApplication : Application(), Configuration.Provider {
 
     @Inject
     lateinit var legacyCorrectedMigration: LegacyCorrectedDirMigration
+
+    @Inject
+    lateinit var legacySubtitleMigration: LegacySubtitleDirMigration
+
+    @Inject
+    lateinit var orphanSessionDirCleanup: OrphanSessionDirCleanup
 
     @Inject
     lateinit var crashHandler: CrashHandler
@@ -87,6 +95,12 @@ class LectureApplication : Application(), Configuration.Provider {
             // correctedImagePath 绝对路径，若 DB 已指向新位置而文件还在旧目录，
             // 那一刻读到的就是死链。详见 LegacyCorrectedDirMigration 的注释。
             legacyCorrectedMigration.migrateIfNeeded()
+            // 老字幕同样在共享目录 files/subtitles/ 里，播放器读的是 DB 里的绝对路径，
+            // 搬完才谈得上「删课删字幕」。必须早于 Worker 恢复与播放。
+            legacySubtitleMigration.migrateIfNeeded()
+            // 没有 DB 行的会话目录是纯垃圾（#28 修复前的历史遗留），顺手回收。
+            // 放在迁移之后：旧共享目录搬空后这里才好判断。
+            orphanSessionDirCleanup.cleanUpIfNeeded()
             // 让 WorkManager 先处理磁盘上已持久化的任务，再补漏
             delay(1000)
             val result = lectureRepo.getInterruptedSessions()

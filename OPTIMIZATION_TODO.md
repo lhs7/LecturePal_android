@@ -453,7 +453,6 @@
 - **注意:** 若团队常用 x86_64 模拟器,需用 productFlavor 保留该 ABI
 - **价值:** 开发体验(每次 `assembleDebug` + `adb install` 传 552MB);release 走 AAB 不受影响
 - **状态:** ✅ 完成(2026-12-17 实测:AGP 8.7.3 上 `defaultConfig { ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") } }` **完全有效**,旧注释「AGP 已移除 abiFilters」是错的。debug APK **552,959,802 → 362,189,759 字节(527.3MB → 345.4MB,−34.5%)**,包内 `lib/` 只剩两个 ARM ABI(100.4MB;原 281.8MB,其中 x86 83.8MB + x86_64 97.6MB 是白占)。注意:在 x86_64 模拟器上跑 `connectedAndroidTest` 需临时加回 `"x86_64"`;release 仍建议 `bundleRelease`)
-- **状态:** ⬜
 
 ### 44. 文档与仓库卫生:CLAUDE.md / AGENTS.md / README 均有过时内容 ✅已复核
 - `CLAUDE.md:13`、`AGENTS.md:7` 写 **Room v8**,实际 `LectureDatabase.kt:27` 是 **v9**(同一份 CLAUDE.md 的 invariants 段又写 v9,自相矛盾)
@@ -538,3 +537,59 @@
 - `AGENTS.md`（改写为指向 CLAUDE.md 的指针）、`README.md`、`CLAUDE.md`
 
 **结论：** 清单 45 项全部关闭（其中录制/合成/相册路径类仍需真机回归，已在各条标注「待真机」）。
+
+---
+
+## 📅 2026-12-17 第五轮：磁盘尾巴 + 视觉收口（#46~#48）
+
+> 用户要求「继续优化剩余的问题」。45 项已全关，这轮处理的是各条状态里剩下的
+> 「未解决 / 风险」项（见 `current-progress.md`），都是**不影响主流程但会慢慢漏**的：
+> 老数据清不掉、颜色散落在 View 代码里、搜索定位会抢 Tab。
+> 验证：`:app:compileDebugKotlin` ✅、`:app:testDebugUnitTest` ✅（49 用例）。
+
+### 46. 老字幕文件留在共享目录 + 孤儿会话目录永不回收 ✅已复核
+- **现状：** 旧 Worker 把 SRT/VTT 写进共享的 `files/subtitles/`（文件名只带 lectureId 前 8 位）。
+  新写入早已改到会话目录，但**历史文件没人搬**：`deleteSessionWithFiles()` 只删
+  `files/lecture/{id}/`，这些文件既清不掉也找不到主人。另外 #28 修复前删课只删 DB 行，
+  历史遗留的孤儿会话目录（原片 + 成片 + 矫正图，实测数百 MB/场）也没人回收。
+- **方案：** 新增 `LegacySubtitleDirMigration`（搬文件 + 只更新 `subtitleSrtPath`/`subtitleVttPath`
+  两列，旧目录残留按「有没有 DB 行引用」清理）与 `OrphanSessionDirCleanup`
+  （删「有目录、没 DB 行」的会话目录）。两者都在 `LectureApplication` 里、**Worker 恢复之前**跑。
+  `deleteSessionWithFiles()` 再补一道：按 DB 里记的绝对路径删会话目录**之外**的字幕文件。
+- **安全约束（误删代价不可逆，已单测锁住）：** 查不到 DB 就不动手；跳过 `corrected/`
+  （归矫正图迁移管）；只删静默 ≥1 小时的目录（录制中 `lastModified` 一直在变）。
+- **状态：** ✅ 完成（2026-12-17：`LegacySubtitleDirMigration.kt`、`OrphanSessionDirCleanup.kt`、
+  `LectureSessionDao` 三个纯查询/定向 UPDATE（`getSessionsWithLegacySubtitlePaths` /
+  `getAllSessionIds` / `updateSubtitlePaths`，**不改 schema、无需迁移**）、
+  `LectureRepoImpl.deleteSubtitleFilesOutsideSessionDir`、`LectureApplication` 接线。
+  `OrphanSessionDirCleanupTest` 4 用例锁安全约束、`LegacySubtitleDirMigrationTest` 5 用例锁「先复制→写库→删旧文件」的顺序（DB 写失败必须回滚，不能留死链）。**待真机**：冷启动后 `files/subtitles/` 应消失、
+  字幕仍能播）
+
+### 47. 系统 overlay 的四个颜色硬编码在 Kotlin 里 ✅已复核
+- **位置：** `ControlPanelService.kt`（`#E6000000` / `#E53935` / `#B0FFFFFF`）、
+  `RecordFloatButtonService.kt`（`#E53935`）
+- **问题：** 违反 CLAUDE.md「不要硬编码新的 hex」；而且同一份红色在两个服务里各写一遍，
+  没人知道它是设计决定还是随手取色。这两个服务是录制期唯一的停止入口，视觉上也不该
+  和 App 内其它界面脱节。
+- **方案：** 收进 `res/values/colors.xml` 的 `overlay_panel_scrim` / `overlay_stop` /
+  `overlay_text_secondary`，两处共用 `ContextCompat.getColor`；悬浮按钮的颜色在构造时
+  解析一次（`onDraw` 每次拖动都会重画，别每帧查资源表）。
+- **不做：** 不把 overlay 改写成 ComposeView —— 需要自建 Lifecycle / SavedStateRegistryOwner，
+  面板空白 = 录不下来也停不掉，风险大于收益。已在 CLAUDE.md 写明这是有意的例外。
+- **状态：** ✅ 完成（2026-12-17）
+
+### 48. 从搜索进入详情页的定位会反复抢 Tab ✅已复核
+- **位置：** `PlaybackScreen.kt` 的 `LaunchedEffect(initialSubtitleId, subtitles)`
+- **问题：** key 里有 `subtitles`，而编辑一条字幕（保存后重载）、处理完成（重拉字幕）
+  都会让这个列表换新引用 → 每次都会 `activeTab = 1` + 滚回搜索命中的那条。用户切到
+  「会话」Tab 改完一条字幕就被硬拉回「字幕」Tab。
+- **方案：** 加 `rememberSaveable(lectureId)` 的一次性门闩 `didScrollToHit`，只在首次定位。
+- **状态：** ✅ 完成（2026-12-17。**待真机**：搜索进入 → 切 Tab → 编辑字幕 → 不应被拉回）
+
+**顺手的小清理：**
+- `LocalAiSummaryUseCase.updateSubtitleText` 补空文本守卫（UI 已禁用保存按钮，这里是兜底）
+- `ScopedStorageDataSource` 删掉两个无用 import（`MediaScannerConnection` / `Uri`）
+
+**仍然开着（都要真机，不在纯代码轮里做）：** 老会话字幕/矫正图迁移的真机验证、
+导出 `.md` 在 vivo 文件管理是否可见、混合朝向讲座的回退图仍是竖条、约 2/3 出画图检测不到、
+`ControlPanelService` 保持 View 实现（有意）。

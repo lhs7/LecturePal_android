@@ -94,6 +94,9 @@ class LocalAiSummaryUseCase @Inject constructor(
         newText: String
     ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
+            // UI 已经禁用了「保存」按钮，这里再守一道：空文本会把这一条字幕
+            // 变成空 cue（播放器会闪一下空白、导出时被跳过），不是用户想要的编辑。
+            if (newText.isBlank()) return@withContext Result.failure(400, "字幕内容不能为空")
             val existing = subtitleRepo.getSubtitleById(subtitleId)
                 ?: return@withContext Result.failure(404, "字幕不存在，可能已被重新生成")
             subtitleRepo.saveSubtitle(existing.copy(text = newText.trim()))

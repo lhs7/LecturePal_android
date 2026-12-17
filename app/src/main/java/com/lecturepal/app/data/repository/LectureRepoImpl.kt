@@ -93,6 +93,10 @@ class LectureRepoImpl @Inject constructor(
         return try {
             withContext(dispatcherProvider.io) {
                 val sessionDir = File(context.filesDir, "lecture/$id")
+                // 🔴 老会话的字幕文件可能仍指向共享目录 files/subtitles/（新版已固定落
+                // 会话目录，历史数据由 LegacySubtitleDirMigration 搬迁）。删目录清不到
+                // 它们 —— 这里按 DB 里记的绝对路径补删一次，搬迁没跑成也不会漏文件。
+                deleteSubtitleFilesOutsideSessionDir(id, sessionDir)
                 if (sessionDir.exists() && !sessionDir.deleteRecursively()) {
                     // 文件删不掉不阻塞 DB 删除：否则用户会看到「删除失败」但目录还在。
                     LogTrack.e("deleteSessionWithFiles: 目录删除失败 id=$id path=${sessionDir.absolutePath}")
@@ -106,6 +110,35 @@ class LectureRepoImpl @Inject constructor(
         } catch (e: Exception) {
             LogTrack.e("deleteSessionWithFiles error: ${e.message}", e)
             Result.failure(500, "删除失败: ${e.message}")
+        }
+    }
+
+    /**
+     * 删掉落在会话目录**之外**的字幕文件（历史 `files/subtitles/` 布局）。
+     *
+     * 会话目录内的文件随 `deleteRecursively()` 一起走，重复删只会是空操作，
+     * 所以这里只补刀外部的；顺手把清空了的旧共享目录一起删掉。
+     */
+    private suspend fun deleteSubtitleFilesOutsideSessionDir(lectureId: String, sessionDir: File) {
+        val session = database.lectureSessionDao().getSessionById(lectureId) ?: return
+        val sessionPrefix = sessionDir.absolutePath + File.separator
+        var touchedLegacyDir = false
+
+        listOfNotNull(session.subtitleSrtPath, session.subtitleVttPath)
+            .map(::File)
+            .filter { !it.absolutePath.startsWith(sessionPrefix) }
+            .forEach { file ->
+                runCatching {
+                    if (file.exists() && file.delete()) touchedLegacyDir = true
+                }.onFailure {
+                    LogTrack.e("deleteSessionWithFiles: 字幕文件删除失败 path=${file.absolutePath}")
+                }
+            }
+
+        if (touchedLegacyDir) {
+            // 旧共享目录空了就删，避免留下一个永远不用的空壳
+            File(context.filesDir, "subtitles").takeIf { it.isDirectory && it.listFiles().isNullOrEmpty() }
+                ?.delete()
         }
     }
 

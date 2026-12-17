@@ -12,6 +12,8 @@ import android.view.Gravity
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.content.ContextCompat
+import com.lecturepal.R
 import com.lecturepal.app.core.LogTrack
 import com.lecturepal.app.data.manager.LectureSessionManager
 import dagger.hilt.android.AndroidEntryPoint
@@ -133,10 +135,10 @@ class ControlPanelService : Service() {
                 OverlayWindowUtils.dp(context, 32),
                 OverlayWindowUtils.dp(context, 24)
             )
-            // 半透明黑圆角卡片
+            // 半透明黑圆角卡片（overlay 底下是什么背景都可能，必须自带对比度）
             background = GradientDrawable().apply {
                 cornerRadius = OverlayWindowUtils.dp(context, 24).toFloat()
-                setColor(Color.parseColor("#E6000000"))
+                setColor(ContextCompat.getColor(context, R.color.overlay_panel_scrim))
             }
         }
 
@@ -161,7 +163,7 @@ class ControlPanelService : Service() {
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 cornerRadius = OverlayWindowUtils.dp(context, 16).toFloat()
-                setColor(Color.parseColor("#E53935"))
+                setColor(ContextCompat.getColor(context, R.color.overlay_stop))
             }
             setPadding(
                 OverlayWindowUtils.dp(context, 48),
@@ -177,7 +179,7 @@ class ControlPanelService : Service() {
         val collapseBtn = TextView(context).apply {
             text = "收起"
             textSize = 14f
-            setTextColor(Color.parseColor("#B0FFFFFF"))
+            setTextColor(ContextCompat.getColor(context, R.color.overlay_text_secondary))
             gravity = Gravity.CENTER
             setPadding(
                 OverlayWindowUtils.dp(context, 24),

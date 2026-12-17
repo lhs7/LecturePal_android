@@ -57,6 +57,34 @@ interface LectureSessionDao {
     @Query("UPDATE lecture_sessions SET title = :title WHERE lectureId = :id")
     suspend fun updateTitle(id: String, title: String): Int
 
+    /**
+     * 只更新字幕产物路径，**不动** subtitleCueCount。
+     *
+     * 用于 [com.lecturepal.app.data.local.LegacySubtitleDirMigration] 搬迁老字幕文件：
+     * 那种场景下字幕条数没变，重写 cueCount 反而要先把整行读出来。
+     */
+    @Query("UPDATE lecture_sessions SET subtitleSrtPath = :srtPath, subtitleVttPath = :vttPath WHERE lectureId = :id")
+    suspend fun updateSubtitlePaths(id: String, srtPath: String?, vttPath: String?)
+
+    /**
+     * 字幕文件仍指向旧共享目录（`files/subtitles/`）的会话。
+     *
+     * 旧 Worker 把 SRT/VTT 写在共享目录、文件名只带 lectureId 前 8 位，删课清不掉。
+     * 新写入早已落在会话目录，这里只负责把历史数据搬过去。
+     */
+    @Query(
+        """
+        SELECT * FROM lecture_sessions
+        WHERE subtitleSrtPath LIKE '%/files/subtitles/%'
+           OR subtitleVttPath LIKE '%/files/subtitles/%'
+        """
+    )
+    suspend fun getSessionsWithLegacySubtitlePaths(): List<LectureSessionEntity>
+
+    /** 全部会话 id —— 孤儿目录清理用（判断 `files/lecture/{id}/` 是否还有主人）。 */
+    @Query("SELECT lectureId FROM lecture_sessions")
+    suspend fun getAllSessionIds(): List<String>
+
     @Query("UPDATE lecture_sessions SET processingProgress = :progress, processingStage = :stage, processingStageDetail = :detail WHERE lectureId = :id")
     suspend fun updateProcessingProgress(id: String, progress: Int, stage: String, detail: String = "")
 

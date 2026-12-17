@@ -2,8 +2,6 @@ package com.lecturepal.app.data.local
 
 import android.content.ContentValues
 import android.content.Context
-import android.media.MediaScannerConnection
-import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.util.Log

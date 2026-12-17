@@ -115,6 +115,7 @@ app/src/main/java/com/lecturepal/app/
 - [x] 第二轮审计修复:删讲座同时清磁盘、AI 摘要真调 Provider、悬浮面板停止后 UI 不再卡死、录制中返回键不再丢会话(OPTIMIZATION_TODO #28~#41)
 - [x] 复习能力:字幕编辑 / 跨讲座全文搜索(标题 + 字幕 + AI 笔记)/ 点字幕跳视频时刻 / Markdown 笔记导出
 - [x] 卫生收尾:清掉 ~600 行死代码、Room v10 迁移删 `app_config` 死表、ABI 过滤把 debug APK 从 553MB 降到 362MB、文档同步
+- [x] 磁盘尾巴:老字幕文件从共享目录搬回会话目录、回收「有目录没记录」的孤儿会话目录、删课连字幕一起删
 - [ ] 单元测试继续覆盖(ViewModel / Repository 层)
 - [ ] 多语言界面
 
