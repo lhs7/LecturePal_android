@@ -216,15 +216,25 @@ class Media3ComposeDataSource @Inject constructor(
     }
 
     /**
-     * 删除会话目录里除 [keepPath] 之外的旧成片（`final_*.mp4`）。
+     * 删除会话目录里除 [keepPath] 之外的旧成片。
      *
-     * 只删 final_ 前缀，绝不碰 `video_`（原始录像）和 `slideshow_`（Pass 1 中间产物）。
+     * 🔴 必须同时匹配 `final_` 和 `slideshow_`：没有字幕时 Pass 2 不跑，
+     * `finalPath` 直接就是 Pass 1 的 `slideshow_<ts>.mp4`（见
+     * [ScopedStorageDataSource.isStaleCompositionOutput]）。
+     * 此前这里只删 `final_`，于是「无字幕讲座重合一次多一个 5~50MB 的 slideshow」
+     * ——真机实测同一个会话目录里堆了三份（23:10 两份 + 23:21 一份）。
+     * 进到这里的时刻 Pass 2 已经结束、本次的 slideshow 也已按需删掉，
+     * 再加上 [isComposing] 的全局互斥，不会误删在途的中间产物。
      */
     private fun cleanupOldFinals(keepPath: String) {
         try {
             val dir = File(keepPath).parentFile ?: return
             dir.listFiles()
-                ?.filter { it.isFile && it.name.startsWith("final_") && it.absolutePath != keepPath }
+                ?.filter {
+                    it.isFile &&
+                        ScopedStorageDataSource.isStaleCompositionOutput(it.name) &&
+                        it.absolutePath != keepPath
+                }
                 ?.forEach { old ->
                     if (!old.delete()) {
                         android.util.Log.w(TAG, "OLD_FINAL_DELETE_FAILED ${old.name}")

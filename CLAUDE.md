@@ -25,7 +25,7 @@ Standard Gradle wrapper on Windows (use `./gradlew` in this bash shell; `gradlew
 ./gradlew checkSherpaModel            # verifies Sherpa model assets present (runs in preBuild)
 ```
 
-Existing test classes (all JVM, `app/src/test`): `AiAnalysisUseCaseTest`, `LectureManageUseCaseTest`, `LectureSearchUseCaseTest`, `ExportNotesUseCaseTest`, `LocalAiSummaryUseCaseTest`, `AiSearchHitTest`, `LegacySubtitleDirMigrationTest`, `OrphanSessionDirCleanupTest` — 49 tests. The only instrumented test is `LectureDatabaseMigrationTest` (Room `MigrationTestHelper`).
+Existing test classes (all JVM, `app/src/test`): `AiAnalysisUseCaseTest`, `LectureManageUseCaseTest`, `LectureSearchUseCaseTest`, `ExportNotesUseCaseTest`, `LocalAiSummaryUseCaseTest`, `AiSearchHitTest`, `LegacySubtitleDirMigrationTest`, `OrphanSessionDirCleanupTest`, `CompositionOutputCleanupTest` — 53 tests. The only instrumented test is `LectureDatabaseMigrationTest` (Room `MigrationTestHelper`; 7/7 green on the vivo device 2026-12-18, including the full 4→10 chain).
 
 No custom lint config beyond AGP defaults. There is no `lint` task tuning — `./gradlew :app:lintDebug` works as standard.
 
@@ -113,7 +113,7 @@ Gallery export: corrected images → `Pictures/讲忆` (`CorrectedImageGallerySa
   - Renaming a lecture goes through `LectureSessionDao.updateTitle` (targeted UPDATE). Never `getSessionById → copy(title) → saveSession` — that overwrites concurrent `videoPath`/progress writes.
   - `LectureRepoImpl.deleteSession()` deletes files too (it delegates to `deleteSessionWithFiles`, which also clears `ai_results` — that table has no FK).
   - `RecordViewModel` observes `LectureSessionManager.sessionState`, so a stop initiated by the floating panel (which bypasses the ViewModel) still finalises the UI and schedules the Worker.
-  - Pass 1 of composition writes `slideshow_<ts>.mp4`; only the camera recording may use the `video_` prefix (`findRawVideoPath` picks the largest `video_*`).
+  - Pass 1 of composition writes `slideshow_<ts>.mp4`; only the camera recording may use the `video_` prefix (`findRawVideoPath` picks the largest `video_*`). **旧成片清理必须同时认这两个前缀**（`ScopedStorageDataSource.isStaleCompositionOutput`）：没有字幕时 Pass 2 不跑，`finalPath` 就是 Pass 1 的 `slideshow_*.mp4`，只删 `final_` 会让「无字幕讲座每重合一次多留一份 5~50MB 文件」——2026-12-18 真机实测同一目录堆了三份才发现。
 - **APK size:** debug APK ~345MB — 2 ABIs of `.so` (arm64-v8a 59.6MB + armeabi-v7a 40.7MB, OpenCV + Sherpa-ONNX + CameraX image_processing) plus ~190MB of Sherpa assets. `android.ndk.abiFilters` **does** work on AGP 8.7 (measured 2026-12-17; the old "AGP removed it" comment was wrong). Release should still ship as an **AAB** (`bundleRelease`) so bundletool delivers the per-device ABI (~40MB installed).
 
 ## Verifying on the real device (vivo V2057A, Android 10 / API 29)

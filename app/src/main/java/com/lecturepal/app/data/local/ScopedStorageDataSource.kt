@@ -36,6 +36,20 @@ class ScopedStorageDataSource @Inject constructor(
 
         /** 文件名前缀用中文名（CLAUDE.md「命名」段的约定）。 */
         private const val ALBUM_FILE_PREFIX = "讲忆_"
+
+        /**
+         * 会话目录里「上一轮合成留下的产物」的判据。
+         *
+         * - `final_<ts>.mp4`：有字幕时 Pass 2 的成品
+         * - `slideshow_<ts>.mp4`：Pass 1 中间产物；**没有字幕时它本身就是成品**
+         *   （`finalPath = slideshowPath`），所以也必须参与清理
+         *
+         * 绝不匹配 `video_`（原始录像）与 `audio_` / `image_` 等原始素材。
+         * 抽成纯函数是为了单测「无字幕的重合不会堆文件」这条规则。
+         */
+        internal fun isStaleCompositionOutput(name: String): Boolean =
+            name.endsWith(".mp4") &&
+                (name.startsWith("final_") || name.startsWith("slideshow_"))
     }
 
     /**

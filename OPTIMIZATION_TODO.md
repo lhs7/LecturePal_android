@@ -593,3 +593,43 @@
 **仍然开着（都要真机，不在纯代码轮里做）：** 老会话字幕/矫正图迁移的真机验证、
 导出 `.md` 在 vivo 文件管理是否可见、混合朝向讲座的回退图仍是竖条、约 2/3 出画图检测不到、
 `ControlPanelService` 保持 View 实现（有意）。
+
+---
+
+## 📅 2026-12-18 第六轮：真机回归（vivo V2057A / Android 10）
+
+> 用户要求「现在开始真机测试」。这一轮不新增功能，而是把第五轮的改动全部放到真机上验，
+> 顺带查出并修掉一个**只有真机才暴露**的存储泄漏（#49）。
+> 验证方式按 CLAUDE.md 的约定：**只看 DB + 产物，不看日志**（这台 vivo 只留 E 级日志）。
+
+### 49. 没有字幕的讲座每重合一次就多一份 `slideshow_*.mp4`，永远删不掉 ✅已修
+- **真机证据：** 同一个会话目录里堆了三份 `slideshow_<ts>.mp4`（5.47MB × 3，23:10 两份 + 23:21 一份）。
+- **根因：** #40 把 Pass 1 的前缀从 `final_` 改成 `slideshow_`（避免和摄像头原片 `video_` 撞车），
+  但 `cleanupOldFinals()` 的过滤条件仍是 `startsWith("final_")`。而**没有字幕时 Pass 2 不跑**，
+  `finalPath = slideshowPath`，于是上一轮的「成品」根本不进清理名单。
+  叠加 `LectureSession.isComposedVideo` 只认 `final_` 前缀 → 详情页一直显示「待合成」→
+  用户会再点一次「合成视频」→ 再漏一份。
+- **修复：** 判据抽成 `ScopedStorageDataSource.isStaleCompositionOutput(name)`
+  （`final_*.mp4` 或 `slideshow_*.mp4`，只认 `.mp4`，绝不碰 `video_` / `audio_` / `image_`），
+  `cleanupOldFinals()` 改用它。新增 `CompositionOutputCleanupTest` 4 用例锁住这条规则。
+- **真机复验：** 重装后对同一会话再点一次「合成视频」，目录里的三份旧 `slideshow_*` 全被清掉，
+  只剩本次产物 + 原始素材 ✅
+
+### 真机验证清单（第五轮遗留九项）
+
+| # | 项 | 结果 |
+|---|---|---|
+| ① | 冷启动搬迁老字幕（`files/subtitles/` → 会话目录） | ✅ 旧目录消失、`files/lecture/{id}/subtitles.{srt,vtt}` 到位、DB 两列改写、cueCount 不变；再造一次旧布局后重启，搬迁照样生效（幂等） |
+| ② | 删讲座后会话目录外无残留 | ✅ 会话目录、字幕、DB 行、`ai_results` 全部清掉 |
+| ③ | 搜索结果定位只做一次（`didScrollToHit` 门闩） | ⚠️ 未能在真机复现：重新加载字幕的触发条件是「处理中 → 完成」，而「重新生成字幕与摘要」会跳到独立页面。以代码 + 单测为准 |
+| ④ | overlay 面板配色 | ✅ 截图取色：面板 `(25,24,24)`＝`#E6000000` 叠暖纸底的理论值，停止键 `(229,57,53)`＝`#E53935` |
+| ⑤ | 字幕编辑 → 播放器 VTT 同步 | ✅ 编辑后 `.srt` 与 `.vtt` 同时被重写，cue 编号与时间轴正确 |
+| ⑤ | 导出 `.md` 在 vivo 文件管理可见 | ✅ `/sdcard/Download/讲忆/讲忆_<标题>_<ts>.md` 落盘，内容含逐字稿（含刚改过的那条） |
+| ⑤ | 点字幕跳到视频对应时刻 | ✅ 点第二条 cue（3.000s）→ 播放器停在 `00:03`，烧录字幕同屏可见 |
+| ⑤ | 字幕烧录（Pass 2） | ✅ 造了两条字幕再合成，产出 `final_<ts>.mp4`，中间 `slideshow_*` 被删；成片里字幕位置/字号正常 |
+| ⑤ | Room v9→v10 升级能打开 | ✅ 真机跑 `connectedDebugAndroidTest`：**7/7 通过**（含 4→10 整链、`app_config` 必须消失、`lecture_sessions` 结构不变） |
+
+**另外发现（未改，属设计取舍）：** 没有字幕的讲座合成后 `videoPath` 指向 `slideshow_*.mp4`，
+而 `isComposedVideo` 只认 `final_` 前缀 → 详情页仍显示「待合成」，用户会反复点合成。
+是否把「无字幕的 slideshow」也视为已合成，需要在「状态不误报」和「别诱导重复合成」之间选一个。
+
