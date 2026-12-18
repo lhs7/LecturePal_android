@@ -100,7 +100,24 @@ fun AppNavigation(
                     val encodedVideo = URLEncoder.encode(videoPath, "UTF-8")
                     val encodedSub = if (subtitlePath != null) URLEncoder.encode(subtitlePath, "UTF-8") else ""
                     navController.navigate("video_player/$lid?path=$encodedVideo&sub=$encodedSub&t=$startTimeMs")
+                },
+                onOpenImage = { index ->
+                    navController.navigate("image_viewer/$lectureId?index=$index")
                 }
+            )
+        }
+        composable(
+            "image_viewer/{lectureId}?index={index}",
+            arguments = listOf(
+                navArgument("lectureId") { type = NavType.StringType },
+                navArgument("index") { type = NavType.IntType; defaultValue = 0 }
+            )
+        ) { backStackEntry ->
+            val lectureId = backStackEntry.arguments?.getString("lectureId") ?: return@composable
+            com.lecturepal.app.feature.ui.playback.ImageViewerScreen(
+                lectureId = lectureId,
+                initialIndex = backStackEntry.arguments?.getInt("index") ?: 0,
+                onBack = { navController.popBackStack() }
             )
         }
         composable(

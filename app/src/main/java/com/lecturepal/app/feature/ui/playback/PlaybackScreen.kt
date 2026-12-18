@@ -115,7 +115,9 @@ fun PlaybackScreen(
     initialSubtitleId: String? = null,
     onBack: () -> Unit,
     /** lectureId, videoPath, subtitlePath, startTimeMs（0 = 从头播） */
-    onPlayVideo: (String, String, String?, Long) -> Unit = { _, _, _, _ -> }
+    onPlayVideo: (String, String, String?, Long) -> Unit = { _, _, _, _ -> },
+    /** 点开第 index 张抓拍图（进入全屏查看器） */
+    onOpenImage: (Int) -> Unit = {}
 ) {
     val viewModel: PlaybackViewModel = hiltViewModel()
     val uiState by viewModel.uiState.collectAsState()
@@ -216,7 +218,7 @@ fun PlaybackScreen(
                                 }
                             )
                             2 -> SlicesTab(audioSlices, viewModel)
-                            else -> ImagesTab(captureImages)
+                            else -> ImagesTab(captureImages, onOpenImage)
                         }
                     }
                 }
@@ -957,7 +959,10 @@ fun SlicesTab(
 }
 
 @Composable
-fun ImagesTab(images: List<com.lecturepal.app.domain.model.CaptureImage>) {
+fun ImagesTab(
+    images: List<com.lecturepal.app.domain.model.CaptureImage>,
+    onOpenImage: (Int) -> Unit = {}
+) {
     if (images.isEmpty()) {
         EmptyState(
             icon = Icons.Default.Image,
@@ -974,7 +979,7 @@ fun ImagesTab(images: List<com.lecturepal.app.domain.model.CaptureImage>) {
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             gridItemsIndexed(images) { index, image ->
-                ImageTile(index = index, image = image)
+                ImageTile(index = index, image = image, onClick = { onOpenImage(index) })
             }
         }
     }
@@ -983,7 +988,8 @@ fun ImagesTab(images: List<com.lecturepal.app.domain.model.CaptureImage>) {
 @Composable
 private fun ImageTile(
     index: Int,
-    image: com.lecturepal.app.domain.model.CaptureImage
+    image: com.lecturepal.app.domain.model.CaptureImage,
+    onClick: () -> Unit = {}
 ) {
     // 只有成功矫正（MODE_CORRECTED）才展示矫正图；低分回退产物是
     // 扭曲废片/原图副本，展示原图更诚实（下方仍会标注回退原因）。
@@ -991,7 +997,9 @@ private fun ImageTile(
         !image.correctedImagePath.isNullOrEmpty()
     ) image.correctedImagePath!! else image.imagePath
 
-    SurfaceCard(modifier = Modifier.fillMaxWidth(), contentPadding = 0.dp) {
+    // 卡片整体可点：进全屏查看器（原图 / 缩放）。网格里是 Crop 过的
+    // 16:9 缩略图，看不清 PPT 小字，必须给一条「看大图」的路。
+    SurfaceCard(modifier = Modifier.fillMaxWidth(), onClick = onClick, contentPadding = 0.dp) {
         // 🔴 必须传 File 而非裸路径字符串：imagePath 是 /data/.../foo.jpg
         // 这种无 scheme 的绝对路径，Coil 2.x 的 String→Uri 映射对无 scheme
         // 的 Uri 不匹配任何 fetcher（FileUriFetcher 只认 file://），会静默
