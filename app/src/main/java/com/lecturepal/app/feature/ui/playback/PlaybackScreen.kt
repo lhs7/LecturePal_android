@@ -78,7 +78,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.lecturepal.app.data.local.PerspectiveCorrector
@@ -779,7 +779,9 @@ fun SubtitlesTab(
                     modifier = Modifier.padding(bottom = 6.dp)
                 )
             }
-            itemsIndexed(subtitles) { index, subtitle ->
+            // key = subtitleId：编辑一行字幕会整表重载，没有 key 时 Lazy 只能按 index
+            // 复用节点，滚动位置与行内状态会被「错位」到相邻行。
+            itemsIndexed(subtitles, key = { _, subtitle -> subtitle.subtitleId }) { index, subtitle ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -912,7 +914,8 @@ fun SlicesTab(
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            itemsIndexed(slices) { index, slice ->
+            // key = sliceId：重新切片 / 处理后整表重载，按 index 复用会错位。
+            itemsIndexed(slices, key = { _, slice -> slice.sliceId }) { index, slice ->
                 SurfaceCard(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
@@ -978,7 +981,9 @@ fun ImagesTab(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            gridItemsIndexed(images) { index, image ->
+            // key = captureId：Worker 补矫正完成会让整表重载，按 index 复用会把
+            // 新路径喂给旧节点，缩略图出现「同一张图闪一下旧内容」。
+            gridItemsIndexed(images, key = { _, image -> image.captureId }) { index, image ->
                 ImageTile(index = index, image = image, onClick = { onOpenImage(index) })
             }
         }
@@ -1005,18 +1010,32 @@ private fun ImageTile(
         // 的 Uri 不匹配任何 fetcher（FileUriFetcher 只认 file://），会静默
         // 加载失败、图片空白——表现为“图片看不了”。传 File 则走 FileUriMapper
         // 映射成 file:// Uri，正常加载。
-        AsyncImage(
-            model = ImageRequest.Builder(LocalContext.current)
-                .data(File(imagePath))
-                .crossfade(220)
-                .build(),
-            contentDescription = "抓拍图片 ${index + 1}",
+        // 缩略图失败态：先铺一层软底 + 图标，AsyncImage 盖上去。解码失败 /
+        // 文件被删时 Coil 不绘制任何东西，图标自然露出来，不会留一块空白
+        // （与首页缩略图同一口径，见 HomeScreen.LectureThumbnail）。
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-            contentScale = ContentScale.Crop
-        )
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                Icons.Default.Slideshow,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                modifier = Modifier.size(22.dp)
+            )
+            AsyncImage(
+                model = ImageRequest.Builder(LocalContext.current)
+                    .data(File(imagePath))
+                    .crossfade(220)
+                    .build(),
+                contentDescription = "抓拍图片 ${index + 1}",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        }
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
             Text(
                 text = "第 ${index + 1} 张 · ${formatTime(image.audioTimestampUs / 1000)}",

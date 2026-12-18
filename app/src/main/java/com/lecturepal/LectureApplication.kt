@@ -9,6 +9,7 @@ import androidx.work.OneTimeWorkRequest
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.lecturepal.app.core.CrashHandler
+import com.lecturepal.app.core.OpenCvInit
 import com.lecturepal.app.domain.model.LectureSession
 import com.lecturepal.app.domain.model.LectureSession.ProcessingStatus
 import com.lecturepal.app.data.local.LegacyCorrectedDirMigration
@@ -17,7 +18,6 @@ import com.lecturepal.app.data.local.OrphanSessionDirCleanup
 import com.lecturepal.app.domain.repository.ILectureRepo
 import com.lecturepal.worker.LectureProcessingWorker
 import dagger.hilt.android.HiltAndroidApp
-import org.opencv.android.OpenCVLoader
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -74,7 +74,10 @@ class LectureApplication : Application(), Configuration.Provider {
         // 手动初始化 WorkManager —— 必须在 super.onCreate() 之后，
         // 因为 Hilt 注入在 Hilt_LectureApplication.onCreate() 中完成
         WorkManager.initialize(this, workManagerConfiguration)
-        initOpenCV()
+        // 🔴 OpenCV 原生库（~30MB 的 libopencv_java4.so）改为后台预热，
+        // 不再在主线程同步加载。首屏用不到 OpenCV，真正用到时
+        // PerspectiveCorrector 会调 OpenCvInit.ensureLoaded() 同步兜底。
+        applicationScope.launch { OpenCvInit.ensureLoaded() }
         recoverInterruptedSessions()
     }
 
@@ -134,14 +137,6 @@ class LectureApplication : Application(), Configuration.Provider {
                     request
                 )
             }
-        }
-    }
-
-    private fun initOpenCV() {
-        if (OpenCVLoader.initLocal()) {
-            android.util.Log.d("LectureApplication", "OpenCV initialized successfully")
-        } else {
-            android.util.Log.e("LectureApplication", "OpenCV initialization failed")
         }
     }
 

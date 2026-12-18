@@ -32,3 +32,6 @@ dependencyResolutionManagement {
 
 rootProject.name = "LecturePal"
 include(":app")
+// Baseline Profile 录制模块（com.android.test）：用 macrobenchmark 规则跑一遍
+// 冷启动 → 首页 → 播放页，产出 baseline-prof.txt 打进 release 包。
+include(":baselineprofile")

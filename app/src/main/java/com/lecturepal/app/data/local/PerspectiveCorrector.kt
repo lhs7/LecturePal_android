@@ -2,6 +2,7 @@ package com.lecturepal.app.data.local
 
 import android.graphics.Bitmap
 import android.util.Log
+import com.lecturepal.app.core.OpenCvInit
 import org.opencv.android.Utils
 import org.opencv.core.Core
 import org.opencv.core.CvType
@@ -117,6 +118,14 @@ class PerspectiveCorrector {
     }
 
     fun correctPerspectiveWithDetail(bitmap: Bitmap): CorrectionResult {
+        // 🔴 OpenCV 原生库现在由 OpenCvInit 懒加载（Application 只做后台预热），
+        // 这里同步兜底：还没加载完就补一次。加载失败（ABI 不匹配等）时直接走
+        // 「未检测到屏幕」分支，而不是让下面的 Mat()/Utils.bitmapToMat
+        // 抛 UnsatisfiedLinkError 把矫正 Worker 整条链路崩掉。
+        if (!OpenCvInit.ensureLoaded()) {
+            Log.e(TAG, "CORRECT_SKIPPED OpenCV 未就绪")
+            return CorrectionResult(bitmap, MODE_FALLBACK_DETECTION_FAILED, 0.0, null, null)
+        }
         val imgWidth = bitmap.width
         val imgHeight = bitmap.height
         val imgArea = imgWidth * imgHeight.toLong()

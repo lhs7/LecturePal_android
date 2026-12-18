@@ -1,5 +1,6 @@
 package com.lecturepal.app.feature.ui.playback
 
+import android.util.Log
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
@@ -15,15 +16,19 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -56,7 +62,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
@@ -261,6 +267,11 @@ fun ZoomableImagePage(
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
 
+    // 🔴 解码失败时 Coil 什么都不画，页面只有黑底 —— 与用户报的「点开图片
+    // 黑屏」完全不可区分。失败必须落到一个看得见的状态上，并给一条重试的路。
+    var loadFailed by remember(path) { mutableStateOf(false) }
+    var attempt by remember(path) { mutableIntStateOf(0) }
+
     // 切走时复位：否则放大状态会跟着 Pager 的复用带到别的图上。
     LaunchedEffect(active) {
         if (!active) {
@@ -271,6 +282,11 @@ fun ZoomableImagePage(
     LaunchedEffect(path) {
         scale = 1f
         offset = Offset.Zero
+        imageSize = Size.Zero
+    }
+    // 重试：只清尺寸，**不清 loadFailed** —— 失败提示留到 onSuccess 再撤，
+    // 否则重试瞬间屏幕会闪回一次纯黑（正是这个 bug 的观感）。
+    LaunchedEffect(path, attempt) {
         imageSize = Size.Zero
     }
 
@@ -287,6 +303,22 @@ fun ZoomableImagePage(
             candidate.x.coerceIn(-limit.x, limit.x),
             candidate.y.coerceIn(-limit.y, limit.y)
         )
+    }
+
+    val context = LocalContext.current
+    // 重试时换一份请求：`attempt > 0` 关掉内存缓存，请求对象随之不等，
+    // AsyncImage 才会真的重新读盘（Coil 不缓存失败结果，重读是安全的）。
+    val request = remember(path, attempt) {
+        ImageRequest.Builder(context)
+            .data(File(path))
+            // 原图解码（2256x4000 约 36MB/张）。Pager 同时只留当前页 +
+            // 相邻页，配合 Coil 内存缓存不会同时解码十几张。
+            .size(CoilSize.ORIGINAL)
+            .crossfade(false)
+            .memoryCachePolicy(
+                if (attempt == 0) CachePolicy.ENABLED else CachePolicy.DISABLED
+            )
+            .build()
     }
 
     Box(
@@ -369,14 +401,7 @@ fun ZoomableImagePage(
         contentAlignment = Alignment.Center
     ) {
         AsyncImage(
-            model = ImageRequest.Builder(LocalContext.current)
-                .data(File(path))
-                // 原图解码（2256x4000 约 36MB/张）。Pager 同时只留当前页 +
-                // 相邻页，配合 Coil 内存缓存不会同时解码十几张。
-                .size(CoilSize.ORIGINAL)
-                .crossfade(false)
-                .memoryCachePolicy(CachePolicy.ENABLED)
-                .build(),
+            model = request,
             contentDescription = contentDescription,
             contentScale = ContentScale.Fit,
             modifier = Modifier
@@ -391,17 +416,51 @@ fun ZoomableImagePage(
                     translationY = offset.y
                 },
             onSuccess = { result ->
+                loadFailed = false
                 // drawable 是「按请求尺寸解码后的位图」，请求的是 ORIGINAL，
                 // 所以这里就是原图宽高，用来算 Fit 后的显示尺寸。
                 imageSize = Size(
                     result.result.drawable.intrinsicWidth.toFloat(),
                     result.result.drawable.intrinsicHeight.toFloat()
                 )
+            },
+            onError = { result ->
+                loadFailed = true
+                // 失败原因只进 E 级日志：vivo 只持久化 E 级，I/D 级在真机上看不到。
+                Log.e(TAG, "抓拍图加载失败: $path", result.result.throwable)
             }
         )
+
+        // 失败态盖在图上：Coil 失败时什么都没画，这里必须给用户一个可读的解释，
+        // 否则「打不开」看起来就是「黑屏」。重试走 attempt++（换请求重读）。
+        if (loadFailed) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(
+                    Icons.Outlined.BrokenImage,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.55f),
+                    modifier = Modifier.size(44.dp)
+                )
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = "图片加载失败",
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Text(
+                    text = "文件可能已被删除或损坏",
+                    color = Color.White.copy(alpha = 0.6f),
+                    style = MaterialTheme.typography.bodySmall
+                )
+                TextButton(onClick = { attempt++ }) {
+                    Text("重试", color = Color.White)
+                }
+            }
+        }
     }
 }
 
+private const val TAG = "LecturePal_ImageViewer"
 private const val MIN_SCALE = 1f
 private const val MAX_SCALE = 5f
 private const val DOUBLE_TAP_SCALE = 2.5f

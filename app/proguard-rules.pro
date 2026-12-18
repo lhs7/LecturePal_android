@@ -5,6 +5,13 @@
 # 导致 assembleRelease 直接失败。
 # ============================================================
 
+# 🔴 AGP 9 起 `getDefaultProguardFile("proguard-android.txt")` 直接被拒
+# （报错原文：该文件含 -dontoptimize，阻止 R8 做优化）。项目原先锁的就是
+# 这个「不优化」变体，原因写在 build.gradle.kts：OpenCV / Sherpa-ONNX 走 JNI
+# 反射，激进内联与重排容易误伤。官方给的迁移路径就是「换 -optimize 文件 +
+# 在自定义规则里显式 -dontoptimize」，因此这里把语义原样钉住，行为与升级前一致。
+-dontoptimize
+
 -keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
 
 # --- Kotlin / 协程 ---

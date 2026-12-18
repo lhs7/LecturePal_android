@@ -10,6 +10,7 @@
 .DS_Store
 /build
 /app/build
+/baselineprofile/build
 /captures
 .externalNativeBuild
 .cxx
@@ -28,6 +29,9 @@ local.properties
 
 # IDE 检查配置
 /.idea/inspectionProfiles/
+
+# scripts/ 下 python 脚本的字节码缓存
+__pycache__/
 
 
 # Sherpa-ONNX 离线 ASR 模型（~190MB，勿入库 —— CLAUDE.md 硬前置，用 scripts/download_sherpa_model.bat 或 hf-mirror 拉取）

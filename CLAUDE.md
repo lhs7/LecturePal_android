@@ -29,6 +29,8 @@ Existing test classes (all JVM, `app/src/test`): `AiAnalysisUseCaseTest`, `Lectu
 
 No custom lint config beyond AGP defaults. There is no `lint` task tuning — `./gradlew :app:lintDebug` works as standard.
 
+**Baseline Profile 的来源是「设备 dump」，不是 macrobenchmark 录制。** `./gradlew :app:generateBaselineProfile` 要求未 debuggable 的包 + 设备 API 33+ 或 root（它用 `pm dump-profiles --dump-classes-and-methods`），本机真机 API 29、未 root，跑不了。实际做法是 `scripts/dump_baseline_profile.bat`：设备自己的 `pm dump-profiles <pkg>` 在 API 29 上会把人类可读的 profile 写到 `/data/misc/profman/<pkg>-primary.prof.txt`（root:root 0644，shell 可读），再由 `scripts/baseline_profile_from_device.py` 转成 `app/src/main/baselineProfiles/baseline-prof.txt`（取 startup + hot + classes，丢 post-startup）。产物对所有 API 版本通用，API 29 上由 `androidx.profileinstaller` 安装。`:baselineprofile` 模块（`com.android.test`）保留着，将来有 API 33+ 设备时可以用官方录制路径覆盖这份文件。
+
 **AGP/Gradle are pinned — do not accept Android Studio's AGP upgrade prompt.** AGP 8.7.3 + Gradle 9.9.3 is the verified-working combo. The AS Upgrade Assistant offers 8.13.x, which fails at plugin apply on Gradle ≥9.6 (`InternalProblems` internal API removed). The only future path is a deliberate AGP 8.7.3 → 9.x migration (see `OPTIMIZATION_TODO.md` #13/#14).
 
 ## Sherpa model dependency (hard prerequisite)
@@ -104,7 +106,7 @@ Gallery export: corrected images → `Pictures/讲忆` (`CorrectedImageGallerySa
 
 ## Known issues / not yet actioned
 
-- **`OPTIMIZATION_TODO.md` is the live optimization roadmap** — 45 items. #1–#27 done; **#28–#41 / #45 fixed on 2026-12-16** (compile + 21 unit tests green — the ones touching recording/composition/gallery are marked 待真机 there and still need a device pass); **#42–#44 closed on 2026-12-17**:
+- **`OPTIMIZATION_TODO.md` is the live optimization roadmap** — 52 items. #1–#27 done; **#28–#41 / #45 fixed on 2026-12-16** (compile + 21 unit tests green — the ones touching recording/composition/gallery are marked 待真机 there and still need a device pass); **#42–#44 closed on 2026-12-17**; **#50/#51/#52 added 2026-12-18** (image viewer ✅; dependency-version survey + AGP 9 migration plan ⬜; viewer black-screen report ⬜). #13/#14/#51 are one long-term item: AGP 8.7.3 → 9.5.x → Kotlin 2.5 → Compose BOM 2026.11, and Compose 1.12+ is gated on `compileSdk = 37` + AGP ≥ 9.2.
   - **#42** dead code removed: `MediaStoreManager`, `CodecCompatUtil`, `AudioTrimmer`/`AudioTrimUseCase`, `AppConfigEntity`/`AppConfigDao`, `MediaInput.VideoClip`, unused `FileUtils` helpers, `LectureFullData`, and ~30 zero-caller repository/DAO methods. Room v10 + `MIGRATION_9_10` drops `app_config`. `CrashHandler` stays and is installed in `LectureApplication.onCreate()`.
   - **#43** ABI filter measured and enabled: `defaultConfig.ndk.abiFilters = arm64-v8a / armeabi-v7a` → debug APK 553MB → 362MB (−34%, x86/x86_64 `.so` gone). If you ever run `connectedAndroidTest` on an x86_64 emulator, add `"x86_64"` back temporarily.
   - **#44** docs: README / CLAUDE.md / OPTIMIZATION_TODO refreshed; `.gitignore` ignores `/.idea/.name`; **`AGENTS.md` is now a thin pointer to CLAUDE.md** — keep it that way, duplicating the doc is what made it stale.

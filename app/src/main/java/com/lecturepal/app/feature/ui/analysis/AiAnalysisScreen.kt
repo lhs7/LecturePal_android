@@ -60,7 +60,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.lecturepal.app.domain.ai.AiProviderType
 import com.lecturepal.app.feature.ui.analysis.AiAnalysisViewModel.UiState
 import com.lecturepal.app.feature.ui.components.EmptyState
@@ -475,6 +475,9 @@ private fun KeyPointsTab(keyPoints: List<String>) {
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // 刻意不给 key：keyPoints 是 List<String>，同一份分析里出现两条一模一样的
+            // 重点完全可能，用文本当 key 会直接抛 "Key was already used"。列表整份替换、
+            // 不重排不增删，index 复用就是正确语义。
             itemsIndexed(keyPoints) { index, point ->
                 SurfaceCard(modifier = Modifier.fillMaxWidth()) {
                     Row(

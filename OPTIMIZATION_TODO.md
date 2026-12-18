@@ -150,6 +150,7 @@
 ### 13. Compose BOM 2024.09 → 2026.x —— ❌ 被 AGP 卡死,暂缓
 - **依据:** Compose 1.12 起要求 **AGP 9.2+ 且 compileSdk 37**;当前 AGP 8.7.3 不满足
 - **结论:** 顺序必须是先 AGP 9.x 迁移,Compose 跟着走;不单独动
+- **2026-12-18 更新:** 已核实当前最新为 **BOM 2026.11.01**（Compose 1.13 / Material3 1.4+）、AGP 9.5.3。三步迁移路线、Play 硬期限（targetSdk 36 / 16 KB 页）与风险点见下方 **#51**
 
 ### 14. AGP 升级的正确姿势(吸取 2026-12-14 教训)
 - **事件:** AS 弹「AGP 8.7.3 有更新」提示,升级助手一度把构建切到 **AGP 8.13.2** → 立即挂:`InternalProblems` 是 Gradle 9.6 移除的内部 API,AGP 8.x 全系列与 Gradle ≥9.6 不兼容(本机 wrapper 已是 9.9.3)。回退 8.7.3 后编译+单测恢复全绿
@@ -157,7 +158,7 @@
   - **不要点 AS 的 AGP 升级弹窗** —— 它升到的 8.13.x 恰好在不兼容区间
   - 将来升级路径:AGP 8.7.3 → **9.x**(为 Gradle 9.6+ 设计),作为独立任务规划,带着 #13 Compose 一起
   - 当前 8.7.3 + Gradle 9.9.3 是已验证可用组合,不动
-- **状态:** ⬜(长期规划项)
+- **状态:** ⬜(长期规划项;2026-12-18 已核实目标版本与迁移步骤,见 #51)
 
 ---
 
@@ -666,3 +667,100 @@
 | ASR（真实课堂人声） | ⚠️ 可用但错字多：洛伦兹→「资历/历史良」、磁场→「面场/纪念厂」、麦克斯韦→「大家思维」。无标点 |
 | 透视矫正 | ⚠️ **106/373（28%）判定成功，且多数是错的**：检测框经常框住「屏幕+白板+课桌」这一大片，而不是投影幕本身。长焦远景 + 竖拍是该算法的弱区 |
 | 公开相册 | ⚠️ 每次重合成都往 `Movies/讲忆` 新写一份，从不删旧的（实测同一场 5 份）——真机复现，待修 |
+
+---
+
+## 📅 2026-12-18 第八轮：依赖版本现状调研（网上核实，只调研不动手）
+
+> 起因：用户问「现在主流的安卓 app 是什么版本」。结论是**全栈落后约两代**，
+> 而且 Compose 新版本对 AGP 是硬门槛（不升 AGP 就永远拿不到新 Compose）。
+
+### 51. 版本对照表（2026-12-18 核实）🟡部分完成
+| 组件 | 本项目 | 2026-12 主流 | 说明 |
+|---|---|---|---|
+| AGP | **8.7.3**（2024-10） | **9.5.3**（2026-11-25，9.6 在 alpha） | 差 2 个大版本 |
+| Gradle | 9.9.3 | AGP 9.2 起要求 ≥9.4.1 | 已满足，无需动 |
+| Kotlin | **2.2.10**（2025-06，已 EOL） | **2.5.0**（2026-12-02）/ 2.4.21 维护线 | 差 3 个语言版本 |
+| KSP | 2.2.10-2.0.2 | 跟随 Kotlin 2.5.x | 与 Kotlin 同升 |
+| Compose BOM | **2024.09.00**（Compose 1.7.0） | **2026.11.01**（Compose 1.13 / Material3 1.4+） | 差 ~2 年 |
+| compileSdk | **35** | **37**（Android 17，2026-06-16 稳定） | 差 2 个 |
+| targetSdk | **35** | **36**（Google Play 硬性要求） | 见下「两条硬期限」 |
+| Coil | 2.6.0 | 3.6.x（包名换成 `coil3`） | 大版本，不急着动 |
+| minSdk | 29 | 新项目多为 24–26 | 我们偏高，不是问题 |
+
+**两条 Google Play 硬期限（只在要上架时生效）**
+1. **targetSdk 36**：自 **2026-08-31** 起，Play 不接受 targetSdk < 36 的新应用与更新（延期窗口到 11-01，已过）。我们 35 → 现在提交更新会被直接拒。
+2. **16 KB 内存页**：targetSdk ≥ 35 且含原生库的应用必须支持 16 KB 页；Google 口径是 **2027-02-01 起不支持的更新无法发布**。本项目有 OpenCV 4.13 / Sherpa-ONNX v2.0.4 / Media3 三个带 `.so` 的依赖，全部在范围内。
+
+**为什么必须动 AGP**：Compose 1.12+ 要求 `compileSdk = 37` 且 **AGP ≥ 9.2.0**（Material 要求 9.2.0，Foundation 才可能容忍 9.1.1）。不升 AGP 就永远停在 Compose 1.7，这条锁只会越收越紧。所以 #13 不是「想升」，是「必须连 AGP 一起升」。
+
+### 迁移路线（建议分三步，每步单独提交、可回滚）
+1. **AGP 8.7.3 → 9.5.3**（最痛）：AGP 9 是 breaking —— 内置 Kotlin（不再需要 `kotlin-android` 插件）、旧 DSL/变体 API 移除、`applicationVariants` → `androidComponents`。过渡期可用 `android.builtInKotlin=false` + `android.newDsl=false` 两个开关降风险（AGP 10 会移除这两个开关）。
+2. **Kotlin 2.2.10 → 2.4.21 → 2.5.0 + KSP 同步 + compileSdk 37**：Hilt 2.58 走 KSP 生成代码，跨 3 个小版本风险高，分两步走更稳。
+3. **Compose BOM 2024.09.00 → 2026.11.01**：最后做，单独一次提交方便回滚。Material3 1.4 有一批 API 变更，是本轮主要工作量。
+
+**每步都要过的验证清单**
+`./gradlew :app:compileDebugKotlin` → `./gradlew test`（53 个 JVM 单测）→ 真机 Room 迁移测试（7 个）→ 真机录制/合成/相册回归 → `aapt dump badging` 查 APK 体积 → 检查各 `.so` 的 16 KB 对齐（`readelf -l` 看 LOAD 段 align 是否为 0x4000）。
+
+**最大风险点**：Sherpa-ONNX v2.0.4 与 OpenCV 4.13 是预编译 AAR，若上游没做 16 KB 对齐，升 AGP 也解决不了，只能等上游发版或自行重编。这是整条链上唯一可能卡死的地方，**先验证这一点，再决定要不要启动迁移**。
+
+**判断：** 只在软著 / 自己装机场景下不紧急；一旦要上架 Play，或者想用新 Compose 能力，就必须走这三步。
+
+**✅ 2026-12-18 实际执行结果（第 1~4 步已落地，Kotlin 待办）**
+
+| 项 | 升级前 | 现在 | 验证 |
+|---|---|---|---|
+| AGP | 8.7.3 | **9.5.3** | `compileDebugKotlin` ✅ / 53 单测 ✅ / `assembleDebug` ✅ / `assembleRelease`（R8 + lintVital）✅ |
+| compileSdk | 35 | **37.1**（`compileSdkMinor = 1`） | 见下方坑 |
+| targetSdk | 35 | **36** | 行为变更无法在 API 29 真机验证，已做代码审查 |
+| Compose BOM | 2024.09.00 | **2026.12.00**（Compose 1.13.1 + material3 1.5.0） | 编译零错误 |
+| core-ktx / activity / lifecycle / navigation | 1.13.1 / 1.9.0 / 2.6.1 / 2.7.7 | **1.20.0 / 1.13.0 / 2.11.1 / 2.10.2** | ✅ |
+| media3 / camera / androidx.media / coil | 1.9.4 / 1.5.3 / 1.7.0 / 2.6.0 | **1.11.1 / 1.7.0 / 1.8.0 / 2.7.0** | ✅ |
+| Kotlin / KSP | 2.2.10 / 2.2.10-2.0.2 | 未动 | **被 AGP 9.5 钉死，见下** |
+| debug APK | 362.2MB | **382.6MB**（+5.6%） | 包内仍只有 2 个 ABI，64 位 `.so` 全 0x4000 |
+
+**执行中实测出的四个坑（都已写进 `lessons-learned`）**
+1. `getDefaultProguardFile("proguard-android.txt")` 被 AGP 9 直接拒绝 → 换 `-optimize.txt` + 显式 `-dontoptimize`。
+2. `foundation` / `material-icons` 原本钉了独立版本，BOM 管不到 → 升级前就已错配，必须交还 BOM。
+3. `androidx.compose.ui:ui-android:1.13.1` 要 **`minCompileMinorSdk=1`**（android-37.1）→ 只有 `assembleDebug` 会报，`compileDebugKotlin` 不报。
+4. AGP 自动下载 SDK 平台在代理环境下失败 → 手工下 `platform-37.1_r01.zip` + 自造 `package.xml`。
+
+**Kotlin 2.5.0 仍然卡住**：AGP 9.5 运行时把 `symbol-processing-gradle-plugin` 钉在 `2.2.10-2.0.2`；Kotlin 2.5.0 / KSP 2.3.16 都是正式版，但 AGP 9.6 只有 `rc01`（另有 9.7.0-alpha01）。→ 等 AGP 9.6 stable，或用 `version { strictly(...) }` 硬覆盖后单独验证。
+
+### 53. 性能优化清单（2026-12-18 联网核实，按收益排序）🟡进行中（第 1/2/7 项已完成）
+> 依据：Google 官方 baseline profiles 文档 / Compose 2026-11 发布博客 / AGP 9.0 release notes + 多篇 2026 实测文章。核心结论：**这个项目最大的性能短板是「冷启动」和「包体积」，不是 UI 渲染。**
+
+1. **Baseline Profile（收益最大，官方数据冷启动 −30~40%）** ✅ 2026-12-18 profile 已生成并打进 release 包
+   > 本项目原本**一个 profile 都没有**，release 包里只有依赖自带的（navigation 等）。
+   - ✅ **录制路径换了**：`./gradlew :app:generateBaselineProfile` 要求未 debuggable 的包 + 设备 API 33+ 或 root（它靠 `pm dump-profiles --dump-classes-and-methods` 读 ART profile），本机真机 vivo V2057A 是 API 29、未 root、SDK 无 system-images → 官方工具走不了。改用**设备自己的能力**：API 29 的 `pm dump-profiles <pkg>` 会把人类可读的 profile 写到 `/data/misc/profman/<pkg>-primary.prof.txt`（root:root 0644，shell 可读）。
+     - `scripts/dump_baseline_profile.bat` —— force-stop → 冷启动一次 → `pm dump-profiles` → 拉回文本
+     - `scripts/baseline_profile_from_device.py` —— 转成 `HSPL<类描述符>->方法(参数)返回` 格式。取 `startup methods` + `hot methods` + `classes` 三段，**丢 `post startup methods`**（与冷启动无关，白占 dexopt 预算）；剥掉行尾 inline cache `[{...}]`（绑死录制时的 dex 布局）与 ART 的 `-` 非公开标记
+   - 产物：`app/src/main/baselineProfiles/baseline-prof.txt`，**20,188 条 / 1.99MB 文本**，其中 app 自身 589 个方法 + 466 个类。
+   - 构建链路：`:app:mergeReleaseArtProfile` 把它与依赖自带 profile 合并 → R8 按 mapping 重写混淆后的名字（`HomeScreenKt -> si2`，合并后的文本里确实出现 `Lsi2;`）→ 打进 `assets/dexopt/baseline.prof`；API 29 上由 `androidx.profileinstaller` 安装（`ProfileInstallReceiver` 已在合并后的 manifest 里）。
+   - 体积代价（A/B 实测，同一份代码只切换 profile 文件）：release 未签名包 294,364,143 → 294,380,527 字节，**只多 16,384 字节**。`baseline.prof` 26,556 B（zlib 压缩）/ 127,905 B（解压后），远低于 1.5MB 上限。
+   - ⚠️ **类级规则不能带 `HSP` 前缀**，否则 `expandReleaseArtProfileWildcards` 直接报 `Class rules don't support flags, but 'HSP' were specified`（方法级才带）。
+   - ⚠️ **inline cache 后缀要锚在 `)[` 上剥**，不能用 `rfind(")")`：`getOrDefault(int, int)[{0:(2,3480)}]` 花括号里自己带括号，从最后一个 `)` 往回切会切出半个签名，构建期报 `Illegal token '('`。
+   - ⚠️ `mergeReleaseArtProfile` 成功**不代表格式对** —— 真正的语法校验在 `expandReleaseArtProfileWildcards`（`assembleRelease` 才跑到）。
+   - ⚠️ 这份 dump 是**累计** profile（装过之后跑过的所有代码），不是干净的一次冷启动 —— API 29 没有重置 profile 的手段（`pm compile --reset` 不存在）。
+   - `:baselineprofile` 模块（`com.android.test` + `androidx.baselineprofile` 1.5.0 + `benchmark-macro-junit4` 1.5.0，`BaselineProfileGenerator.startup()` 采集「冷启动 → 首页 → 上下滚动」）**保留**：将来有 API 33+ 设备时用官方路径重录，覆盖同一个 `baseline-prof.txt` 即可。
+   - ⬜ 未验证：profile 对 ART 的实际效果。debug 包是 debuggable，ART 根本不套 profile；要量收益得装 release 包（需先卸载 debug 包 = 内部数据全灭），或临时用 `applicationIdSuffix` 造一个独立包做 A/B。
+   - 采集范围只取真实热点：冷启动 → 首页列表 → 播放页，别把设置页也塞进去（会摊薄 AOT 预算）。
+2. ~~`LectureApplication.onCreate()` 里 `initOpenCV()` 同步加载 ~30MB 原生库~~ ✅ 2026-12-18 已修：改后台预热 + `PerspectiveCorrector` 同步兜底（`core/OpenCvInit.kt`）
+3. **包体积：Sherpa 模型 assets ~190MB 全打在 base 里** —— 官方推荐 >100MB 的模型走 **Play Asset Delivery**（asset pack 安装时下发），base APK 能瘦一大截；不上 Play 的话改成首次启动下载 + 校验。当前 debug 382.6MB / release 292.5MB（未签名）。
+4. **R8 优化被我们自己关掉了**（`-dontoptimize`，为保 JNI 反射）。AGP 9 还把 `android.r8.strictFullModeForKeepRules` 默认改成 true。**这是刻意取舍，不是疏漏**；若要收回来，得先在真机上跑通录制/矫正/合成/ASR 四条 JNI 路径再开。
+5. **Compose 1.13 顺带获得的收益（无需改代码）**：`VectorPainter` 会自动共享同 `ImageVector` 的栅格缓存 —— 项目 83 处图标都是 `Icons.Default.X` 单例，直接受益。可用但本项目暂无必要的：`computedStateOf`（全项目零 `derivedStateOf`）、`LazyLayoutCacheWindow`（8 处懒加载列表的预取调节）。
+6. **该清的 deprecation（本轮升级带出来）**：`hiltViewModel` 换包 ×8 ✅已清、`LocalLifecycleOwner` 换包 ×1 ✅已清；`PasswordVisualTransformation` ×2（→ `BasicSecureTextField`）、`Slider(value=…)` ×1（→ `SliderState`）待做。Material2 已整体废弃，本项目只用 `material-icons`，无 M2 组件。
+7. **懒加载列表的稳定 `key`** ✅ 2026-12-18 已补三处：`PlaybackScreen` 字幕（`subtitleId`）、音频切片（`sliceId`）、抓拍图网格（`captureId`）。这三张表都会「整表重载」（编辑字幕 / 重新切片 / Worker 补矫正），没 key 时 Lazy 按 index 复用节点，会出现滚动位置错位与缩略图闪旧内容。
+   - **刻意不给 key 的两处**：`AiAnalysisScreen` 的重点列表（`List<String>`，同一份分析里两条重点可能一模一样，用文本当 key 会抛 `Key was already used`）与 QA 历史（`AiQA` 没有 id、只追加不重排）。index 复用在这两处就是正确语义。
+
+### 52. 图片查看器偶发黑屏（用户真机报告，未复现）🟡部分完成（失败态加固已做，根因待查）
+- **现象：** 用户报「点开图片放大后屏幕变黑，退出去又恢复」。
+- **已排除：** 恢复数据后在本机逐张验证（第 1 张原图、第 4 张矫正图、第 14 张错框矫正图）都正常；快速连滑 14 张无黑屏；`dumpsys meminfo` Graphics 77MB / 进程 226MB，无 OOM，E 级日志无异常。
+- **待查方向：** ① 缩放动作之后才黑（`graphicsLayer` 缩放 + Coil 默认解出的 **HARDWARE 位图**，在软件画布上会静默不画，见 coil #1560）；② 特定几张图（解码失败时当前实现只有黑底，没有错误态）。
+- **已加的测试：** `androidTest/ImageZoomRenderTest.kt` —— 用真实抓拍分辨率 2256×4000 渲染，统计「非黑像素占比」，覆盖加载 / 双击 / 捏合三个阶段。⚠️ 本机连跑两次都卡在测试 Activity 启动（前台掉回桌面），**尚未跑通**。
+- **✅ 已做的加固（2026-12-18，不管根因是什么都值得）：**
+  - `ImageViewerScreen.ZoomableImagePage` 补 `onError` → `Log.e`（vivo 只持久化 E 级，所以用 E 不用 W）+ **失败态 UI**（图标 +「图片加载失败 / 文件可能已被删除或损坏」+「重试」按钮）。
+  - 重试换请求：`attempt++` 后把 `memoryCachePolicy` 从 `ENABLED` 切成 `DISABLED` —— 请求对象随之不等，`AsyncImage` 才会真的重新读盘（Coil 不缓存失败结果，重读是安全的）。
+  - `PlaybackScreen.ImageTile` 缩略图改成「软底 + 幻灯片图标打底，AsyncImage 盖上去」，与首页 `LectureThumbnail` 同一口径：解码失败时不会再留一块空白，而是露出占位图标。
+  - 判据：**解码失败必须落到一个看得见的状态上**，否则「打不开」和「黑屏」在用户眼里是同一件事。
+- **仍未解决：** 根因（hardware bitmap / 特定文件解码失败）未确认；下次复现时把 `Log.e` 那行拉出来，就能区分「文件读不到」还是「解码失败」，再决定要不要加 `.allowHardware(false)` 做 A/B（代价是 36MB 位图从 GPU 内存挪进堆，低内存机型更吃紧，别盲开）。
