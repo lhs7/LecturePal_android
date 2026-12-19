@@ -32,7 +32,8 @@
 |---|---|---|
 | 🎙️ | **同步录制** | 音频(AAC)+ 定时 PPT 抓拍(CameraX)并行,悬浮停止按钮随时可控 |
 | 🔌 | **完全离线转写** | Sherpa-ONNX 中英双语模型本地识别,**录音不出设备** |
-| 🧠 | **AI 摘要(可选)** | OpenAI / Claude / Gemini 三家,API Key 本地加密存储 |
+| 🧠 | **AI 摘要(可选)** | OpenAI / Claude / Gemini / 商汤日日新四家,支持自定义 Base URL,API Key 本地加密存储 |
+| 🤖 | **问这节课(Agent)** | 模型自己调用工具(检索字幕 / 读时间区间 / 查元信息),回答带 `[MM:SS]` 引用,点一下跳到视频那一刻 |
 | 🎬 | **字幕视频合成** | Media3 Transformer 把字幕烧录进成片,导出到相册 `Movies/讲忆` |
 | 🖼️ | **PPT 纠偏** | OpenCV 透视校正,斜拍的 PPT 自动拉正 |
 | 🔎 | **复习套件** | 字幕可编辑、跨讲座全文搜索(标题/字幕/AI 笔记)、点字幕跳到视频对应时刻、一键导出 Markdown 笔记 |
@@ -46,7 +47,7 @@
 - **数据:** Room 2.8.5(schema v10,含完整迁移链)· WorkManager 2.12
 - **密钥存储:** Android Keystore AES/GCM + SharedPreferences(已迁离 EOL 的 security-crypto)
 - **媒体:** Media3 / Transformer 1.9.4 · CameraX 1.5.3 · MediaCodec
-- **AI:** OpenAI / Claude / Gemini REST · Sherpa-ONNX 2.0.4 离线 ASR · OpenCV 4.13
+- **AI:** OpenAI 兼容协议(OpenAI / 商汤日日新)+ Claude / Gemini REST · Sherpa-ONNX 2.0.4 离线 ASR · OpenCV 4.13
 
 ## 🏗️ 录制到成片的流水线
 
@@ -95,19 +96,21 @@ scripts/download_sherpa_model.bat
 app/src/main/java/com/lecturepal/app/
 ├── core/          # 通用基础:加密存储、日志、结果封装、前台服务基类
 ├── data/
-│   ├── ai/        # 三家 AI Provider 实现
+│   ├── ai/        # 四家 AI Provider(OpenAI 兼容基类 + Claude / Gemini)+ Agent function calling
 │   ├── local/     # Room、Sherpa、CameraX、Media3 数据源
 │   ├── manager/   # LectureSessionManager(录制状态机编排)
 │   ├── repository/# 仓库实现
 │   └── service/   # 前台服务、悬浮窗服务
 ├── domain/        # 用例(UseCase)、模型、仓库接口 —— 纯 Kotlin
+│   └── agent/     # Agent 运行时:工具调用循环 / 事件流 / 引用解析(协议无关)
 └── feature/ui/    # Compose 界面:首页 / 录制 / 回放 / 分析 / 设置
 ```
 
 ## 🗺️ 路线图
 
 - [x] 录制 + 离线转写 + 字幕生成(Sherpa-ONNX,已从 Vosk 迁移)
-- [x] 三家 AI Provider 接入
+- [x] 三家 AI Provider 接入(OpenAI / Claude / Gemini)
+- [x] 第四家:商汤日日新,并抽出 OpenAI 兼容基类(支持自定义 Base URL,接国内厂商照抄即可)
 - [x] Media3 字幕视频合成
 - [x] 核心链路缺陷修复(录音结尾截断 / 字幕重复入库 / 合成取消泄漏等,见 OPTIMIZATION_TODO #15~#24)
 - [x] 依赖升级(Media3 1.9.4 / Room 2.8.5 / WorkManager 2.12 / CameraX 1.5.3 / Sherpa-ONNX 2.0.4)
@@ -116,6 +119,8 @@ app/src/main/java/com/lecturepal/app/
 - [x] 复习能力:字幕编辑 / 跨讲座全文搜索(标题 + 字幕 + AI 笔记)/ 点字幕跳视频时刻 / Markdown 笔记导出
 - [x] 卫生收尾:清掉 ~600 行死代码、Room v10 迁移删 `app_config` 死表、ABI 过滤把 debug APK 从 553MB 降到 362MB、文档同步
 - [x] 磁盘尾巴:老字幕文件从共享目录搬回会话目录、回收「有目录没记录」的孤儿会话目录、删课连字幕一起删
+- [x] 抓拍图全屏查看器:翻页 / 捏合缩放 / 双击放大,图片缺失时显示明确的缺失态而不是黑屏
+- [x] 「问这节课」升级为 Agent:模型自己决定调哪个工具,回答里的 `[MM:SS]` 可点击跳转(Claude / Gemini 暂降级为单轮问答)
 - [ ] 单元测试继续覆盖(ViewModel / Repository 层)
 - [ ] 多语言界面
 
