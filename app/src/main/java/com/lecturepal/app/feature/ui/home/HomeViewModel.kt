@@ -48,6 +48,18 @@ class HomeViewModel @Inject constructor(
         lectureManageUseCase.deleteSession(lectureId)
     }
 
+    /**
+     * 多选删除（长按进入选择模式后批量删）。
+     *
+     * 逐个调用 `deleteSession` 而不是新写一条批量 SQL：删除要连带清会话目录、
+     * 矫正图、字幕与 `ai_results`，那套逻辑已经在 `LectureManageUseCase` 里，
+     * 复制一份 SQL 只会让「删了课存储不降」的坑多一个入口。
+     * 单条失败不中断后面的（某场目录已被手动删掉时不能把整批卡住）。
+     */
+    suspend fun deleteSessions(lectureIds: Collection<String>) {
+        lectureIds.forEach { lectureManageUseCase.deleteSession(it) }
+    }
+
     suspend fun updateTitle(lectureId: String, title: String) {
         lectureManageUseCase.updateSessionTitle(lectureId, title)
     }

@@ -1,7 +1,10 @@
 package com.lecturepal.app.feature.ui.home
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +25,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -42,11 +47,16 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -116,112 +126,262 @@ fun HomeScreen(
     var query by rememberSaveable { mutableStateOf("") }
     val now = remember { System.currentTimeMillis() }
 
+    // 长按进入的批量选择模式。空集合 = 普通模式，这也是唯一的判定依据：
+    // 不再另设一个 selectionMode 布尔，两个状态各自维护迟早会不同步
+    // （取消全选后仍停在选择模式那种）。用 List 存是为了 rememberSaveable 可序列化。
+    var selectedIds by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var showBatchDeleteDialog by remember { mutableStateOf(false) }
+    val selectionMode = selectedIds.isNotEmpty()
+
     val filtered = remember(sessions, query) {
         if (query.isBlank()) sessions
         else sessions.filter { it.title.contains(query.trim(), ignoreCase = true) }
     }
     val groups = remember(filtered) { groupSessions(filtered, now) }
 
+    // 选择模式下系统返回键先退出选择，而不是直接退到桌面。
+    BackHandler(enabled = selectionMode) { selectedIds = emptyList() }
+
+    // 列表刷新后（例如别处删掉了选中的一场）把不存在的 id 剔掉，
+    // 否则「已选 3 项」里会混着已经不存在的讲座。
+    LaunchedEffect(sessions) {
+        if (selectedIds.isNotEmpty()) {
+            val alive = sessions.map { it.lectureId }.toSet()
+            val kept = selectedIds.filter { it in alive }
+            if (kept.size != selectedIds.size) selectedIds = kept
+        }
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = onStartRecording,
-                containerColor = MaterialTheme.colorScheme.secondary,
-                contentColor = MaterialTheme.colorScheme.onSecondary,
-                shape = RoundedCornerShape(20.dp),
-                icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                text = {
-                    Text(
-                        "开始录制",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            )
+            // 选择模式下把 FAB 收起来：底部现在是删除入口，两个都浮着会打架。
+            if (!selectionMode) {
+                ExtendedFloatingActionButton(
+                    onClick = onStartRecording,
+                    containerColor = MaterialTheme.colorScheme.secondary,
+                    contentColor = MaterialTheme.colorScheme.onSecondary,
+                    shape = RoundedCornerShape(20.dp),
+                    icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                    text = {
+                        Text(
+                            "开始录制",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                )
+            }
         }
     ) { padding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = 20.dp,
-                end = 20.dp,
-                top = padding.calculateTopPadding() + 8.dp,
-                bottom = padding.calculateBottomPadding() + 108.dp
-            )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = padding.calculateTopPadding())
         ) {
-            item {
-                HomeHeader(
-                    sessions = sessions,
-                    loading = sessionsState == null,
-                    onOpenSettings = onOpenSettings
+            if (selectionMode) {
+                SelectionBar(
+                    count = selectedIds.size,
+                    allSelected = selectedIds.size == filtered.size,
+                    onClose = { selectedIds = emptyList() },
+                    onToggleAll = {
+                        selectedIds = if (selectedIds.size == filtered.size) {
+                            emptyList()
+                        } else {
+                            filtered.map { it.lectureId }
+                        }
+                    },
+                    onDelete = { showBatchDeleteDialog = true }
                 )
             }
 
-            if (sessionsState == null) {
-                item { HomeLoading() }
-            } else {
-                if (sessions.isNotEmpty()) {
-                    item {
-                        Spacer(Modifier.height(18.dp))
-                        SearchField(
-                            query = query,
-                            onQueryChange = { query = it }
-                        )
-                    }
-                    // 首页搜索框只即时过滤标题；字幕正文的搜索交给独立搜索页，
-                    // 输入非空时给一个明确的「再往下搜一层」入口。
-                    if (query.isNotBlank()) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 20.dp,
+                    end = 20.dp,
+                    top = 8.dp,
+                    bottom = padding.calculateBottomPadding() + 108.dp
+                )
+            ) {
+                item {
+                    HomeHeader(
+                        sessions = sessions,
+                        loading = sessionsState == null,
+                        onOpenSettings = onOpenSettings
+                    )
+                }
+
+                if (sessionsState == null) {
+                    item { HomeLoading() }
+                } else {
+                    if (sessions.isNotEmpty()) {
                         item {
-                            TextButton(
-                                onClick = { onOpenSearch(query.trim()) },
-                                contentPadding = PaddingValues(horizontal = 4.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.Search,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    "搜索所有讲座的标题、字幕与 AI 笔记「${query.trim()}」",
-                                    style = MaterialTheme.typography.labelLarge
-                                )
+                            Spacer(Modifier.height(18.dp))
+                            SearchField(
+                                query = query,
+                                onQueryChange = { query = it }
+                            )
+                        }
+                        // 首页搜索框只即时过滤标题；字幕正文的搜索交给独立搜索页，
+                        // 输入非空时给一个明确的「再往下搜一层」入口。
+                        if (query.isNotBlank()) {
+                            item {
+                                TextButton(
+                                    onClick = { onOpenSearch(query.trim()) },
+                                    contentPadding = PaddingValues(horizontal = 4.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Search,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        "搜索所有讲座的标题、字幕与 AI 笔记「${query.trim()}」",
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                }
                             }
                         }
                     }
-                }
 
-                when {
-                    sessions.isEmpty() -> item {
-                        HomeEmptyState(onStartRecording)
-                    }
-
-                    filtered.isEmpty() -> item {
-                        EmptyState(
-                            icon = Icons.Default.Search,
-                            title = "没有找到相关讲座",
-                            description = "换个关键词试试，或清空搜索查看全部记录"
-                        )
-                    }
-
-                    else -> groups.forEach { group ->
-                        item(key = "header_${group.label}") {
-                            Spacer(Modifier.height(24.dp))
-                            SectionLabel(group.label, modifier = Modifier.padding(bottom = 10.dp))
+                    when {
+                        sessions.isEmpty() -> item {
+                            HomeEmptyState(onStartRecording)
                         }
-                        items(group.sessions, key = { it.lectureId }) { session ->
-                            LectureCard(
-                                session = session,
-                                thumbnailPath = thumbnails[session.lectureId],
-                                onView = { onViewLecture(session.lectureId) },
-                                onOpenAiAnalysis = { onOpenAiAnalysis(session.lectureId) },
-                                onDelete = { scope.launch { viewModel.deleteSession(session.lectureId) } },
-                                onRename = { title -> scope.launch { viewModel.updateTitle(session.lectureId, title) } }
+
+                        filtered.isEmpty() -> item {
+                            EmptyState(
+                                icon = Icons.Default.Search,
+                                title = "没有找到相关讲座",
+                                description = "换个关键词试试，或清空搜索查看全部记录"
                             )
                         }
+
+                        else -> groups.forEach { group ->
+                            item(key = "header_${group.label}") {
+                                Spacer(Modifier.height(24.dp))
+                                SectionLabel(group.label, modifier = Modifier.padding(bottom = 10.dp))
+                            }
+                            items(group.sessions, key = { it.lectureId }) { session ->
+                                LectureCard(
+                                    session = session,
+                                    thumbnailPath = thumbnails[session.lectureId],
+                                    selected = session.lectureId in selectedIds,
+                                    selectionMode = selectionMode,
+                                    onView = {
+                                        if (selectionMode) {
+                                            selectedIds = toggleSelection(selectedIds, session.lectureId)
+                                        } else {
+                                            onViewLecture(session.lectureId)
+                                        }
+                                    },
+                                    onLongPress = {
+                                        // 长按 = 进入选择模式并选中这一条（微信的交互）。
+                                        // 再长按已选中的一条不取消，避免手滑退出整个模式。
+                                        selectedIds = toggleSelection(selectedIds, session.lectureId)
+                                    },
+                                    onOpenAiAnalysis = { onOpenAiAnalysis(session.lectureId) },
+                                    onDelete = { scope.launch { viewModel.deleteSession(session.lectureId) } },
+                                    onRename = { title -> scope.launch { viewModel.updateTitle(session.lectureId, title) } }
+                                )
+                        }
                     }
                 }
+            }
+            }
+        }
+    }
+
+    if (showBatchDeleteDialog) {
+        AlertDialog(
+            onDismissRequest = { showBatchDeleteDialog = false },
+            shape = RoundedCornerShape(28.dp),
+            title = { Text("删除 ${selectedIds.size} 场讲座", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text(
+                    "相关音频、视频、PPT 抓拍照和字幕都会被删除，且无法恢复。",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showBatchDeleteDialog = false
+                    val ids = selectedIds
+                    selectedIds = emptyList()
+                    scope.launch { viewModel.deleteSessions(ids) }
+                }) {
+                    Text("删除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBatchDeleteDialog = false }) { Text("取消") }
+            }
+        )
+    }
+}
+
+/** 选择/取消选择一条讲座 id，保持原有顺序。 */
+private fun toggleSelection(ids: List<String>, id: String): List<String> =
+    if (id in ids) ids - id else ids + id
+
+/**
+ * 批量选择模式的顶栏（微信列表长按后的那条）。
+ *
+ * 刻意做成列表上方的实心条而不是悬浮层：选择模式下用户要能一边滑一边勾，
+ * 悬浮层会盖住前两行。
+ */
+@Composable
+private fun SelectionBar(
+    count: Int,
+    allSelected: Boolean,
+    onClose: () -> Unit,
+    onToggleAll: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 4.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .padding(start = 4.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onClose) {
+                Icon(
+                    Icons.Default.Close,
+                    contentDescription = "退出选择",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Text(
+                "已选 $count 项",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = onToggleAll) {
+                Text(
+                    if (allSelected) "取消全选" else "全选",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            IconButton(onClick = onDelete) {
+                Icon(
+                    Icons.Default.Delete,
+                    contentDescription = "删除所选",
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
     }
@@ -413,11 +573,15 @@ private fun StatusLine(text: String, tone: ChipTone) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LectureCard(
     session: LectureSession,
     thumbnailPath: String?,
+    selected: Boolean,
+    selectionMode: Boolean,
     onView: () -> Unit,
+    onLongPress: () -> Unit,
     onOpenAiAnalysis: () -> Unit,
     onDelete: () -> Unit,
     onRename: (String) -> Unit
@@ -430,97 +594,152 @@ private fun LectureCard(
 
     val status = sessionStatus(session)
 
+    // 左滑删除：滑过阈值只是「请出删除确认」，确认框里点删除才真删。
+    // confirmValueChange 返回 false 让行自己弹回去 —— 否则用户手指一滑，
+    // 行就在确认前消失了，取消都无从取消。
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            if (value == SwipeToDismissBoxValue.EndToStart) {
+                showDeleteDialog = true
+            }
+            false
+        }
+    )
+
     // 扁平列表行（对齐微信 / QQ 的列表密度）：不再用卡片包裹，行间用 1px
     // 分隔线，一屏能多看两三条记录。状态从大药丸改成「小圆点 + 文字」，
     // 视觉噪音降下来，也不再用彩色块抢标题的注意力。
     Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onView)
-                .padding(top = 12.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            LectureThumbnail(
-                path = thumbnailPath,
-                modifier = Modifier
-                    .width(96.dp)
-                    .height(68.dp)
-            )
-            Spacer(Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = session.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "${formatDuration(session.durationMs)} · ${session.imageCount} 张 PPT",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(8.dp))
-                StatusLine(text = status.label, tone = status.tone)
-            }
-            Box {
-                IconButton(onClick = { menuExpanded = true }) {
+        SwipeToDismissBox(
+            state = dismissState,
+            // 选择模式下关掉滑动手势：这时左右滑会和「勾选」的意图冲突。
+            gesturesEnabled = !selectionMode,
+            backgroundContent = {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 4.dp)
+                        .background(
+                            MaterialTheme.colorScheme.errorContainer,
+                            RoundedCornerShape(14.dp)
+                        )
+                        .padding(end = 22.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Icon(
-                        Icons.Default.MoreVert,
-                        contentDescription = "更多操作",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        Icons.Default.Delete,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.size(20.dp)
                     )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "删除",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
                 }
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
-                    shape = RoundedCornerShape(16.dp),
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("AI 分析") },
-                        leadingIcon = {
-                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onOpenAiAnalysis()
-                        }
+            }
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.background)
+                    .combinedClickable(onClick = onView, onLongClick = onLongPress)
+                    .padding(top = 12.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (selectionMode) {
+                    SelectionCheckbox(checked = selected)
+                    Spacer(Modifier.width(12.dp))
+                }
+                LectureThumbnail(
+                    path = thumbnailPath,
+                    modifier = Modifier
+                        .width(96.dp)
+                        .height(68.dp)
+                )
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = session.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    DropdownMenuItem(
-                        text = { Text("重命名") },
-                        leadingIcon = {
-                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            newTitle = session.title
-                            showRenameDialog = true
-                        }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "${formatDuration(session.durationMs)} · ${session.imageCount} 张 PPT",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    DropdownMenuItem(
-                        text = { Text("删除", color = MaterialTheme.colorScheme.error) },
-                        leadingIcon = {
+                    Spacer(Modifier.height(8.dp))
+                    StatusLine(text = status.label, tone = status.tone)
+                }
+                if (!selectionMode) {
+                    Box {
+                        IconButton(onClick = { menuExpanded = true }) {
                             Icon(
-                                Icons.Default.Delete,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(18.dp)
+                                Icons.Default.MoreVert,
+                                contentDescription = "更多操作",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
                             )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            showDeleteDialog = true
                         }
-                    )
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false },
+                            shape = RoundedCornerShape(16.dp),
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("AI 分析") },
+                                leadingIcon = {
+                                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onOpenAiAnalysis()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("重命名") },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    newTitle = session.title
+                                    showRenameDialog = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("删除", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    showDeleteDialog = true
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }
         HorizontalDivider(
-            modifier = Modifier.padding(start = 110.dp), // 与文字左边缘对齐（缩略图 96 + 间距 14）
+            modifier = Modifier.padding(
+                // 与文字左边缘对齐（缩略图 96 + 间距 14），选择模式下再加上勾选圈那一段
+                start = if (selectionMode) 110.dp + 36.dp else 110.dp
+            ),
             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
         )
     }
@@ -584,6 +803,36 @@ private fun LectureCard(
                 }
             }
         )
+    }
+}
+
+/** 选择模式左侧的勾选圈：选中实心 + 对勾，未选只画描边。 */
+@Composable
+private fun SelectionCheckbox(checked: Boolean) {
+    Box(
+        modifier = Modifier
+            .size(24.dp)
+            .background(
+                if (checked) MaterialTheme.colorScheme.primary else Color.Transparent,
+                CircleShape
+            )
+            .then(
+                if (checked) Modifier
+                else Modifier.background(
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f),
+                    CircleShape
+                )
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        if (checked) {
+            Icon(
+                Icons.Default.Check,
+                contentDescription = "已选中",
+                tint = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.size(16.dp)
+            )
+        }
     }
 }
 

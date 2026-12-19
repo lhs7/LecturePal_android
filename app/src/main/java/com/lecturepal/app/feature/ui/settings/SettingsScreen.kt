@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -79,7 +80,11 @@ fun SettingsScreen(
     val context = LocalContext.current
     val scrollState = rememberScrollState()
 
+    // 外层 AppNavigation 的 Scaffold 已经把底部导航栏占位扣掉了；
+    // 这里若再按系统栏算一次 inset，内容就会离导航栏空出一条 48dp 的缝。
+    // 顶栏自己带 statusBarsPadding，所以顶部也不需要这里补。
     Scaffold(
+        contentWindowInsets = WindowInsets(0),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = { LectureTopBar(title = "设置", onBack = onBack) }
     ) { padding ->

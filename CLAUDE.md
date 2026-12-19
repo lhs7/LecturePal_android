@@ -136,6 +136,9 @@ Gallery export: corrected images → `Pictures/讲忆` (`CorrectedImageGallerySa
   已有的 `video_player/{id}?path=&sub=&t=` 跳到那一秒；没有视频的会话 chip 不可点。
 - **降级**：Claude / Gemini 不是 OpenAI 兼容协议，`AgentQaUseCase` 对它们退回原来的
   单轮问答（能用、但没有工具轨迹）。要补，需给两家各写一个 `AgentLlmClient`。
+- **入口页**（2026-12-19）：底部导航的「问答」打开 `feature/ui/agent/AgentHubScreen`
+  —— 只做「挑一节课 → 进单讲座问答」，**没有全局聊天框**。全局问答要等 P1 的跨讲座
+  工具；现在放一个只能问单场的聊天框等于骗人。
 
 ## UI 设计语言（学院笔记本，勿回退）
 
@@ -149,6 +152,21 @@ Gallery export: corrected images → `Pictures/讲忆` (`CorrectedImageGallerySa
   标题 / 加粗 / 列表 / 引用 / 分隔线 / 行内代码，解析函数 `parseMarkdownBlocks`
   是纯函数；不要为此引完整 Markdown 库。
 - **系统 overlay 是 Compose 管不到的唯一例外**：`RecordFloatButtonService` / `ControlPanelService` 用裸 View 绘制，颜色统一收在 `res/values/colors.xml` 的 `overlay_*`（卡片半透明墨底、停止暖红、次要文字），不要再往 Kotlin 里写 `Color.parseColor("#...")`。这两处是录制期唯一的停止入口，改成 ComposeView 需要自建 Lifecycle/SavedStateRegistryOwner，风险（面板空白 = 停不下来）大于收益，保持 View 实现。
+- **底部导航栏是自绘的，别换回 M3 `NavigationBar`**（2026-12-19）：一级页三个
+  —— 讲座 / 问答 / 设置，录制仍是首页 FAB（它不是一级页）。`AppNavigation.kt` 里的
+  `LectureBottomBar` 高 64dp（M3 默认 80dp，用户嫌高；`Modifier.height(64.dp)` 压
+  `NavigationBar` 会把标签切掉，因为指示块+图标的垂直间距写死在 `NavigationBarItem`
+  里）。选中态 = 实心图标 + 主色 + 52×28 的淡主色圆角指示块，未选中 = 线框图标，
+  这是 iOS / 主流 Android App 的通行做法。
+- **内层页面不要再算系统栏 inset**：`AppNavigation` 的外层 `Scaffold` 已经扣过
+  （bottomBar 自带 `navigationBarsPadding`）。`SettingsScreen` / `SearchScreen` 的
+  内层 `Scaffold` 必须写 `contentWindowInsets = WindowInsets(0)`，否则内容与导航栏
+  之间会空出一条 48dp 的缝（2026-12-19 真机发现，用户描述为「挡住一部分」）。
+- **首页列表的删除入口有三条**（2026-12-19）：左滑（`SwipeToDismissBox`，滑过阈值
+  只弹确认框、`confirmValueChange` 返回 false 让行弹回去）、长按进多选模式
+  （`selectedIds` 非空即选择模式，`BackHandler` 先退选择）、以及原来的三点菜单。
+  多选删除逐条走 `LectureManageUseCase.deleteSession`，**不要**另写批量 SQL——
+  删课还要清目录、矫正图、字幕和 `ai_results`，复制一份只会多一个「删了课存储不降」。
 - 若有人想改回 Material 默认紫、加字体资产或默认打开动态取色，先读下面「APK 大小」已知问题再动手。
 
 ## Known issues / not yet actioned

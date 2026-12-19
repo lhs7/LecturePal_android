@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -78,7 +79,10 @@ fun SearchScreen(
         viewModel.setInitialQuery(initialQuery)
     }
 
+    // 外层 AppNavigation 的 Scaffold 已经扣过系统栏 inset，这里再算一次会多出一条缝。
+    // 顶栏自己带 statusBarsPadding，顶部无需在这里补。
     Scaffold(
+        contentWindowInsets = WindowInsets(0),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = { LectureTopBar(title = "搜索", onBack = onBack) }
     ) { padding ->
