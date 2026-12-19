@@ -25,7 +25,7 @@ Standard Gradle wrapper on Windows (use `./gradlew` in this bash shell; `gradlew
 ./gradlew checkSherpaModel            # verifies Sherpa model assets present (runs in preBuild)
 ```
 
-Existing test classes (all JVM, `app/src/test`): `AiAnalysisUseCaseTest`, `LectureManageUseCaseTest`, `LectureSearchUseCaseTest`, `ExportNotesUseCaseTest`, `LocalAiSummaryUseCaseTest`, `AiSearchHitTest`, `LegacySubtitleDirMigrationTest`, `OrphanSessionDirCleanupTest`, `CompositionOutputCleanupTest` — 53 tests. The only instrumented test is `LectureDatabaseMigrationTest` (Room `MigrationTestHelper`; 7/7 green on the vivo device 2026-12-18, including the full 4→10 chain).
+Existing test classes (all JVM, `app/src/test`): `AiAnalysisUseCaseTest`, `LectureManageUseCaseTest`, `LectureSearchUseCaseTest`, `ExportNotesUseCaseTest`, `LocalAiSummaryUseCaseTest`, `AiSearchHitTest`, `LegacySubtitleDirMigrationTest`, `OrphanSessionDirCleanupTest`, `CompositionOutputCleanupTest`, `TranscriptChunkerTest`, `AgentRuntimeTest`, `LectureAgentToolsTest` — 79 tests. The only instrumented test is `LectureDatabaseMigrationTest` (Room `MigrationTestHelper`; 7/7 green on the vivo device 2026-12-18, including the full 4→10 chain).
 
 No custom lint config beyond AGP defaults. There is no `lint` task tuning — `./gradlew :app:lintDebug` works as standard.
 
@@ -86,11 +86,34 @@ Gallery export: corrected images → `Pictures/讲忆` (`CorrectedImageGallerySa
 
 ## AI providers
 
-`AiProvider` interface with three implementations: `OpenAiProvider`, `ClaudeAiProvider`, `GeminiAiProvider` (`data/ai/`). Selected via `AiProviderType` enum. API keys are stored encrypted via `EncryptedPrefsManager` — **Android Keystore AES/GCM for the values, plain `SharedPreferences` for persistence** (migrated off the EOL `androidx.security.crypto`; that AAR stays on the classpath only for the one-shot legacy migration) — not in Room. The `INTERNET` permission is required and present (its absence once caused every provider request to throw `UnknownHostException`).
+`AiProvider` interface with four implementations: `OpenAiProvider`, `ClaudeAiProvider`, `GeminiAiProvider`, `SenseNovaProvider` (`data/ai/`). Selected via `AiProviderType` enum. API keys are stored encrypted via `EncryptedPrefsManager` — **Android Keystore AES/GCM for the values, plain `SharedPreferences` for persistence** (migrated off the EOL `androidx.security.crypto`; that AAR stays on the classpath only for the one-shot legacy migration) — not in Room. The `INTERNET` permission is required and present (its absence once caused every provider request to throw `UnknownHostException`).
+
+**`OpenAiCompatibleProvider` 是 OpenAI 兼容协议的基类（2026-12-19 抽出）：** `OpenAiProvider` 与 `SenseNovaProvider` 都只继承它，各自给出 `type` 与 `defaultEndpoint`。基类会优先用设置页保存的 Base URL（`EncryptedPrefsManager.getBaseUrl`，用户填 `https://xxx/v1` 或完整 endpoint 都行），再拼接 `/chat/completions`。接国内厂商（DeepSeek/通义/智谱/Moonshot/百川）基本都是这套协议，照抄 `SenseNovaProvider` 即可。
 
 **Provider 装配方式（曾踩坑，勿回退）：** 三个 Provider 都是 `@Inject constructor(EncryptedPrefsManager)`，`apiKey` 与 `model` 都是实时从 `EncryptedPrefsManager` 读取的 getter，**没有内存 `configure()` 方法、没有可变 `var`**。这是修复两个旧 Bug 的结果——(1) 此前 `configure(key)` 只设内存变量，杀进程后 `isConfigured` 立即变 false（设置页明明显示已配好却提示"请先配置"）；(2) 设置页保存的 model 从不被 Provider 读取，用户改模型名根本不生效。现在 key/model 只存在 `EncryptedPrefsManager` 一处，保存即生效、冷启动自动恢复，**不要再在 `LectureApplication.onCreate()` 加恢复逻辑**（getter 实时读盘，无需预热）。
 
-`AiProviderType` 枚举有 9 个值，但只有 `OPEN_AI`/`CLAUDE`/`GEMINI` 标了 `isImplemented=true`。其余 6 个（DeepSeek/Qwen/智谱/Moonshot/百川）只保留枚举，**未实现**——`AiAnalysisUseCase.providerFor()` 对它们返回 `null`，UI 下拉用 `AiProviderType.implemented` 只列已实现的三家。此前它们会被误映射到 `openAiProvider`（用户选"DeepSeek"实际存的是 OpenAI 的 key、发的是 OpenAI 的地址），现已杜绝。若要新增一家，需同时：实现 `AiProvider` 子类 + 在 `providerFor()` 加分支 + 把枚举的 `isImplemented` 改 true。
+`AiProviderType` 枚举有 10 个值，`OPEN_AI`/`CLAUDE`/`GEMINI`/`SENSENOVA`（商汤日日新）标了 `isImplemented=true`。其余 6 个（DeepSeek/Qwen/智谱/Moonshot/百川）只保留枚举，**未实现**——`AiAnalysisUseCase.providerFor()` 对它们返回 `null`，UI 下拉用 `AiProviderType.implemented` 只列已实现的四家。此前它们会被误映射到 `openAiProvider`（用户选"DeepSeek"实际存的是 OpenAI 的 key、发的是 OpenAI 的地址），现已杜绝。新增一家需同时：继承 `OpenAiCompatibleProvider`（非 OpenAI 协议就实现 `AiProvider` 子类）+ 在 `providerFor()` / `getActiveProvider()` / `getActiveProviderType()` / `isAnyProviderConfigured()` 四处加分支 + 把枚举的 `isImplemented` 改 true。漏掉 `isAnyProviderConfigured()` 会让「已配置商汤」被当成「没配 AI」，单测 `AiAnalysisUseCaseTest` 锁着这条。
+
+## Agent 问答（2026-12-19 新增，P0 单讲座问答）
+
+「问这节课」不再是「检索一次 + 生成一次」，而是模型自己决定调用哪些工具。
+设计稿见 `docs/AGENT-ARCHITECTURE.md`，P0 只落地只读工具。
+
+- **分层**：`domain/agent` 是协议无关的运行时（`AgentTool` / `AgentMessage` /
+  `AgentRuntime` / `AgentEvent`），`data/ai/OpenAiAgentLlmClient` 是 OpenAI 兼容的
+  function calling 适配器，`domain/usecase/AgentQaUseCase` 负责选厂商与降级。
+  **domain 层不碰 `org.json`**（JVM 单测里 android.jar 的 org.json 是空壳，
+  一调用就抛 "not mocked"），参数一律用 `Map<String, Any?>`，schema 用 JSON 字符串。
+- **运行时约束写在代码里，不写在 Prompt 里**：`maxSteps=5`、`maxToolCalls=8`、
+  工具异常回灌给模型（让它自己纠正参数）而不终止、空回答判定失败。
+  这些路径由 `AgentRuntimeTest` 用 FakeLlmClient 锁定，**别把约束改成靠模型自觉**。
+- **三个只读工具**（`LectureAgentTools`）：`search_subtitles`（中文二元组召回，
+  单字查询退化为包含匹配）、`get_transcript`（按时间区间读原文，带 `maxChars`）、
+  `get_lecture_meta`。写工具（导出、改名、删除）要配 UI 确认，尚未接入。
+- **引用**：回答里写 `[MM:SS]`，`AgentCitations` 抽出来变成可点的 chip，点一下走
+  已有的 `video_player/{id}?path=&sub=&t=` 跳到那一秒；没有视频的会话 chip 不可点。
+- **降级**：Claude / Gemini 不是 OpenAI 兼容协议，`AgentQaUseCase` 对它们退回原来的
+  单轮问答（能用、但没有工具轨迹）。要补，需给两家各写一个 `AgentLlmClient`。
 
 ## UI 设计语言（学院笔记本，勿回退）
 

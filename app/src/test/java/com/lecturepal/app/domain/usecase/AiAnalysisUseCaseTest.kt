@@ -4,6 +4,7 @@ import com.lecturepal.app.core.EncryptedPrefsManager
 import com.lecturepal.app.data.ai.ClaudeAiProvider
 import com.lecturepal.app.data.ai.GeminiAiProvider
 import com.lecturepal.app.data.ai.OpenAiProvider
+import com.lecturepal.app.data.ai.SenseNovaProvider
 import com.lecturepal.app.domain.ai.AiProviderType
 import com.lecturepal.app.domain.repository.IAiResultRepo
 import com.lecturepal.app.domain.repository.ILectureRepo
@@ -38,6 +39,7 @@ class AiAnalysisUseCaseTest {
     private lateinit var openAi: OpenAiProvider
     private lateinit var claude: ClaudeAiProvider
     private lateinit var gemini: GeminiAiProvider
+    private lateinit var senseNova: SenseNovaProvider
 
     private lateinit var useCase: AiAnalysisUseCase
 
@@ -50,9 +52,10 @@ class AiAnalysisUseCaseTest {
         openAi = mockk(relaxed = true)
         claude = mockk(relaxed = true)
         gemini = mockk(relaxed = true)
+        senseNova = mockk(relaxed = true)
         useCase = AiAnalysisUseCase(
             subtitleRepo, lectureRepo, aiResultRepo, encryptedPrefs,
-            openAi, claude, gemini
+            openAi, claude, gemini, senseNova
         )
     }
 
@@ -83,6 +86,26 @@ class AiAnalysisUseCaseTest {
             assertFalse("未实现 provider $type 不应成功", result.isSuccess)
             assertTrue(result.message.contains("暂未实现"))
         }
+    }
+
+    @Test
+    fun `仅 SenseNova 配置时返回 SENSENOVA`() {
+        every { openAi.isConfigured } returns false
+        every { claude.isConfigured } returns false
+        every { gemini.isConfigured } returns false
+        every { senseNova.isConfigured } returns true
+        assertEquals(AiProviderType.SENSENOVA, useCase.getActiveProviderType())
+        assertTrue(useCase.isAnyProviderConfigured())
+    }
+
+    @Test
+    fun `SENSENOVA 已实现 不会返回暂未实现`() = runTest {
+        // relaxed mock 的 isConfigured 为 false → 应该在「未配置」处停下，
+        // 绝不能落到 providerFor 的 else 分支（那说明枚举没接上实现）。
+        val result = useCase.analyzeWithProvider("lec1", AiProviderType.SENSENOVA)
+        assertFalse(result.isSuccess)
+        assertFalse(result.message.contains("暂未实现"))
+        assertTrue(result.message.contains("请先配置"))
     }
 
     // ---- getActiveProviderType：按配置优先级，全未配置回退 OPEN_AI ----

@@ -3,9 +3,12 @@ package com.lecturepal.app.feature.ui.analysis
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lecturepal.app.core.Result as CoreResult
+import com.lecturepal.app.domain.agent.AgentEvent
 import com.lecturepal.app.domain.ai.AiAnalysisResult
 import com.lecturepal.app.domain.ai.AiProviderType
 import com.lecturepal.app.domain.ai.AiQA
+import com.lecturepal.app.domain.model.LectureSession
+import com.lecturepal.app.domain.usecase.AgentQaUseCase
 import com.lecturepal.app.domain.usecase.AiAnalysisUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,7 +19,8 @@ import javax.inject.Inject
 
 @HiltViewModel
 class AiAnalysisViewModel @Inject constructor(
-    private val aiAnalysisUseCase: AiAnalysisUseCase
+    private val aiAnalysisUseCase: AiAnalysisUseCase,
+    private val agentQaUseCase: AgentQaUseCase
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<UiState>(UiState.Idle)
@@ -27,6 +31,14 @@ class AiAnalysisViewModel @Inject constructor(
 
     private val _qaHistory = MutableStateFlow<List<AiQA>>(emptyList())
     val qaHistory: StateFlow<List<AiQA>> = _qaHistory.asStateFlow()
+
+    /** Agent 正在执行的工具轨迹（运行中 → 完成 / 失败），回答落地后清空。 */
+    private val _agentTrace = MutableStateFlow<List<AgentTraceRow>>(emptyList())
+    val agentTrace: StateFlow<List<AgentTraceRow>> = _agentTrace.asStateFlow()
+
+    /** 当前讲座（用于把引用时间戳换成视频跳转参数）。 */
+    private val _session = MutableStateFlow<LectureSession?>(null)
+    val session: StateFlow<LectureSession?> = _session.asStateFlow()
 
     private val _showApiKeyDialog = MutableStateFlow(false)
     val showApiKeyDialog: StateFlow<Boolean> = _showApiKeyDialog.asStateFlow()
@@ -43,6 +55,10 @@ class AiAnalysisViewModel @Inject constructor(
         currentLectureId = lectureId
         _uiState.value = UiState.Loading
         viewModelScope.launch {
+            // 引用跳转需要视频路径：先拿到会话，再决定引用 chip 是否可点。
+            val sessionResult = aiAnalysisUseCase.getSession(lectureId)
+            if (sessionResult.isSuccess) _session.value = sessionResult.data
+
             if (!aiAnalysisUseCase.isAnyProviderConfigured()) {
                 _uiState.value = UiState.NotConfigured
                 return@launch
@@ -101,28 +117,81 @@ class AiAnalysisViewModel @Inject constructor(
         }
     }
 
+    /**
+     * 「问这节课」走 Agent 运行时：模型自己决定检索什么、读哪一段，
+     * UI 实时展示工具轨迹（"正在检索字幕：秩"），最后把轨迹与引用一起落进气泡。
+     *
+     * 🔴 原先 else 分支把任何非 Success 状态（如重新分析期间的 Loading）直接清成
+     * Idle，会丢掉已经加载好的 summary/keyPoints/keywords。这里只翻转 QA 加载标记，
+     * 不破坏既有状态。
+     */
     fun askQuestion(question: String) {
         val lectureId = currentLectureId ?: return
         if (question.isBlank()) return
 
-        // 🔴 原先 else 分支把任何非 Success 状态（如重新分析期间的 Loading）直接清成
-        // Idle，会丢掉已经加载好的 summary/keyPoints/keywords。这里只翻转 QA 加载标记，
-        // 不破坏既有状态。
         _uiState.value = when (val current = _uiState.value) {
             is UiState.Success -> current.copy(isLoadingQA = true)
             else -> current
         }
+        _agentTrace.value = emptyList()
 
         viewModelScope.launch {
-            val result = aiAnalysisUseCase.askQuestion(lectureId, question)
-            if (result.isSuccess && result.data != null) {
-                _qaHistory.value = _qaHistory.value + result.data
-            } else {
-                _qaHistory.value = _qaHistory.value + AiQA(question = question, answer = "问答失败: ${result.message}")
-            }
-            _uiState.value = when (val current = _uiState.value) {
-                is UiState.Success -> current.copy(isLoadingQA = false)
-                else -> _uiState.value
+            val trace = mutableListOf<AgentTraceRow>()
+            var settled = false
+
+            // 🔴 collect 里抛出的异常（网络、JSON 解析）会直接冒泡出协程：
+            // 不接住的话 isLoadingQA 永远是 true，问答页卡在转圈。
+            try {
+                agentQaUseCase.ask(lectureId, question).collect { event ->
+                    when (event) {
+                        is AgentEvent.ToolStarted -> {
+                            trace += AgentTraceRow(event.summary, TraceStatus.RUNNING)
+                            _agentTrace.value = trace.toList()
+                        }
+                        is AgentEvent.ToolFinished -> {
+                            // 事件只带工具名，按「最后一个仍在运行的行」配对——
+                            // 运行时是串行执行工具的，顺序天然对应。
+                            val index = trace.indexOfLast { it.status == TraceStatus.RUNNING }
+                            if (index >= 0) {
+                                trace[index] = trace[index].copy(
+                                    status = if (event.ok) TraceStatus.DONE else TraceStatus.FAILED
+                                )
+                                _agentTrace.value = trace.toList()
+                            }
+                        }
+                        is AgentEvent.Completed -> {
+                            settled = true
+                            _qaHistory.value = _qaHistory.value + AiQA(
+                                question = question,
+                                answer = event.answer,
+                                steps = event.steps,
+                                citations = event.citations
+                            )
+                        }
+                        is AgentEvent.Failed -> {
+                            settled = true
+                            _qaHistory.value = _qaHistory.value +
+                                AiQA(question = question, answer = "问答失败: ${event.message}")
+                        }
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                settled = true
+                _qaHistory.value = _qaHistory.value +
+                    AiQA(question = question, answer = "问答失败: ${e.message ?: "网络异常"}")
+            } finally {
+                if (!settled) {
+                    // 流被取消/异常结束时不给用户留一个空气泡。
+                    _qaHistory.value = _qaHistory.value +
+                        AiQA(question = question, answer = "问答失败: 连接中断，请重试")
+                }
+                _agentTrace.value = emptyList()
+                _uiState.value = when (val current = _uiState.value) {
+                    is UiState.Success -> current.copy(isLoadingQA = false)
+                    else -> _uiState.value
+                }
             }
         }
     }
@@ -169,6 +238,16 @@ class AiAnalysisViewModel @Inject constructor(
         _testResult.value = null
     }
 
+    /**
+     * 引用跳转目标：`(视频路径, 字幕路径)`。没有视频的会话返回 null，
+     * 此时引用 chip 只展示时间、不可点击（与字幕行的降级规则一致）。
+     */
+    fun videoTarget(): Pair<String, String?>? {
+        val current = _session.value ?: return null
+        val path = current.videoPath?.takeIf { it.isNotBlank() } ?: return null
+        return path to current.subtitleVttPath?.takeIf { it.isNotBlank() }
+    }
+
     sealed class UiState {
         object Idle : UiState()
         object Loading : UiState()
@@ -178,3 +257,8 @@ class AiAnalysisViewModel @Inject constructor(
         data class Error(val message: String) : UiState()
     }
 }
+
+/** Agent 工具轨迹的一行（UI 展示用，不进数据库）。 */
+data class AgentTraceRow(val text: String, val status: TraceStatus)
+
+enum class TraceStatus { RUNNING, DONE, FAILED }

@@ -2,6 +2,7 @@ package com.lecturepal.app.feature.ui.home
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +36,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -69,8 +72,10 @@ import com.lecturepal.app.domain.model.LectureSession
 import com.lecturepal.app.feature.ui.components.EmptyState
 import com.lecturepal.app.feature.ui.components.SectionLabel
 import com.lecturepal.app.feature.ui.components.SessionStatus
+import com.lecturepal.app.feature.ui.components.ChipTone
 import com.lecturepal.app.feature.ui.components.StatusChip
 import com.lecturepal.app.feature.ui.components.SurfaceCard
+import com.lecturepal.app.feature.ui.components.chipColors
 import com.lecturepal.app.feature.ui.components.sessionStatus
 import kotlinx.coroutines.launch
 import java.io.File
@@ -214,7 +219,6 @@ fun HomeScreen(
                                 onDelete = { scope.launch { viewModel.deleteSession(session.lectureId) } },
                                 onRename = { title -> scope.launch { viewModel.updateTitle(session.lectureId, title) } }
                             )
-                            Spacer(Modifier.height(12.dp))
                         }
                     }
                 }
@@ -277,56 +281,66 @@ private fun HomeHeader(
     }
 }
 
-/** 搜索框：无边框、软底、圆角 16，和卡片同一套明度语言。 */
+/**
+ * 搜索框：44dp 高的胶囊。
+ *
+ * 🔴 原来是 Material3 `TextField`（默认最小高度 56dp，加上内边距约 66dp），
+ * 截图里它比列表首行还高，显得笨重也把列表挤下去。这里换成 BasicTextField
+ * 自绘容器：高度可控，形态和微信 / QQ 的搜索条一致。
+ */
 @Composable
 private fun SearchField(
     query: String,
     onQueryChange: (String) -> Unit
 ) {
-    TextField(
-        value = query,
-        onValueChange = onQueryChange,
-        modifier = Modifier.fillMaxWidth(),
-        placeholder = {
-            Text(
-                "搜索讲座标题",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        },
-        leadingIcon = {
-            Icon(
-                Icons.Default.Search,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp)
-            )
-        },
-        trailingIcon = if (query.isNotEmpty()) {
-            {
-                IconButton(onClick = { onQueryChange("") }) {
-                    Icon(
-                        Icons.Default.Close,
-                        contentDescription = "清空",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-        } else null,
-        singleLine = true,
-        shape = RoundedCornerShape(16.dp),
-        textStyle = MaterialTheme.typography.bodyMedium,
-        colors = TextFieldDefaults.colors(
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            focusedIndicatorColor = Color.Transparent,
-            unfocusedIndicatorColor = Color.Transparent,
-            disabledIndicatorColor = Color.Transparent,
-            cursorColor = MaterialTheme.colorScheme.primary
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .background(MaterialTheme.colorScheme.surfaceContainerLow, CircleShape)
+            .padding(start = 14.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            Icons.Default.Search,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp)
         )
-    )
+        Spacer(Modifier.width(8.dp))
+        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (query.isEmpty()) {
+                Text(
+                    "搜索讲座标题",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                    color = MaterialTheme.colorScheme.onSurface
+                ),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        if (query.isNotEmpty()) {
+            IconButton(
+                onClick = { onQueryChange("") },
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    Icons.Default.Close,
+                    contentDescription = "清空",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
 }
 
 /** 首次查询期间的占位：一个安静的加载提示，不显示空状态文案。 */
@@ -375,6 +389,30 @@ private fun HomeEmptyState(onStartRecording: () -> Unit) {
     )
 }
 
+/**
+ * 列表行里的状态：小圆点 + 文字。
+ *
+ * 和 [StatusChip] 的区别只在外观——胶囊留给详情页头部；列表一屏会出现
+ * 十几行，彩色药丸会把整页切成一块块色块（大厂列表都是纯文字 + 少量颜色）。
+ */
+@Composable
+private fun StatusLine(text: String, tone: ChipTone) {
+    val (_, fg) = chipColors(tone)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .background(fg.copy(alpha = 0.9f), CircleShape)
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = fg
+        )
+    }
+}
+
 @Composable
 private fun LectureCard(
     session: LectureSession,
@@ -392,9 +430,15 @@ private fun LectureCard(
 
     val status = sessionStatus(session)
 
-    SurfaceCard(onClick = onView) {
+    // 扁平列表行（对齐微信 / QQ 的列表密度）：不再用卡片包裹，行间用 1px
+    // 分隔线，一屏能多看两三条记录。状态从大药丸改成「小圆点 + 文字」，
+    // 视觉噪音降下来，也不再用彩色块抢标题的注意力。
+    Column(modifier = Modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onView)
+                .padding(top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             LectureThumbnail(
@@ -419,7 +463,7 @@ private fun LectureCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(8.dp))
-                StatusChip(text = status.label, tone = status.tone)
+                StatusLine(text = status.label, tone = status.tone)
             }
             Box {
                 IconButton(onClick = { menuExpanded = true }) {
@@ -475,6 +519,10 @@ private fun LectureCard(
                 }
             }
         }
+        HorizontalDivider(
+            modifier = Modifier.padding(start = 110.dp), // 与文字左边缘对齐（缩略图 96 + 间距 14）
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        )
     }
 
     if (showRenameDialog) {

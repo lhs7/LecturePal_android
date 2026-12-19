@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -47,6 +49,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -567,139 +570,129 @@ fun SessionTab(
     }
 }
 
-/** 处理状态网格：2×2 瓦片 + 一行全宽 AI 状态。 */
+/**
+ * 处理状态：一行四格 + 一行 AI。
+ *
+ * 🔴 原实现是「卡片里再套 2×2 瓦片」，5 个圆角块把首屏吃掉近四成，
+ * 而内容不过是「已合成 / 已生成 / 329 条 / 296 张」这几个词——和顶部
+ * 胶囊（已合成 · 24:40 · 296 张）几乎重复。现在压成一行统计格：
+ * 同样的信息量，高度从约 110dp 降到约 56dp，首屏能露出操作区。
+ */
 @Composable
 private fun StatusGrid(session: LectureSession) {
+    val videoText = when {
+        session.isComposedVideo -> "已合成"
+        session.isVideoGenerated -> "待合成"
+        else -> "待合成"
+    }
+    val videoTone = if (session.isVideoGenerated && !session.videoPath.isNullOrEmpty())
+        TileState.Success else TileState.Neutral
+    val audioText = if (session.audioPath.isNotEmpty()) "已生成" else "缺失"
+    val audioTone = if (session.audioPath.isNotEmpty()) TileState.Success else TileState.Neutral
+    val subtitleText = when {
+        session.subtitleCueCount > 0 -> "${session.subtitleCueCount} 条"
+        session.transcriptionState == LectureSession.ProcessingSubState.FAILED -> "失败"
+        session.transcriptionState == LectureSession.ProcessingSubState.PENDING -> "处理中"
+        else -> "暂无"
+    }
+    val subtitleTone = when {
+        session.subtitleCueCount > 0 -> TileState.Success
+        session.transcriptionState == LectureSession.ProcessingSubState.FAILED -> TileState.Error
+        else -> TileState.Neutral
+    }
+    val aiText = when (session.aiState) {
+        LectureSession.ProcessingSubState.SUCCESS -> "已完成"
+        LectureSession.ProcessingSubState.PENDING,
+        LectureSession.ProcessingSubState.IN_PROGRESS -> "处理中"
+        LectureSession.ProcessingSubState.FAILED -> "失败"
+        LectureSession.ProcessingSubState.SKIPPED_NOT_CONFIGURED -> "未配置"
+        else -> "待处理"
+    }
+    val aiTone = when (session.aiState) {
+        LectureSession.ProcessingSubState.SUCCESS -> TileState.Success
+        LectureSession.ProcessingSubState.FAILED -> TileState.Error
+        LectureSession.ProcessingSubState.SKIPPED_NOT_CONFIGURED -> TileState.Warning
+        else -> TileState.Neutral
+    }
+
     SurfaceCard(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ComponentTile(
-                    icon = Icons.Default.Movie,
-                    label = "视频",
-                    detail = when {
-                        session.isComposedVideo -> "已合成"
-                        session.isVideoGenerated -> "已录制 · 待合成"
-                        else -> "待合成"
-                    },
-                    state = if (session.isVideoGenerated && !session.videoPath.isNullOrEmpty())
-                        TileState.Success else TileState.Neutral,
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                InlineStat("视频", videoText, videoTone, Modifier.weight(1f))
+                StatDivider()
+                InlineStat("音频", audioText, audioTone, Modifier.weight(1f))
+                StatDivider()
+                InlineStat("字幕", subtitleText, subtitleTone, Modifier.weight(1f))
+                StatDivider()
+                InlineStat("PPT", "${session.imageCount} 张",
+                    if (session.imageCount > 0) TileState.Success else TileState.Neutral,
+                    Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(12.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.AutoAwesome,
+                    contentDescription = null,
+                    tint = tileColor(aiTone),
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "AI 分析",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
-                ComponentTile(
-                    icon = Icons.Default.GraphicEq,
-                    label = "音频",
-                    detail = if (session.audioPath.isNotEmpty()) "已生成" else "缺失",
-                    state = if (session.audioPath.isNotEmpty()) TileState.Success else TileState.Neutral,
-                    modifier = Modifier.weight(1f)
+                Text(
+                    text = aiText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = tileColor(aiTone)
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ComponentTile(
-                    icon = Icons.Default.Subtitles,
-                    label = "字幕",
-                    detail = when {
-                        session.subtitleCueCount > 0 -> "${session.subtitleCueCount} 条"
-                        session.transcriptionState == LectureSession.ProcessingSubState.FAILED -> "生成失败"
-                        session.transcriptionState == LectureSession.ProcessingSubState.PENDING -> "处理中"
-                        else -> "暂无"
-                    },
-                    state = when {
-                        session.subtitleCueCount > 0 -> TileState.Success
-                        session.transcriptionState == LectureSession.ProcessingSubState.FAILED -> TileState.Error
-                        else -> TileState.Neutral
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                ComponentTile(
-                    icon = Icons.Default.Slideshow,
-                    label = "PPT",
-                    detail = "${session.imageCount} 张",
-                    state = if (session.imageCount > 0) TileState.Success else TileState.Neutral,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            ComponentTile(
-                icon = Icons.Default.AutoAwesome,
-                label = "AI 分析",
-                detail = when (session.aiState) {
-                    LectureSession.ProcessingSubState.SUCCESS -> "已完成"
-                    LectureSession.ProcessingSubState.PENDING,
-                    LectureSession.ProcessingSubState.IN_PROGRESS -> "处理中"
-                    LectureSession.ProcessingSubState.FAILED -> "失败"
-                    LectureSession.ProcessingSubState.SKIPPED_NOT_CONFIGURED -> "未配置"
-                    else -> "待处理"
-                },
-                state = when (session.aiState) {
-                    LectureSession.ProcessingSubState.SUCCESS -> TileState.Success
-                    LectureSession.ProcessingSubState.FAILED -> TileState.Error
-                    LectureSession.ProcessingSubState.SKIPPED_NOT_CONFIGURED -> TileState.Warning
-                    else -> TileState.Neutral
-                },
-                modifier = Modifier.fillMaxWidth()
-            )
         }
     }
 }
 
-private enum class TileState { Success, Error, Warning, Neutral }
-
+/** 统计格里的一列：小标题在上、值在下，颜色表达状态。 */
 @Composable
-private fun ComponentTile(
-    icon: ImageVector,
-    label: String,
-    detail: String,
-    state: TileState,
-    modifier: Modifier = Modifier
-) {
-    val (tint, valueColor) = when (state) {
-        TileState.Success -> MaterialTheme.colorScheme.tertiary to MaterialTheme.colorScheme.onSurface
-        TileState.Error -> MaterialTheme.colorScheme.error to MaterialTheme.colorScheme.error
-        TileState.Warning -> MaterialTheme.colorScheme.secondary to MaterialTheme.colorScheme.onSurface
-        TileState.Neutral -> MaterialTheme.colorScheme.onSurfaceVariant to MaterialTheme.colorScheme.onSurface
-    }
-    Column(
-        modifier = modifier
-            .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(16.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.weight(1f))
-            // 🔴 此前硬编码 Material 默认绿/红(0xFF4CAF50 / 0xFFF44336)，深色模式下与
-            // 「学院笔记本」暖色调打打架，也违反 CLAUDE.md「不要硬编码 hex」。
-            // 成功用 tertiary(Sage 绿，语义即"通过")、失败用 error，全部走语义色。
-            if (state == TileState.Success) {
-                Icon(
-                    Icons.Default.Check,
-                    contentDescription = null,
-                    tint = tint,
-                    modifier = Modifier.size(14.dp)
-                )
-            } else if (state == TileState.Error) {
-                Icon(
-                    Icons.Default.Close,
-                    contentDescription = null,
-                    tint = tint,
-                    modifier = Modifier.size(14.dp)
-                )
-            }
-        }
-        Spacer(Modifier.height(6.dp))
+private fun InlineStat(label: String, value: String, tone: TileState, modifier: Modifier = Modifier) {
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
-            text = detail,
+            text = value,
             style = MaterialTheme.typography.titleSmall,
-            color = valueColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            color = tileColor(tone),
+            maxLines = 1
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
+
+@Composable
+private fun StatDivider() {
+    Box(
+        modifier = Modifier
+            .width(1.dp)
+            .height(28.dp)
+            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+    )
+}
+
+@Composable
+private fun tileColor(state: TileState) = when (state) {
+    TileState.Success -> MaterialTheme.colorScheme.tertiary
+    TileState.Error -> MaterialTheme.colorScheme.error
+    TileState.Warning -> MaterialTheme.colorScheme.secondary
+    TileState.Neutral -> MaterialTheme.colorScheme.onSurfaceVariant
+}
+
+private enum class TileState { Success, Error, Warning, Neutral }
 
 @Composable
 private fun SummaryCard(session: LectureSession) {
@@ -971,6 +964,17 @@ fun ImagesTab(
             modifier = Modifier.fillMaxSize()
         )
     } else {
+        // 🔴 2026-12-19 真机事故：DB 里可能残留「记录还在、文件没了」的行
+        // （实测一场 296 条只剩 30 个文件）。缺失的格子不再逐个渲染，改成
+        // 顶部一条汇总提示——否则 266 个「文件已丢失」占位会把还能看的图淹没。
+        val existing = remember(images) {
+            images.withIndex().filter {
+                File(it.value.imagePath).exists() ||
+                    (!it.value.correctedImagePath.isNullOrEmpty() &&
+                        File(it.value.correctedImagePath!!).exists())
+            }
+        }
+        val missing = images.size - existing.size
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
             modifier = Modifier.fillMaxSize(),
@@ -978,10 +982,47 @@ fun ImagesTab(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            gridItemsIndexed(images) { index, image ->
-                ImageTile(index = index, image = image, onClick = { onOpenImage(index) })
+            if (missing > 0) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    MissingFilesNotice(missing = missing, total = images.size)
+                }
+            }
+            gridItemsIndexed(existing) { _, indexed ->
+                ImageTile(
+                    index = indexed.index,
+                    image = indexed.value,
+                    onClick = { onOpenImage(indexed.index) }
+                )
             }
         }
+    }
+}
+
+/** 文件缺失汇总提示：告诉用户"少了多少张"，而不是让占位块占满整屏。 */
+@Composable
+private fun MissingFilesNotice(missing: Int, total: Int) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                MaterialTheme.colorScheme.surfaceContainerLow,
+                RoundedCornerShape(12.dp)
+            )
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = Icons.Default.BrokenImage,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = "有 $missing / $total 张抓拍图片的文件已丢失，这里只显示仍可查看的图",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -994,7 +1035,8 @@ private fun ImageTile(
     // 只有成功矫正（MODE_CORRECTED）才展示矫正图；低分回退产物是
     // 扭曲废片/原图副本，展示原图更诚实（下方仍会标注回退原因）。
     val imagePath = if (image.correctionMode == PerspectiveCorrector.MODE_CORRECTED &&
-        !image.correctedImagePath.isNullOrEmpty()
+        !image.correctedImagePath.isNullOrEmpty() &&
+        File(image.correctedImagePath!!).exists()
     ) image.correctedImagePath!! else image.imagePath
 
     // 卡片整体可点：进全屏查看器（原图 / 缩放）。网格里是 Crop 过的
@@ -1005,18 +1047,47 @@ private fun ImageTile(
         // 的 Uri 不匹配任何 fetcher（FileUriFetcher 只认 file://），会静默
         // 加载失败、图片空白——表现为“图片看不了”。传 File 则走 FileUriMapper
         // 映射成 file:// Uri，正常加载。
-        AsyncImage(
-            model = ImageRequest.Builder(LocalContext.current)
-                .data(File(imagePath))
-                .crossfade(220)
-                .build(),
-            contentDescription = "抓拍图片 ${index + 1}",
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-            contentScale = ContentScale.Crop
-        )
+        //
+        // 2026-12-19：真机出现 DB 有记录、磁盘没文件的会话（296 条记录只剩
+        // 30 个文件），这类格子原来是一片空白。现在显式标「文件已丢失」，
+        // 别再让用户以为是加载慢。
+        val fileExists = remember(imagePath) { File(imagePath).exists() }
+        if (!fileExists) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        imageVector = Icons.Default.BrokenImage,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "文件已丢失",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+            }
+        } else {
+            AsyncImage(
+                model = ImageRequest.Builder(LocalContext.current)
+                    .data(File(imagePath))
+                    .crossfade(220)
+                    .build(),
+                contentDescription = "抓拍图片 ${index + 1}",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                contentScale = ContentScale.Crop
+            )
+        }
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
             Text(
                 text = "第 ${index + 1} 张 · ${formatTime(image.audioTimestampUs / 1000)}",

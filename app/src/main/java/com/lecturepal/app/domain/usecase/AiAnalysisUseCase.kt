@@ -24,7 +24,8 @@ class AiAnalysisUseCase @Inject constructor(
     private val encryptedPrefs: EncryptedPrefsManager,
     private val openAiProvider: com.lecturepal.app.data.ai.OpenAiProvider,
     private val claudeAiProvider: com.lecturepal.app.data.ai.ClaudeAiProvider,
-    private val geminiAiProvider: com.lecturepal.app.data.ai.GeminiAiProvider
+    private val geminiAiProvider: com.lecturepal.app.data.ai.GeminiAiProvider,
+    private val senseNovaProvider: com.lecturepal.app.data.ai.SenseNovaProvider
 ) {
 
     private val TAG = "LecturePal_AI"
@@ -34,6 +35,7 @@ class AiAnalysisUseCase @Inject constructor(
             openAiProvider.isConfigured -> openAiProvider
             claudeAiProvider.isConfigured -> claudeAiProvider
             geminiAiProvider.isConfigured -> geminiAiProvider
+            senseNovaProvider.isConfigured -> senseNovaProvider
             else -> openAiProvider
         }
     }
@@ -43,6 +45,7 @@ class AiAnalysisUseCase @Inject constructor(
             openAiProvider.isConfigured -> AiProviderType.OPEN_AI
             claudeAiProvider.isConfigured -> AiProviderType.CLAUDE
             geminiAiProvider.isConfigured -> AiProviderType.GEMINI
+            senseNovaProvider.isConfigured -> AiProviderType.SENSENOVA
             else -> AiProviderType.OPEN_AI
         }
     }
@@ -52,7 +55,8 @@ class AiAnalysisUseCase @Inject constructor(
     fun isAnyProviderConfigured(): Boolean {
         return openAiProvider.isConfigured ||
                 claudeAiProvider.isConfigured ||
-                geminiAiProvider.isConfigured
+                geminiAiProvider.isConfigured ||
+                senseNovaProvider.isConfigured
     }
 
     /**
@@ -133,7 +137,24 @@ class AiAnalysisUseCase @Inject constructor(
         // 调用 AI 分析
         LogTrack.lectureI(lectureId, "AI_ANALYSIS_START",
             "provider=${provider.type.displayName} transcriptChars=${content.length}")
-        val result = provider.analyze(content)
+        // 🔴 长讲座不能一次塞进去：两小时的课字幕三四万字，超上下文、
+        // 又贵又慢，而且中段内容会被稀释。先分块逐段浓缩，再用浓缩结果做
+        // 最终分析（map-reduce）。短内容仍然只发一次请求，行为不变。
+        val chunks = TranscriptChunker.chunk(content)
+        val result = if (chunks.size <= 1) {
+            provider.analyze(content)
+        } else {
+            LogTrack.lectureI(lectureId, "AI_ANALYSIS_CHUNKED",
+                "chunks=${chunks.size} transcriptChars=${content.length}")
+            val partials = chunks.mapIndexed { index, chunk ->
+                lectureRepo.updateProcessingProgress(
+                    lectureId, 70, "AI_ANALYZING",
+                    "AI 分析中（第 ${index + 1}/${chunks.size} 段）"
+                )
+                provider.generateSummary(chunk, 600)
+            }
+            provider.analyze(partials.joinToString("\n\n"))
+        }
 
         // 保存结果
         aiResultRepo.saveAnalysis(lectureId, provider.type.name.lowercase(), result)
@@ -157,7 +178,9 @@ class AiAnalysisUseCase @Inject constructor(
             }
 
             val subtitles = subtitleRepo.getSubtitlesByLectureId(lectureId)
-            val context = subtitles.joinToString(" ") { it.text }
+            val transcript = subtitles.joinToString(" ")
+            // 只把与问题最相关的段落交给模型：整场字幕塞进去既贵又答不准。
+            val context = TranscriptChunker.selectRelevant(transcript, question)
 
             val answer = provider.askQuestion(context, question)
             Result.success(answer)
@@ -167,8 +190,15 @@ class AiAnalysisUseCase @Inject constructor(
         }
     }
 
-    suspend fun getAnalysisResult(lectureId: String): Result<AiAnalysisResult?> = withContext(Dispatchers.IO) {
-        try {
+    /**
+     * 读取会话本身（问答页要用它把引用时间戳换成视频跳转参数）。
+     * 只做透传，避免让 UI 再注入一个 Repo。
+     */
+    suspend fun getSession(lectureId: String): Result<LectureSession> = withContext(Dispatchers.IO) {
+        lectureRepo.getSessionById(lectureId)
+    }
+
+    suspend fun getAnalysisResult(lectureId: String): Result<AiAnalysisResult?> = withContext(Dispatchers.IO) {        try {
             val result = aiResultRepo.getLatestAnalysis(lectureId)
             Result.success(result)
         } catch (e: Exception) {
@@ -229,6 +259,7 @@ class AiAnalysisUseCase @Inject constructor(
         AiProviderType.OPEN_AI -> openAiProvider
         AiProviderType.CLAUDE -> claudeAiProvider
         AiProviderType.GEMINI -> geminiAiProvider
+        AiProviderType.SENSENOVA -> senseNovaProvider
         else -> null
     }
 }

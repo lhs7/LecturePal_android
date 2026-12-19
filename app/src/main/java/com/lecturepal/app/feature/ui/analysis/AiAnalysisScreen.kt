@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -88,11 +89,17 @@ import com.lecturepal.app.feature.ui.components.SurfaceCard
 fun AiAnalysisScreen(
     lectureId: String,
     onBack: () -> Unit,
+    /**
+     * 点击回答里的时间引用 [12:34] 时跳到视频那一刻。
+     * 为 null 或会话没有视频时，引用 chip 只展示时间、不可点。
+     */
+    onOpenVideo: ((videoPath: String, subtitlePath: String?, startMs: Long) -> Unit)? = null,
     viewModel: AiAnalysisViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val selectedTab by viewModel.selectedTab.collectAsState()
     val qaHistory by viewModel.qaHistory.collectAsState()
+    val agentTrace by viewModel.agentTrace.collectAsState()
     val showApiKeyDialog by viewModel.showApiKeyDialog.collectAsState()
     val providerType by viewModel.providerType.collectAsState()
     val testResult by viewModel.testResult.collectAsState()
@@ -219,10 +226,18 @@ fun AiAnalysisScreen(
                         isLoadingQA = state.isLoadingQA,
                         selectedTab = selectedTab,
                         qaHistory = qaHistory,
+                        agentTrace = agentTrace,
                         providerType = providerType,
                         testResult = testResult,
                         onTabSelected = { viewModel.selectTab(it) },
                         onAskQuestion = { viewModel.askQuestion(it) },
+                        onCitationClick = onOpenVideo?.let { open ->
+                            { startMs: Long ->
+                                viewModel.videoTarget()?.let { (videoPath, subtitlePath) ->
+                                    open(videoPath, subtitlePath, startMs)
+                                }
+                            }
+                        },
                         onStartAnalysis = { viewModel.startAnalysis(lectureId) },
                         onReAnalyze = { viewModel.reAnalyze(lectureId, it) },
                         onTestConnection = { viewModel.testConnection(it) },
@@ -260,10 +275,12 @@ private fun AnalysisContent(
     isLoadingQA: Boolean,
     selectedTab: Int,
     qaHistory: List<com.lecturepal.app.domain.ai.AiQA>,
+    agentTrace: List<AgentTraceRow>,
     providerType: AiProviderType,
     testResult: String?,
     onTabSelected: (Int) -> Unit,
     onAskQuestion: (String) -> Unit,
+    onCitationClick: ((Long) -> Unit)?,
     onStartAnalysis: () -> Unit,
     onReAnalyze: (AiProviderType) -> Unit,
     onTestConnection: (AiProviderType) -> Unit,
@@ -294,7 +311,7 @@ private fun AnalysisContent(
             0 -> SummaryTab(result.summary, onStartAnalysis)
             1 -> KeyPointsTab(result.keyPoints)
             2 -> KeywordsTab(result.keywords)
-            3 -> QATab(qaHistory, isLoadingQA, onAskQuestion)
+            3 -> QATab(qaHistory, isLoadingQA, agentTrace, onCitationClick, onAskQuestion)
         }
     }
 }
@@ -555,10 +572,13 @@ private fun KeywordsTab(keywords: List<String>) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun QATab(
     qaHistory: List<com.lecturepal.app.domain.ai.AiQA>,
     isLoadingQA: Boolean,
+    agentTrace: List<AgentTraceRow>,
+    onCitationClick: ((Long) -> Unit)?,
     onAskQuestion: (String) -> Unit
 ) {
     var question by remember { mutableStateOf("") }
@@ -641,12 +661,40 @@ private fun QATab(
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                 }
+                                // Agent 轨迹：让用户看到「它是怎么查出来的」，而不是一个黑盒答案。
+                                if (qa.steps.isNotEmpty()) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        qa.steps.forEach { step ->
+                                            AgentStepRow(
+                                                text = step.label,
+                                                status = if (step.ok) TraceStatus.DONE else TraceStatus.FAILED
+                                            )
+                                        }
+                                    }
+                                }
                                 Spacer(Modifier.height(6.dp))
                                 Text(
                                     text = qa.answer,
                                     style = MaterialTheme.typography.bodyMedium,
                                     lineHeight = 22.sp
                                 )
+                                // 时间引用：有视频才能点，没有视频就只是标签（与字幕行同一降级规则）。
+                                if (qa.citations.isNotEmpty()) {
+                                    Spacer(Modifier.height(8.dp))
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        qa.citations.forEach { citation ->
+                                            CitationChip(
+                                                label = citation.label,
+                                                clickable = onCitationClick != null,
+                                                onClick = { onCitationClick?.invoke(citation.startMs) }
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -654,18 +702,25 @@ private fun QATab(
             }
             if (isLoadingQA) {
                 item {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            "AI 正在思考…",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (agentTrace.isEmpty()) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    "AI 正在思考…",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        } else {
+                            // 工具执行中：把每一步实时列出来，比一个转圈更能说明「它在干什么」。
+                            agentTrace.forEach { row -> AgentStepRow(text = row.text, status = row.status) }
+                        }
                     }
                 }
             }
@@ -875,4 +930,67 @@ private fun ApiKeyDialog(
             }
         }
     )
+}
+
+/**
+ * Agent 工具轨迹的一行：运行中转圈、完成打勾、失败打叉。
+ *
+ * 用图标 + 文字而不是进度条，是因为工具调用是离散事件（0.3~3 秒一次），
+ * 用户需要的是「它查了什么」，不是「完成百分之几」。
+ */
+@Composable
+private fun AgentStepRow(text: String, status: TraceStatus) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        when (status) {
+            TraceStatus.RUNNING -> CircularProgressIndicator(
+                modifier = Modifier.size(12.dp),
+                strokeWidth = 1.5.dp,
+                color = MaterialTheme.colorScheme.primary
+            )
+            TraceStatus.DONE -> Icon(
+                Icons.Default.Check,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.size(12.dp)
+            )
+            TraceStatus.FAILED -> Icon(
+                Icons.Default.Close,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(12.dp)
+            )
+        }
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2
+        )
+    }
+}
+
+/** 时间引用 chip：`[12:34]`，有视频时可点击跳到那一刻。 */
+@Composable
+private fun CitationChip(label: String, clickable: Boolean, onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        modifier = Modifier
+            .then(if (clickable) Modifier.clickable(onClick = onClick) else Modifier)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                Icons.Default.PlayArrow,
+                contentDescription = null,
+                modifier = Modifier.size(12.dp)
+            )
+            Spacer(Modifier.width(3.dp))
+            Text(label, style = MaterialTheme.typography.labelSmall)
+        }
+    }
 }

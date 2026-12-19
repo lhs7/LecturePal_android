@@ -19,10 +19,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -35,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -117,15 +120,33 @@ fun ImageViewerScreen(
         return
     }
 
+    // 🔴 2026-12-19 真机事故：DB 里有 296 条抓拍记录，磁盘上只剩 30 个文件
+    // （files/lecture/{id}/image_*.jpg 被丢了一大批，原因未查明）。
+    // 查看器原来直接按 DB 列表建页，缺失文件走 Coil 的 onError → 没有任何
+    // 兜底 UI → 整页纯黑，用户以为「放大后黑屏」。现在两件事：
+    // 1) 列表只保留文件真实存在的图（先按 captureId 找到用户点的那张，
+    //    再在过滤后的列表里定位，避免 index 错位翻到别的图）；
+    // 2) 单页仍保留缺文件 / 解码失败的显式状态，不再出现纯黑。
+    val visible = remember(list) {
+        list.filter {
+            File(it.imagePath).exists() ||
+                (!it.correctedImagePath.isNullOrEmpty() && File(it.correctedImagePath!!).exists())
+        }
+    }
+    val tapped = list.getOrNull(initialIndex.coerceIn(0, list.lastIndex))
+    val startPage = visible.indexOfFirst { it.captureId == tapped?.captureId }
+        .takeIf { it >= 0 } ?: 0
+    val shown = visible.ifEmpty { list }   // 全丢时退回完整列表，好让缺失态可见
+
     val pagerState = rememberPagerState(
-        initialPage = initialIndex.coerceIn(0, list.lastIndex)
-    ) { list.size }
+        initialPage = startPage.coerceIn(0, shown.lastIndex)
+    ) { shown.size }
 
     // 是否看原图。矫正不可靠（真机实测大量误检），给用户一个显式对照入口。
     var showOriginal by rememberSaveable { mutableStateOf(false) }
     var chromeVisible by remember { mutableStateOf(true) }
 
-    val current = list[pagerState.currentPage.coerceIn(0, list.lastIndex)]
+    val current = shown[pagerState.currentPage.coerceIn(0, shown.lastIndex)]
     val hasCorrected = current.correctionMode == PerspectiveCorrector.MODE_CORRECTED &&
         !current.correctedImagePath.isNullOrEmpty()
 
@@ -133,9 +154,9 @@ fun ImageViewerScreen(
         HorizontalPager(
             state = pagerState,
             modifier = Modifier.fillMaxSize(),
-            key = { list[it].captureId }
+            key = { shown[it].captureId }
         ) { page ->
-            val image = list[page]
+            val image = shown[page]
             ZoomableImagePage(
                 path = viewerImagePath(image, showOriginal),
                 contentDescription = "抓拍图片 ${page + 1}",
@@ -167,7 +188,7 @@ fun ImageViewerScreen(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "第 ${pagerState.currentPage + 1} / ${list.size} 张",
+                            text = "第 ${pagerState.currentPage + 1} / ${shown.size} 张",
                             color = Color.White,
                             style = MaterialTheme.typography.titleSmall
                         )
@@ -214,12 +235,16 @@ fun ImageViewerScreen(
     }
 }
 
-/** 卡片上展示的图与查看器保持同一口径：只有真正矫正成功的才用矫正图。 */
+/** 卡片上展示的图与查看器保持同一口径：只有真正矫正成功的才用矫正图。
+ *
+ *  2026-12-19：矫正图也可能单独丢失（迁移/清理），这时必须退回原图，
+ *  否则明明有原图却显示「图片解码失败」。 */
 private fun viewerImagePath(image: CaptureImage, showOriginal: Boolean): String {
     val corrected = image.correctedImagePath
     val useCorrected = !showOriginal &&
         image.correctionMode == PerspectiveCorrector.MODE_CORRECTED &&
-        !corrected.isNullOrEmpty()
+        !corrected.isNullOrEmpty() &&
+        File(corrected).exists()
     return if (useCorrected) corrected!! else image.imagePath
 }
 
@@ -260,6 +285,10 @@ fun ZoomableImagePage(
     // suspend 方法）；双击动画用 animate() 在 scope 里跑。
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
+
+    // 缺文件 / 解码失败的状态。retry 自增会改变请求参数，逼 Coil 重新解码。
+    var retry by remember { mutableIntStateOf(0) }
+    var loadError by remember(path, retry) { mutableStateOf(false) }
 
     // 切走时复位：否则放大状态会跟着 Pager 的复用带到别的图上。
     LaunchedEffect(active) {
@@ -368,37 +397,86 @@ fun ZoomableImagePage(
             },
         contentAlignment = Alignment.Center
     ) {
-        AsyncImage(
-            model = ImageRequest.Builder(LocalContext.current)
-                .data(File(path))
-                // 原图解码（2256x4000 约 36MB/张）。Pager 同时只留当前页 +
-                // 相邻页，配合 Coil 内存缓存不会同时解码十几张。
-                .size(CoilSize.ORIGINAL)
-                .crossfade(false)
-                .memoryCachePolicy(CachePolicy.ENABLED)
-                .build(),
-            contentDescription = contentDescription,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier
-                .fillMaxSize()
-                // 缩放比例进无障碍描述：读屏用户能知道当前放大到多少；
-                // 同时给仪器测试一个确定的断言点（像素比对在真机抓帧不稳）。
-                .semantics { stateDescription = "缩放 ${(scale * 100).toInt()}%" }
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                    translationX = offset.x
-                    translationY = offset.y
+        // 缺文件 / 解码失败都要有明确状态：黑底 + 什么都不画，用户只会说「黑屏」。
+        val fileExists = remember(path, retry) { File(path).exists() }
+        if (!fileExists || loadError) {
+            MissingImageState(path = path, exists = fileExists, onRetry = { retry++ })
+        } else {
+            AsyncImage(
+                model = ImageRequest.Builder(LocalContext.current)
+                    .data(File(path))
+                    // 原图解码（2256x4000 约 36MB/张）。Pager 同时只留当前页 +
+                    // 相邻页，配合 Coil 内存缓存不会同时解码十几张。
+                    .size(CoilSize.ORIGINAL)
+                    // 🔴 allowHardware(false)：Coil 默认解 HARDWARE 位图，而
+                    // hardware bitmap 在软件画布上会**静默不画**（coil #1560），
+                    // 表现就是纯黑。查看器是全项目唯一请求 ORIGINAL 大图的地方，
+                    // 这里显式退回软件位图，宁可多占一点 Java 堆也不留这条黑屏路径。
+                    .allowHardware(false)
+                    .crossfade(false)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .setParameter("retry", retry)
+                    .build(),
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    // 缩放比例进无障碍描述：读屏用户能知道当前放大到多少；
+                    // 同时给仪器测试一个确定的断言点（像素比对在真机抓帧不稳）。
+                    .semantics { stateDescription = "缩放 ${(scale * 100).toInt()}%" }
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = offset.x
+                        translationY = offset.y
+                    },
+                onSuccess = { result ->
+                    // drawable 是「按请求尺寸解码后的位图」，请求的是 ORIGINAL，
+                    // 所以这里就是原图宽高，用来算 Fit 后的显示尺寸。
+                    imageSize = Size(
+                        result.result.drawable.intrinsicWidth.toFloat(),
+                        result.result.drawable.intrinsicHeight.toFloat()
+                    )
                 },
-            onSuccess = { result ->
-                // drawable 是「按请求尺寸解码后的位图」，请求的是 ORIGINAL，
-                // 所以这里就是原图宽高，用来算 Fit 后的显示尺寸。
-                imageSize = Size(
-                    result.result.drawable.intrinsicWidth.toFloat(),
-                    result.result.drawable.intrinsicHeight.toFloat()
-                )
-            }
+                onError = { loadError = true }
+            )
+        }
+    }
+}
+
+/**
+ * 缺文件 / 解码失败时的占位。
+ *
+ * 为什么值得单独写：真机出现过 DB 有 296 条记录、磁盘只剩 30 个文件的情况，
+ * 缺文件原来走 Coil onError 后什么都不画，整页纯黑，用户以为是缩放坏了。
+ */
+@Composable
+private fun MissingImageState(path: String, exists: Boolean, onRetry: () -> Unit) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.padding(24.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Default.BrokenImage,
+            contentDescription = null,
+            tint = Color.White.copy(alpha = 0.5f),
+            modifier = Modifier.size(48.dp)
         )
+        Text(
+            text = if (exists) "图片解码失败" else "图片文件已丢失",
+            color = Color.White,
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.padding(top = 12.dp)
+        )
+        Text(
+            text = if (exists) path.substringAfterLast('/') else "文件可能已被系统或清理工具删除",
+            color = Color.White.copy(alpha = 0.6f),
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(top = 6.dp)
+        )
+        TextButton(onClick = onRetry) {
+            Text("重试", color = Color.White)
+        }
     }
 }
 

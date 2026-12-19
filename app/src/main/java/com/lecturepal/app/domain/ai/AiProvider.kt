@@ -37,7 +37,11 @@ data class AiQA(
     val question: String,
     val answer: String,
     val confidence: Float = 0.0f,
-    val sources: List<String> = emptyList()
+    val sources: List<String> = emptyList(),
+    /** Agent 模式下执行过的工具步骤（单轮问答为空）。 */
+    val steps: List<com.lecturepal.app.domain.agent.AgentStep> = emptyList(),
+    /** 回答里引用的时间锚点，UI 可点击跳到视频那一刻。 */
+    val citations: List<com.lecturepal.app.domain.agent.AgentCitation> = emptyList()
 )
 
 /**
@@ -72,6 +76,13 @@ enum class AiProviderType(
         description = "Google Gemini 2.0 Flash",
         defaultModel = "gemini-2.0-flash",
         defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta"
+    ),
+    SENSENOVA(
+        displayName = "商汤日日新",
+        apiKeyUrl = "https://platform.sensenova.cn",
+        description = "SenseNova 6.8 Flash-Lite · 国产 · OpenAI 兼容",
+        defaultModel = "sensenova-6.8-flash-lite",
+        defaultBaseUrl = "https://token.sensenova.cn/v1"
     ),
     DEEPSEEK(
         displayName = "DeepSeek",

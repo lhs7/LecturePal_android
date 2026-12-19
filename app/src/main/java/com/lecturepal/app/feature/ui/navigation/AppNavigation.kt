@@ -180,6 +180,12 @@ fun AppNavigation(
                 lectureId = lectureId,
                 onBack = {
                     navController.popBackStack()
+                },
+                onOpenVideo = { videoPath, subtitlePath, startMs ->
+                    // 与播放页字幕跳转走同一条路由：回答里的 [12:34] 点一下就能回放那一秒。
+                    val encodedVideo = URLEncoder.encode(videoPath, "UTF-8")
+                    val encodedSub = if (subtitlePath != null) URLEncoder.encode(subtitlePath, "UTF-8") else ""
+                    navController.navigate("video_player/$lectureId?path=$encodedVideo&sub=$encodedSub&t=$startMs")
                 }
             )
         }

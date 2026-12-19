@@ -666,3 +666,90 @@
 | ASR（真实课堂人声） | ⚠️ 可用但错字多：洛伦兹→「资历/历史良」、磁场→「面场/纪念厂」、麦克斯韦→「大家思维」。无标点 |
 | 透视矫正 | ⚠️ **106/373（28%）判定成功，且多数是错的**：检测框经常框住「屏幕+白板+课桌」这一大片，而不是投影幕本身。长焦远景 + 竖拍是该算法的弱区 |
 | 公开相册 | ⚠️ 每次重合成都往 `Movies/讲忆` 新写一份，从不删旧的（实测同一场 5 份）——真机复现，待修 |
+
+---
+
+## 📅 2026-12-19 第八轮：查看器黑屏定位 + 商汤 AI + 列表密度
+
+### 51. 图片查看器「点开/放大后黑屏」——真因是文件缺失，不是缩放 ✅已修
+- **定位过程（vivo V2057A / API 29）**：查看器 1x 与双击 2.5x 都能正常显示；
+  但翻到第 2、3 张整页纯黑。把 `databases/lecture_pal_db` 拉下来用 Python
+  `sqlite3` 一查：这场 24:40 的讲座 `capture_images` 有 **296 行**，会话目录
+  里只有 **30 个** `image_*.jpg`（`corrected/` 反而有 86 个）。
+  其余 4 场讲座 DB 与磁盘完全一致，问题集中在这一场。
+- **根因**：查看器按 DB 列表建页，文件不存在时 Coil `onError` 后没有任何兜底 UI，
+  黑底 + 不画 = 纯黑，用户感知就是「黑屏」。**跟手势、跟 `Size.ORIGINAL` 都无关**
+  （此前猜测的 hardware bitmap 那条路没有被证实，但顺手一并加固了）。
+- **修复**：
+  - 查看器列表只保留 `File(imagePath).exists()` 的项；用 `captureId` 把用户点的
+    那张映射到过滤后的下标，避免 index 错位翻到别的图；
+  - 单页新增 `MissingImageState`（「图片文件已丢失 / 图片解码失败」+ 重试），
+    解码请求加 `allowHardware(false)`（coil #1560：hardware bitmap 在软件画布上
+    静默不画），失败态可见、可重试；
+  - 抓拍网格里缺失的格子标「文件已丢失」，不再是一片空白。
+
+### 52. 抓拍文件大面积丢失（同一场 296 条记录只剩 30 个文件）⬜待查
+- 已确认不是解码问题：这 3 个文件的 JPEG 结构与正常文件逐段一致（JFIF + ICC +
+  SOF0 baseline），`ffmpeg` 完整解码无错。
+- 现有代码里**没有**删原始 `image_*.jpg` 的路径（只有删会话目录 / 删矫正图 /
+  删成片），`LectureSessionManager` 也是「先落盘验证再写 DB」，所以理论上
+  不该出现「有记录无文件」。
+- 可疑方向：录制期间存储写满、系统清理、或历史版本的行为。
+- **下一步**：录制时加一条「会话目录文件数 vs `_imageCount`」的对账日志；
+  或在 `LectureApplication` 启动维护里加一个只读的缺失文件统计（不删数据）。
+
+### 53. AI 提供商新增「商汤日日新 SenseNova」✅
+- 商汤的 OpenAI 兼容端点：`POST https://token.sensenova.cn/v1/chat/completions`
+  + `Authorization: Bearer <sk- Key>`，返回结构与 OpenAI 一致（多一个
+  `message.reasoning` 字段，本实现忽略）。
+- 抽出 `OpenAiCompatibleProvider` 基类，`OpenAiProvider` 变薄，新增
+  `SenseNovaProvider`（默认模型 `sensenova-6.8-flash-lite`）。基类会读设置页
+  保存的 Base URL（`getBaseUrl`），所以 Token Plan（`token.sensenova.cn`）与老
+  开放平台（`api.sensenova.cn`）两套地址用户可自己切。
+- 顺手修了 `isAnyProviderConfigured()` 漏判 SenseNova 的 bug（单测抓出来的）。
+- 设置页下拉走 `AiProviderType.implemented`，商汤已自动出现在列表里。
+
+### 54. 长讲座分块分析 + 问答段落检索（map-reduce）✅
+- `TranscriptChunker`（纯函数）：按标点 / 换行切块（ASR 常常无标点，退化为
+  按长度硬切），单块默认 6000 字；`selectRelevant` 用中文二元组命中数挑出
+  与问题最相关的 1~2 段。
+- `AiAnalysisUseCase`：短文本仍只发一次请求；超长时逐段 `generateSummary`
+  再对浓缩结果做最终分析，进度条显示「第 n/N 段」。
+- 单测 `TranscriptChunkerTest` 7 例：不丢内容、不超长、检索能命中、无命中不返空。
+
+### 55. 列表密度收口（对齐微信 / QQ 的信息密度）✅
+- 首页讲座列表：卡片 → 扁平行 + 1px 分隔线，状态从大药丸改成「小圆点 + 文字」。
+- 详情页「处理状态」：卡片内再套 2×2 瓦片 → 一行四格统计 + 一行 AI 状态，
+  高度约 110dp → 56dp，首屏能露出操作区。
+
+### 56. 「问这节课」升级为 Agent（工具调用 + 引用跳转）✅ 2026-12-19
+- 新模块 `domain/agent`：`AgentTool`（名字 + JSON Schema + 执行器）、
+  `AgentRuntime`（模型说话 → 调工具 → 结果回灌 → 再说的循环）、`AgentEvent`。
+- 三个只读工具：`search_subtitles` / `get_transcript` / `get_lecture_meta`，
+  字幕首次调用后缓存，避免一轮问答里反复查 Room。
+- `OpenAiAgentLlmClient` 走 OpenAI 兼容的 `tools` + `tool_calls`，
+  OpenAI 与商汤日日新共用；Claude / Gemini 退回单轮问答（无工具轨迹）。
+- UI：问答气泡里显示工具轨迹（转圈 → 打勾 / 打叉），回答里的 `[MM:SS]`
+  变成可点 chip，直接跳 `video_player?t=`。
+- 单测 17 例（`AgentRuntimeTest` 9 + `LectureAgentToolsTest` 8），
+  锁住步数上限、工具预算、异常回灌、未知工具、空回答、检索排序、时间解析。
+- **未做**：写工具与确认弹窗、跨讲座工具、向量检索（按设计稿放 P1/P2）。
+
+### 57. 自动备份规则仍是 AS 模板（隐私 + 恢复风险）⬜待决
+- `AndroidManifest` 里 `allowBackup="true"`，`backup_rules.xml` /
+  `data_extraction_rules.xml` 都还是 Android Studio 的示例模板（全是注释）。
+- 后果一：`files/lecture/` 的整场录音、录像、抓拍图会尝试上传 Google Drive
+  （Auto Backup 有 25MB 配额，超了整包不备份，等于静默失效）。
+- 后果二：`lecturepal_secure_prefs.xml` 里的 API Key 密文也会被备份，而
+  Keystore 里的密钥**不会**——换机恢复后密文解不开（现有代码会降级为
+  「未配置」，不会崩，但用户会莫名其妙丢 Key）。
+- 建议：要么 `allowBackup=false`（国内商店常见做法），要么显式
+  `<exclude domain="file" path="lecture/"/>` + 排除加密 prefs。**需用户拍板**。
+- 关联 #52：模板未改意味着「DB 有 296 行、磁盘只有 30 张图」理论上也可能
+  来自不完整的恢复，但目前没有直接证据。
+
+### 58. 矫正 Worker 的幂等检查会删原图（#52 候选元凶，已修）✅
+- `PptCorrectionWorker.checkExistingResult()` 发现「旧矫正结果损坏」时会
+  `file.delete()`。但 FALLBACK 分支（未检测到四边形）会把
+  `correctedImagePath` 直接写成**原图路径**，此时删的就是用户的原图。
+- 修复：只有 `correctedPath != imagePath` 时才删。
