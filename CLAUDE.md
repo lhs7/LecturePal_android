@@ -25,7 +25,8 @@ Standard Gradle wrapper on Windows (use `./gradlew` in this bash shell; `gradlew
 ./gradlew checkSherpaModel            # verifies Sherpa model assets present (runs in preBuild)
 ```
 
-Existing test classes (all JVM, `app/src/test`): `AiAnalysisUseCaseTest`, `LectureManageUseCaseTest`, `LectureSearchUseCaseTest`, `ExportNotesUseCaseTest`, `LocalAiSummaryUseCaseTest`, `AiSearchHitTest`, `LegacySubtitleDirMigrationTest`, `OrphanSessionDirCleanupTest`, `CompositionOutputCleanupTest`, `TranscriptChunkerTest`, `AgentRuntimeTest`, `LectureAgentToolsTest` — 79 tests. The only instrumented test is `LectureDatabaseMigrationTest` (Room `MigrationTestHelper`; 7/7 green on the vivo device 2026-12-18, including the full 4→10 chain).
+Existing test classes (all JVM, `app/src/test`): `AiAnalysisUseCaseTest`, `LectureManageUseCaseTest`, `LectureSearchUseCaseTest`, `ExportNotesUseCaseTest`, `LocalAiSummaryUseCaseTest`, `AiSearchHitTest`, `LegacySubtitleDirMigrationTest`, `OrphanSessionDirCleanupTest`, `CompositionOutputCleanupTest`, `TranscriptChunkerTest`, `AgentRuntimeTest`, `LectureAgentToolsTest`, `MarkdownParserTest` — 84 tests. The only instrumented test is `LectureDatabaseMigrationTest` (Room `MigrationTestHelper`; 7/7 green on the vivo device 2026-12-18, including the full 4→10 chain). **跑它之前先提醒用户：`connectedAndroidTest` 结束会卸载 app，私有目录的录音 / 原片 / 字幕 / 成片会被清空**（2026-12-18 真机事故，见 #52）。
+**跑它之前先提醒用户：`connectedAndroidTest` 结束会卸载 app，私有目录的录音 / 原片 / 字幕 / 成片会被清空**（2026-12-18 真机事故，见 #52）。
 
 No custom lint config beyond AGP defaults. There is no `lint` task tuning — `./gradlew :app:lintDebug` works as standard.
 
@@ -107,6 +108,13 @@ Gallery export: corrected images → `Pictures/讲忆` (`CorrectedImageGallerySa
 - **运行时约束写在代码里，不写在 Prompt 里**：`maxSteps=5`、`maxToolCalls=8`、
   工具异常回灌给模型（让它自己纠正参数）而不终止、空回答判定失败。
   这些路径由 `AgentRuntimeTest` 用 FakeLlmClient 锁定，**别把约束改成靠模型自觉**。
+- **预算 / 步数用尽先「收尾」再判失败**（2026-12-19 真机发现）：商汤 6.8 一轮
+  会并行返回 3 个 `tool_calls`，两轮就吃光 8 次预算，原先直接报「超出预算」——
+  其实模型已经查到资料了。现在超限时改为发一条 `tool_choice="none"` 的请求
+  逼它用现有资料作答，只有收尾也是空回答才判失败。同时请求里固定
+  `parallel_tool_calls=false`（串行执行也让 UI 轨迹行不会乱序）。
+- **商汤关思考模式**：`sensenova-6.8-flash-lite` 默认 `reasoning_effort=high`，
+  先花几千 token 想一遍；讲座问答是检索型任务，请求里显式发 `reasoning_effort=none`。
 - **三个只读工具**（`LectureAgentTools`）：`search_subtitles`（中文二元组召回，
   单字查询退化为包含匹配）、`get_transcript`（按时间区间读原文，带 `maxChars`）、
   `get_lecture_meta`。写工具（导出、改名、删除）要配 UI 确认，尚未接入。
@@ -122,6 +130,10 @@ Gallery export: corrected images → `Pictures/讲忆` (`CorrectedImageGallerySa
 - **`dynamicColor = false` 是默认**：Material You 动态取色会被壁纸色覆盖、破坏这套品牌色，不要默认打开（`LecturePalTheme` 保留参数供将来做「跟随壁纸」开关）。
 - **不引入字体资产**：主题只用系统字体族，靠字重/行高/字距微调营造排版感。这是有意取舍（APK 已 ~345MB），不是疏漏。
 - 界面改动应沿用 `MaterialTheme.colorScheme.{primary,secondary,tertiary,...}` 语义色，**不要硬编码新的 hex**；卡片「装订脊」色条、状态胶囊、呼吸红点等细节风格见 `HomeScreen`/`RecordScreen` 注释。
+- **LLM 回答一律走 `components/MarkdownText.kt`**（2026-12-19）：模型输出的是 Markdown，
+  直接 `Text()` 会把 `**标题**` 原样显示成星号（真机截图踩过）。它只实现
+  标题 / 加粗 / 列表 / 引用 / 分隔线 / 行内代码，解析函数 `parseMarkdownBlocks`
+  是纯函数；不要为此引完整 Markdown 库。
 - **系统 overlay 是 Compose 管不到的唯一例外**：`RecordFloatButtonService` / `ControlPanelService` 用裸 View 绘制，颜色统一收在 `res/values/colors.xml` 的 `overlay_*`（卡片半透明墨底、停止暖红、次要文字），不要再往 Kotlin 里写 `Color.parseColor("#...")`。这两处是录制期唯一的停止入口，改成 ComposeView 需要自建 Lifecycle/SavedStateRegistryOwner，风险（面板空白 = 停不下来）大于收益，保持 View 实现。
 - 若有人想改回 Material 默认紫、加字体资产或默认打开动态取色，先读下面「APK 大小」已知问题再动手。
 

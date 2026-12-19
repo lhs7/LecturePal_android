@@ -17,19 +17,26 @@ class AgentRuntimeTest {
 
     // ---- 测试替身 ----
 
-    private class FakeLlmClient(private val turns: List<AgentTurn>) : AgentLlmClient {
+    private class FakeLlmClient(
+        private val turns: List<AgentTurn>,
+        /** `tool_choice="none"`（收尾请求）时返回的内容，空串用来测「收尾也没回答」。 */
+        private val finalAnswer: String = "（收尾回答）"
+    ) : AgentLlmClient {
         var calls = 0
             private set
         val seenMessages = mutableListOf<List<AgentMessage>>()
+        val seenToolChoices = mutableListOf<String>()
 
         override suspend fun nextTurn(
             messages: List<AgentMessage>,
-            tools: List<AgentToolSpec>
+            tools: List<AgentToolSpec>,
+            toolChoice: String
         ): AgentTurn {
             seenMessages += messages.toList()
-            val turn = turns.getOrNull(calls) ?: AgentTurn(content = "（测试用尽）")
+            seenToolChoices += toolChoice
             calls++
-            return turn
+            if (toolChoice == "none") return AgentTurn(content = finalAnswer)
+            return turns.getOrNull(calls - 1) ?: AgentTurn(content = "（测试用尽）")
         }
     }
 
@@ -74,6 +81,18 @@ class AgentRuntimeTest {
         val citations = events.filterIsInstance<AgentEvent.Completed>().single().citations
         assertEquals(listOf(754_000L, 3_723_000L), citations.map { it.startMs })
         assertEquals(listOf("12:34", "1:02:03"), citations.map { it.label })
+    }
+
+    @Test
+    fun `时间区间引用取起点`() = runTest {
+        // 商汤真机会写「[00:29-00:55]」这种区间；只认单点会一条引用都抽不出来
+        val client = FakeLlmClient(
+            listOf(AgentTurn(content = "重点见 [00:29-00:55]，补充在 [1:02:03~1:05:00]。"))
+        )
+        val events = AgentRuntime(client, emptyList()).run("重点").toList()
+
+        val citations = events.filterIsInstance<AgentEvent.Completed>().single().citations
+        assertEquals(listOf(29_000L, 3_723_000L), citations.map { it.startMs })
     }
 
     @Test
@@ -164,33 +183,52 @@ class AgentRuntimeTest {
     }
 
     @Test
-    fun `超过最大步数会终止`() = runTest {
+    fun `超过最大步数时用已有资料收尾`() = runTest {
         val tool = FakeTool("loop_tool", "again")
         val endless = List(10) { AgentTurn(content = null, toolCalls = listOf(call("loop_tool"))) }
-        val client = FakeLlmClient(endless)
+        val client = FakeLlmClient(endless, finalAnswer = "基于已查到的内容：……")
 
         val events = AgentRuntime(client, listOf(tool), maxSteps = 3, maxToolCalls = 100)
             .run("问题").toList()
 
-        val failed = events.filterIsInstance<AgentEvent.Failed>().single()
-        assertTrue(failed.message.contains("最大推理步数"))
-        assertEquals("3 步 = 3 次模型调用", 3, client.calls)
+        val completed = events.filterIsInstance<AgentEvent.Completed>().single()
+        assertEquals("基于已查到的内容：……", completed.answer)
+        assertTrue("不应再判失败", events.none { it is AgentEvent.Failed })
+        assertEquals("3 步 + 1 次收尾", 4, client.calls)
         assertEquals(3, tool.invocations)
+        assertEquals("收尾请求必须禁止再调工具", "none", client.seenToolChoices.last())
     }
 
     @Test
-    fun `超过工具调用预算会终止`() = runTest {
+    fun `超过工具调用预算时一次都不执行并直接收尾`() = runTest {
         val tool = FakeTool("budget_tool", "ok")
         val client = FakeLlmClient(
-            listOf(AgentTurn(content = null, toolCalls = listOf(call("budget_tool"), call("budget_tool"))))
+            listOf(AgentTurn(content = null, toolCalls = listOf(call("budget_tool"), call("budget_tool")))),
+            finalAnswer = "先按已知信息回答"
+        )
+
+        val events = AgentRuntime(client, listOf(tool), maxSteps = 10, maxToolCalls = 1)
+            .run("问题").toList()
+
+        val completed = events.filterIsInstance<AgentEvent.Completed>().single()
+        assertEquals("先按已知信息回答", completed.answer)
+        assertEquals("超预算时一次都不该执行", 0, tool.invocations)
+        assertEquals(listOf("auto", "none"), client.seenToolChoices)
+    }
+
+    @Test
+    fun `收尾也没有回答才判定失败`() = runTest {
+        val tool = FakeTool("budget_tool", "ok")
+        val client = FakeLlmClient(
+            listOf(AgentTurn(content = null, toolCalls = listOf(call("budget_tool"), call("budget_tool")))),
+            finalAnswer = "  "
         )
 
         val events = AgentRuntime(client, listOf(tool), maxSteps = 10, maxToolCalls = 1)
             .run("问题").toList()
 
         val failed = events.filterIsInstance<AgentEvent.Failed>().single()
-        assertTrue(failed.message.contains("预算"))
-        assertEquals("超预算时一次都不该执行", 0, tool.invocations)
+        assertTrue(failed.message.contains("工具调用已用完"))
     }
 
     @Test

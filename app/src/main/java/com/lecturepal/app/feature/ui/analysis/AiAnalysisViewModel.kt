@@ -54,6 +54,9 @@ class AiAnalysisViewModel @Inject constructor(
     fun loadAnalysis(lectureId: String) {
         currentLectureId = lectureId
         _uiState.value = UiState.Loading
+        // 🔴 顶部的厂商胶囊默认是 OPEN_AI 枚举值，不刷新就会出现
+        // 「实际用商汤分析、界面上写着 OpenAI」——用户会以为 Key 配错了。
+        _providerType.value = aiAnalysisUseCase.getActiveProviderType()
         viewModelScope.launch {
             // 引用跳转需要视频路径：先拿到会话，再决定引用 chip 是否可点。
             val sessionResult = aiAnalysisUseCase.getSession(lectureId)

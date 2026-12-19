@@ -38,8 +38,9 @@ class OpenAiAgentLlmClient @Inject constructor(
 
     override suspend fun nextTurn(
         messages: List<AgentMessage>,
-        tools: List<AgentToolSpec>
-    ): AgentTurn = nextTurn(activeProviderType(), messages, tools)
+        tools: List<AgentToolSpec>,
+        toolChoice: String
+    ): AgentTurn = nextTurn(activeProviderType(), messages, tools, toolChoice)
 
     /**
      * 指定厂商的一次往返。
@@ -50,7 +51,8 @@ class OpenAiAgentLlmClient @Inject constructor(
     suspend fun nextTurn(
         type: AiProviderType,
         messages: List<AgentMessage>,
-        tools: List<AgentToolSpec>
+        tools: List<AgentToolSpec>,
+        toolChoice: String = "auto"
     ): AgentTurn = withContext(Dispatchers.IO) {
         val apiKey = encryptedPrefs.getApiKey(type.name)?.takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("${type.displayName} API Key 未配置")
@@ -74,10 +76,20 @@ class OpenAiAgentLlmClient @Inject constructor(
                         })
                     }
                 })
-                put("tool_choice", "auto")
+                put("tool_choice", toolChoice)
+                // 🔴 关掉并行工具调用：商汤真机实测一轮返回 3 个 tool_calls，
+                // 两轮就把 8 次预算吃光。串行执行还有个附带好处——UI 的轨迹行
+                // 是逐条配对 ToolStarted/ToolFinished 的，并行会打乱顺序。
+                put("parallel_tool_calls", false)
             }
             put("temperature", 0.3)
             put("max_tokens", 2048)
+            // 商汤 6.8 默认开启思考模式（reasoning_effort=high），会先花几千 token
+            // 想一遍再答；讲座问答是简单检索型任务，关掉能显著降延迟，也避免
+            // 思考内容把 max_tokens 吃光导致 content 为空。
+            if (type == AiProviderType.SENSENOVA) {
+                put("reasoning_effort", "none")
+            }
         }
 
         val connection = URL(endpointFor(type)).openConnection() as HttpURLConnection

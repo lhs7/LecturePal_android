@@ -39,7 +39,14 @@ sealed interface AgentEvent {
  */
 object AgentCitations {
 
-    private val TIMESTAMP = Regex("""\[(\d{1,2}):(\d{2})(?::(\d{2}))?]""")
+    /**
+     * 兼容两种写法：`[12:34]` 与区间 `[00:29-00:55]`（2026-12-19 真机发现）。
+     * 模型讲「四个定理都在这段里」时会自然写成区间；只匹配单点的话，
+     * 这种回答一条引用都抽不出来，用户点不动跳转。区间取起点。
+     */
+    private val TIMESTAMP = Regex(
+        """\[(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*[-–—~至]\s*\d{1,2}:\d{2}(?::\d{2})?)?]"""
+    )
 
     fun extract(answer: String): List<AgentCitation> {
         val seen = LinkedHashMap<Long, AgentCitation>()

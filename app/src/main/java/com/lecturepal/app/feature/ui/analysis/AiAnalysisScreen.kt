@@ -1,5 +1,13 @@
 package com.lecturepal.app.feature.ui.analysis
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,8 +24,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,8 +37,15 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Lightbulb
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -47,6 +64,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,19 +72,33 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.lecturepal.app.domain.agent.LectureAgentTools
 import com.lecturepal.app.domain.ai.AiProviderType
+import kotlinx.coroutines.delay
 import com.lecturepal.app.feature.ui.analysis.AiAnalysisViewModel.UiState
 import com.lecturepal.app.feature.ui.components.EmptyState
+import com.lecturepal.app.feature.ui.components.HairlineDivider
 import com.lecturepal.app.feature.ui.components.IconBadge
 import com.lecturepal.app.feature.ui.components.LectureTopBar
+import com.lecturepal.app.feature.ui.components.MarkdownText
 import com.lecturepal.app.feature.ui.components.PillTabRow
 import com.lecturepal.app.feature.ui.components.SectionLabel
 import com.lecturepal.app.feature.ui.components.SurfaceCard
@@ -572,7 +604,6 @@ private fun KeywordsTab(keywords: List<String>) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun QATab(
     qaHistory: List<com.lecturepal.app.domain.ai.AiQA>,
@@ -582,198 +613,528 @@ private fun QATab(
     onAskQuestion: (String) -> Unit
 ) {
     var question by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+    val canSend = question.isNotBlank() && !isLoadingQA
+
+    // 自动滚动（2026-12-19 真机修）：
+    // 🔴 原先用 layoutInfo.totalItemsCount-1 当目标，可回答落地那一刻列表还没重组完，
+    // 计数里仍留着「思考气泡」，于是滚到了不存在的下标 → 被夹到内容末尾，
+    // 用户一抬头看到的是长回答的后半截。现在目标由状态算，不依赖布局：
+    // 回答中滚到思考气泡，回答落地滚到「问题」那一项的顶部，从头读。
+    LaunchedEffect(qaHistory.size, isLoadingQA, agentTrace.size) {
+        when {
+            isLoadingQA -> listState.animateScrollToItem(qaHistory.size)
+            qaHistory.isNotEmpty() -> listState.animateScrollToItem(qaHistory.lastIndex)
+        }
+    }
+
+    fun submit(text: String) {
+        if (text.isBlank() || isLoadingQA) return
+        onAskQuestion(text)
+        question = ""
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(22.dp)
         ) {
-            if (qaHistory.isEmpty()) {
-                item {
-                    Box(Modifier.fillMaxWidth().padding(top = 40.dp), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            IconBadge(
-                                icon = Icons.Default.AutoAwesome,
-                                size = 56.dp,
-                                container = MaterialTheme.colorScheme.primaryContainer,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                iconSize = 26.dp
-                            )
-                            Spacer(Modifier.height(14.dp))
-                            Text(
-                                "就这节课的内容提问",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                "例如：这节课讲了哪些公式？",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
+            if (qaHistory.isEmpty() && !isLoadingQA) {
+                item { QAEmptyState(onPick = { submit(it) }) }
             }
             itemsIndexed(qaHistory) { _, qa ->
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // 用户问题：右对齐
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp),
-                            color = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.fillMaxWidth(0.82f)
-                        ) {
-                            Text(
-                                text = qa.question,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-                            )
-                        }
-                    }
-                    // AI 回答：左对齐
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        Surface(
-                            shape = RoundedCornerShape(topStart = 6.dp, topEnd = 20.dp, bottomEnd = 20.dp, bottomStart = 20.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.fillMaxWidth(0.9f)
-                        ) {
-                            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        Icons.Default.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        "AI",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                // Agent 轨迹：让用户看到「它是怎么查出来的」，而不是一个黑盒答案。
-                                if (qa.steps.isNotEmpty()) {
-                                    Spacer(Modifier.height(6.dp))
-                                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        qa.steps.forEach { step ->
-                                            AgentStepRow(
-                                                text = step.label,
-                                                status = if (step.ok) TraceStatus.DONE else TraceStatus.FAILED
-                                            )
-                                        }
-                                    }
-                                }
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = qa.answer,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    lineHeight = 22.sp
-                                )
-                                // 时间引用：有视频才能点，没有视频就只是标签（与字幕行同一降级规则）。
-                                if (qa.citations.isNotEmpty()) {
-                                    Spacer(Modifier.height(8.dp))
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        qa.citations.forEach { citation ->
-                                            CitationChip(
-                                                label = citation.label,
-                                                clickable = onCitationClick != null,
-                                                onClick = { onCitationClick?.invoke(citation.startMs) }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    QuestionBubble(qa.question)
+                    AnswerCard(
+                        qa = qa,
+                        onCitationClick = onCitationClick
+                    )
                 }
             }
             if (isLoadingQA) {
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (agentTrace.isEmpty()) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    "AI 正在思考…",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        } else {
-                            // 工具执行中：把每一步实时列出来，比一个转圈更能说明「它在干什么」。
-                            agentTrace.forEach { row -> AgentStepRow(text = row.text, status = row.status) }
-                        }
-                    }
-                }
+                item { ThinkingBubble(agentTrace) }
             }
         }
 
-        // 输入栏
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TextField(
-                value = question,
-                onValueChange = { question = it },
-                modifier = Modifier.weight(1f),
-                placeholder = {
-                    Text(
-                        "输入你的问题",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                },
-                singleLine = true,
-                shape = CircleShape,
-                textStyle = MaterialTheme.typography.bodyMedium,
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                    disabledIndicatorColor = Color.Transparent,
-                    cursorColor = MaterialTheme.colorScheme.primary
-                )
-            )
-            Spacer(Modifier.width(10.dp))
-            FilledIconButton(
-                onClick = {
-                    onAskQuestion(question)
-                    question = ""
-                },
-                enabled = question.isNotBlank() && !isLoadingQA,
-                modifier = Modifier.size(48.dp)
-            ) {
-                if (isLoadingQA) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                } else {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "发送")
+        // 输入区：贴在纸面底部的一条，用一条发丝线而不是整块深色面板分隔，
+        // 免得抢走回答的视觉重心（旧版是一整块 surfaceContainerLowest 大圆角）。
+        Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxWidth()) {
+            Column {
+                HairlineDivider()
+                Row(
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 12.dp),
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        TextField(
+                            value = question,
+                            onValueChange = { question = it },
+                            placeholder = {
+                                Text(
+                                    "问点这节课的事…",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            maxLines = 4,
+                            shape = RoundedCornerShape(24.dp),
+                            textStyle = MaterialTheme.typography.bodyLarge,
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                disabledContainerColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent,
+                                disabledIndicatorColor = Color.Transparent,
+                                cursorColor = MaterialTheme.colorScheme.primary
+                            )
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    FilledIconButton(
+                        onClick = { submit(question) },
+                        enabled = canSend,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        if (isLoadingQA) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        } else {
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "发送")
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+private data class ExamplePrompt(val icon: ImageVector, val text: String, val hint: String)
+
+/**
+ * 空状态的三个示例问题。每个都写明"问了能得到什么"，
+ * 比一排光秃秃的 chip 更像一个能用的入口（真机截图里旧版 chip 几乎看不出可点）。
+ */
+private val EXAMPLE_PROMPTS = listOf(
+    ExamplePrompt(Icons.Default.MenuBook, "这节课讲了什么？", "用一分钟理清整节课的脉络"),
+    ExamplePrompt(Icons.Default.Lightbulb, "老师强调了哪些重点？", "挑出反复讲到的考点和结论"),
+    ExamplePrompt(Icons.Default.Star, "帮我梳理一下知识脉络", "按顺序列出概念之间的推导关系")
+)
+
+/** 空状态：叠影圆形徽章 + 标题 + 三张示例问题卡（点一下直接问）。 */
+@Composable
+private fun QAEmptyState(onPick: (String) -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // 三层同心圆做"纸片叠影"：最外一层几乎透明，视觉上像一张纸压在另一张上
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(116.dp)) {
+            Box(
+                Modifier
+                    .size(112.dp)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.05f), CircleShape)
+            )
+            Box(
+                Modifier
+                    .size(80.dp)
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f), CircleShape)
+            )
+            Box(
+                Modifier
+                    .size(56.dp)
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.primary,
+                                MaterialTheme.colorScheme.tertiary
+                            )
+                        ),
+                        CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.AutoAwesome,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Text(
+            "就这节课问点什么",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "先翻逐字稿再回答，每条结论都带讲解时间",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(18.dp))
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            EXAMPLE_PROMPTS.forEach { prompt ->
+                ExamplePromptCard(prompt, onPick)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExamplePromptCard(prompt: ExamplePrompt, onPick: (String) -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onPick(prompt.text) }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f), RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    prompt.icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    prompt.text,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    prompt.hint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Icon(
+                Icons.Default.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+/** 用户问题：右对齐实心气泡，右下角收一个小圆角做"尾巴"。 */
+@Composable
+private fun QuestionBubble(text: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.End
+    ) {
+        Surface(
+            shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 6.dp),
+            color = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            // 短问题不该被拉成一条 86% 宽的色块：按内容收，只限最大宽度
+            modifier = Modifier.widthIn(max = 300.dp)
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyLarge,
+                lineHeight = 24.sp,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+            )
+        }
+    }
+}
+
+/**
+ * AI 回答卡：一整张"纸"卡片，而不是聊天气泡。
+ *
+ * 2026-12-19 第二次重做（用户："界面美感没有优化啊"）：旧版是左侧装订脊 + 小字标题 +
+ * 常驻轨迹行，信息挤在一起、正文只有 14sp，长回答读起来累。现在——
+ * - 头部用渐变徽章 + 两行身份（讲忆助手 / 查了 N 处资料），回答正文升到 16sp / 26sp 行高；
+ * - 工具轨迹默认收起（回答才是主角），点开才展开；
+ * - 引用 chip 单独成组，前面加「跳到讲解」小标签，明确告诉用户这个能点。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AnswerCard(
+    qa: com.lecturepal.app.domain.ai.AiQA,
+    onCitationClick: ((Long) -> Unit)?
+) {
+    val clipboard = LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
+    var showSteps by remember { mutableStateOf(false) }
+    // 复制成功的提示两秒后自动收回，否则"已复制"会一直挂在那里。
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1800)
+            copied = false
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        shadowElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AssistantAvatar(size = 30.dp, iconSize = 16.dp)
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "讲忆助手",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        if (qa.steps.isEmpty()) "基于本课逐字稿" else "查了 ${qa.steps.size} 处资料",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .clickable {
+                            clipboard.setText(AnnotatedString(qa.answer))
+                            copied = true
+                        }
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
+                        contentDescription = "复制回答",
+                        tint = if (copied) MaterialTheme.colorScheme.tertiary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        if (copied) "已复制" else "复制",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (copied) MaterialTheme.colorScheme.tertiary
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+            // 模型回答几乎总是 Markdown：标题、编号列表、加粗。
+            // 真机截图里 `**五、计算题方法**` 原样显示成一堆星号，
+            // 这里交给 MarkdownText 按块排版（标题放大、列表带圆点/编号、加粗加黑）。
+            MarkdownText(
+                markdown = qa.answer,
+                baseStyle = MaterialTheme.typography.bodyLarge,
+                lineHeight = 26.sp
+            )
+
+            // 时间引用：有视频才能点，没有视频就只是标签（与字幕行同一降级规则）。
+            if (qa.citations.isNotEmpty()) {
+                Spacer(Modifier.height(14.dp))
+                HairlineDivider()
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "跳到讲解",
+                    style = MaterialTheme.typography.labelSmall,
+                    letterSpacing = 0.8.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    qa.citations.forEach { citation ->
+                        CitationChip(
+                            label = citation.label,
+                            clickable = onCitationClick != null,
+                            onClick = { onCitationClick?.invoke(citation.startMs) }
+                        )
+                    }
+                }
+            }
+
+            // 工具轨迹默认收起：回答是主角，轨迹是「它是怎么查出来的」的旁注。
+            if (qa.steps.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                val chevron by animateFloatAsState(
+                    targetValue = if (showSteps) 180f else 0f,
+                    label = "chevron"
+                )
+                Row(
+                    modifier = Modifier
+                        .clickable { showSteps = !showSteps }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Default.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "查看检索过程（${qa.steps.size} 步）",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.width(2.dp))
+                    Icon(
+                        Icons.Default.ExpandMore,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .rotate(chevron)
+                    )
+                }
+                AnimatedVisibility(visible = showSteps) {
+                    Column(
+                        modifier = Modifier.padding(top = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        qa.steps.forEach { step ->
+                            AgentStepRow(
+                                text = traceText(step.label),
+                                status = if (step.ok) TraceStatus.DONE else TraceStatus.FAILED
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 助手头像：主色 → 鼠尾草绿的斜向渐变圆，和空状态徽章同一套视觉。 */
+@Composable
+private fun AssistantAvatar(size: androidx.compose.ui.unit.Dp = 30.dp, iconSize: androidx.compose.ui.unit.Dp = 16.dp) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .background(
+                Brush.linearGradient(
+                    listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)
+                ),
+                CircleShape
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            Icons.Default.AutoAwesome,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onPrimary,
+            modifier = Modifier.size(iconSize)
+        )
+    }
+}
+
+/** 思考中的占位卡：和正式回答同一形状，避免"转圈 → 文字"时布局跳一下。 */
+@Composable
+private fun ThinkingBubble(trace: List<AgentTraceRow>) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        shadowElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AssistantAvatar(size = 26.dp, iconSize = 14.dp)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    if (trace.isEmpty()) "正在翻这节课的逐字稿" else "正在查资料",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.width(8.dp))
+                TypingDots(color = MaterialTheme.colorScheme.primary)
+            }
+            // 工具执行中：实时列出每一步，比一个转圈更能说明"它在干什么"。
+            if (trace.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    trace.forEach { row ->
+                        AgentStepRow(text = traceText(row.text), status = row.status)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 三个呼吸圆点：回答生成要几秒，静止的转圈会让页面看起来卡住。 */
+@Composable
+private fun TypingDots(color: Color) {
+    val transition = rememberInfiniteTransition(label = "typing")
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        repeat(3) { index ->
+            val alpha by transition.animateFloat(
+                initialValue = 0.25f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 600, delayMillis = index * 160),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "dot$index"
+            )
+            Box(
+                Modifier
+                    .padding(start = if (index == 0) 0.dp else 4.dp)
+                    .size(5.dp)
+                    .background(color.copy(alpha = alpha), CircleShape)
+            )
+        }
+    }
+}
+
+/** 把 `search_subtitles：秩` 这类内部工具名翻成用户看得懂的话。 */
+private fun traceText(label: String): String {
+    val parts = label.split("：", limit = 2)
+    val friendly = when (parts[0]) {
+        LectureAgentTools.TOOL_SEARCH_SUBTITLES -> "检索字幕"
+        LectureAgentTools.TOOL_GET_TRANSCRIPT -> "读取原文"
+        LectureAgentTools.TOOL_GET_LECTURE_META -> "课程信息"
+        else -> parts[0]
+    }
+    val detail = parts.getOrNull(1)
+    return if (detail.isNullOrBlank()) friendly else "$friendly · $detail"
 }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -937,35 +1298,45 @@ private fun ApiKeyDialog(
  *
  * 用图标 + 文字而不是进度条，是因为工具调用是离散事件（0.3~3 秒一次），
  * 用户需要的是「它查了什么」，不是「完成百分之几」。
+ *
+ * 不再给每行套小纸条底色（2026-12-19）：回答卡里已经有一层卡面，
+ * 每行再加一块 surfaceContainerHigh 会显得碎；这里用裸行 + 状态图标，
+ * 整组由外面的折叠区承担层次。
  */
 @Composable
 private fun AgentStepRow(text: String, status: TraceStatus) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        when (status) {
-            TraceStatus.RUNNING -> CircularProgressIndicator(
-                modifier = Modifier.size(12.dp),
-                strokeWidth = 1.5.dp,
-                color = MaterialTheme.colorScheme.primary
-            )
-            TraceStatus.DONE -> Icon(
-                Icons.Default.Check,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.tertiary,
-                modifier = Modifier.size(12.dp)
-            )
-            TraceStatus.FAILED -> Icon(
-                Icons.Default.Close,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(12.dp)
-            )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
+            when (status) {
+                TraceStatus.RUNNING -> CircularProgressIndicator(
+                    modifier = Modifier.size(11.dp),
+                    strokeWidth = 1.5.dp,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                TraceStatus.DONE -> Icon(
+                    Icons.Default.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.size(13.dp)
+                )
+                TraceStatus.FAILED -> Icon(
+                    Icons.Default.Close,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
         }
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(8.dp))
         Text(
             text = text,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 2
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -974,23 +1345,28 @@ private fun AgentStepRow(text: String, status: TraceStatus) {
 @Composable
 private fun CitationChip(label: String, clickable: Boolean, onClick: () -> Unit) {
     Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.30f)),
         modifier = Modifier
             .then(if (clickable) Modifier.clickable(onClick = onClick) else Modifier)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.padding(start = 8.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 Icons.Default.PlayArrow,
                 contentDescription = null,
-                modifier = Modifier.size(12.dp)
+                modifier = Modifier.size(13.dp)
             )
             Spacer(Modifier.width(3.dp))
-            Text(label, style = MaterialTheme.typography.labelSmall)
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium
+            )
         }
     }
 }

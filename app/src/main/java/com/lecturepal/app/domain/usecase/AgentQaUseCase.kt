@@ -58,8 +58,9 @@ class AgentQaUseCase @Inject constructor(
         val client = object : AgentLlmClient {
             override suspend fun nextTurn(
                 messages: List<AgentMessage>,
-                tools: List<AgentToolSpec>
-            ): AgentTurn = openAiAgentClient.nextTurn(type, messages, tools)
+                tools: List<AgentToolSpec>,
+                toolChoice: String
+            ): AgentTurn = openAiAgentClient.nextTurn(type, messages, tools, toolChoice)
         }
         emitAll(AgentRuntime(client = client, tools = tools).run(question))
     }

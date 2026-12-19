@@ -81,5 +81,14 @@ sealed interface AgentMessage {
  * 单测用 Fake 实现驱动运行时，不需要网络与 Key。
  */
 interface AgentLlmClient {
-    suspend fun nextTurn(messages: List<AgentMessage>, tools: List<AgentToolSpec>): AgentTurn
+    /**
+     * @param toolChoice `"auto"` 让模型自己决定；`"none"` 禁止调用工具——
+     *   运行时在「预算用尽 / 步数用尽」时用它逼模型拿现有资料收尾，
+     *   比直接判失败对用户友好得多。
+     */
+    suspend fun nextTurn(
+        messages: List<AgentMessage>,
+        tools: List<AgentToolSpec>,
+        toolChoice: String = "auto"
+    ): AgentTurn
 }

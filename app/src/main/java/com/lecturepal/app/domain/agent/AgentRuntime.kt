@@ -43,6 +43,33 @@ class AgentRuntime(
         var toolCallsUsed = 0
         var step = 0
 
+        // 预算 / 步数用尽时的收尾：禁止再调工具，让模型用已经拿到的资料作答。
+        // 收不到有效回答才判失败——这样「模型检索得太勤」不会变成用户眼里的错误。
+        suspend fun finalize(reason: String) {
+            messages += AgentMessage.User(
+                "（系统提示：$reason 请只基于上面已经获得的资料直接回答，" +
+                    "不要再调用工具；资料不足以回答就直说缺什么。）"
+            )
+            val answer = try {
+                client.nextTurn(messages, specs, toolChoice = "none").content?.trim().orEmpty()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ""
+            }
+            if (answer.isEmpty()) {
+                emit(AgentEvent.Failed("工具调用已用完，模型没有给出回答，请把问题问得更具体一些"))
+            } else {
+                emit(
+                    AgentEvent.Completed(
+                        answer = answer,
+                        citations = AgentCitations.extract(answer),
+                        steps = executed.toList()
+                    )
+                )
+            }
+        }
+
         while (step < maxSteps) {
             currentCoroutineContext().ensureActive()
 
@@ -66,7 +93,11 @@ class AgentRuntime(
             }
 
             if (toolCallsUsed + calls.size > maxToolCalls) {
-                emit(AgentEvent.Failed("工具调用超出预算（上限 ${maxToolCalls} 次），请把问题问得更具体一些"))
+                // 🔴 真机实测（商汤 6.8 Flash-Lite，2026-12-19）：模型一轮可能并行返回
+                // 3 个 tool_calls，两轮就把 8 次预算耗光。原先这里直接判失败，用户
+                // 只看到「工具调用超出预算」——模型其实已经拿到资料了。
+                // 现在改为**收尾**：禁止再调工具，让它用现有信息直接作答。
+                finalize("工具调用次数已用完。")
                 return@flow
             }
 
@@ -103,7 +134,8 @@ class AgentRuntime(
             step++
         }
 
-        emit(AgentEvent.Failed("超过最大推理步数（${maxSteps} 步），已停止"))
+        // 步数用尽同样先收尾再判失败：用户要的是答案，不是"超过最大推理步数"。
+        finalize("推理步数已用完。")
     }
 
     /** 给 UI 的一句话描述，避免把整段 JSON 参数怼到用户脸上。 */
@@ -137,8 +169,9 @@ class AgentRuntime(
 
 规则：
 1. 先用工具查证，再回答。不要凭常识编造课上没讲过的内容。
-2. 引用具体内容时必须带上时间戳，格式为 [MM:SS]（例如 [12:34]），用户点击可以跳转到视频那一刻。
-3. 如果工具查不到相关内容，直接说「这节课的转写里没有提到」，并给出你建议用户换个问法的方向。
-4. 回答用中文，简洁、分点，不要复述整段原文。"""
+2. **通常调用 1~2 次工具就足够**：检索到相关段落后直接回答，不要为了"更全"反复换关键词检索。
+3. 引用具体内容时必须带上时间戳，格式为 [MM:SS]（例如 [12:34]），用户点击可以跳转到视频那一刻。
+4. 如果工具查不到相关内容，直接说「这节课的转写里没有提到」，并给出你建议用户换个问法的方向。
+5. 回答用中文，简洁、分点，不要复述整段原文。"""
     }
 }
