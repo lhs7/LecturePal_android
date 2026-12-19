@@ -16,6 +16,7 @@ import com.lecturepal.app.data.local.CameraXDataSource
 import com.lecturepal.app.data.local.TimelineManager
 import com.lecturepal.app.data.service.RecordForegroundService
 import com.lecturepal.app.domain.model.CaptureImage
+import com.lecturepal.app.domain.model.DefaultLectureTitle
 import com.lecturepal.app.domain.model.LectureSession
 import com.lecturepal.app.domain.model.LectureSession.ProcessingStatus
 import com.lecturepal.app.domain.model.LectureTimelineItem
@@ -184,7 +185,7 @@ class LectureSessionManager @Inject constructor(
             LogTrack.lectureI(lectureId, "SESSION_STATE", "old=IDLE new=PREPARING")
 
             val session = LectureSession(
-                lectureId = lectureId, title = "未命名讲座", durationMs = 0,
+                lectureId = lectureId, title = DefaultLectureTitle.of(), durationMs = 0,
                 startTime = System.currentTimeMillis(), endTime = 0,
                 audioPath = "", videoPath = null, imageCount = 0, summaryText = null,
                 isCompleted = false, isVideoGenerated = false,
@@ -713,7 +714,7 @@ class LectureSessionManager @Inject constructor(
         audioPath: String, videoPath: String?, recordingState: String
     ): LectureSession = LectureSession(
         lectureId = currentLectureId.ifEmpty { UUID.randomUUID().toString() },
-        title = "未命名讲座", durationMs = 0,
+        title = DefaultLectureTitle.of(), durationMs = 0,
         startTime = System.currentTimeMillis(), endTime = System.currentTimeMillis(),
         audioPath = audioPath, videoPath = videoPath,
         imageCount = _imageCount.value, summaryText = null,

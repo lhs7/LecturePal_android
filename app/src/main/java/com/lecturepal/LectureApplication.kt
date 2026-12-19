@@ -13,6 +13,7 @@ import com.lecturepal.app.domain.model.LectureSession
 import com.lecturepal.app.domain.model.LectureSession.ProcessingStatus
 import com.lecturepal.app.data.local.LegacyCorrectedDirMigration
 import com.lecturepal.app.data.local.LegacySubtitleDirMigration
+import com.lecturepal.app.data.local.LegacyTitleRename
 import com.lecturepal.app.data.local.OrphanSessionDirCleanup
 import com.lecturepal.app.domain.repository.ILectureRepo
 import com.lecturepal.worker.LectureProcessingWorker
@@ -51,6 +52,9 @@ class LectureApplication : Application(), Configuration.Provider {
 
     @Inject
     lateinit var orphanSessionDirCleanup: OrphanSessionDirCleanup
+
+    @Inject
+    lateinit var legacyTitleRename: LegacyTitleRename
 
     @Inject
     lateinit var crashHandler: CrashHandler
@@ -101,6 +105,9 @@ class LectureApplication : Application(), Configuration.Provider {
             // 没有 DB 行的会话目录是纯垃圾（#28 修复前的历史遗留），顺手回收。
             // 放在迁移之后：旧共享目录搬空后这里才好判断。
             orphanSessionDirCleanup.cleanUpIfNeeded()
+            // 老讲座的占位标题「未命名讲座」改成带时间的默认标题（2026-12-19）：
+            // 只动标题正好等于占位串的行，用户改过的一律不碰，幂等。
+            legacyTitleRename.renameIfNeeded()
             // 让 WorkManager 先处理磁盘上已持久化的任务，再补漏
             delay(1000)
             val result = lectureRepo.getInterruptedSessions()

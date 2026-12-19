@@ -1,7 +1,9 @@
 package com.lecturepal.app.data.local
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.util.Log
@@ -166,6 +168,49 @@ class ScopedStorageDataSource @Inject constructor(
             ?.filter { it.isFile && it.name.startsWith("video_") && it.name.endsWith(".mp4") }
             ?.maxByOrNull { it.length() }
             ?.absolutePath
+    }
+
+    /**
+     * 内部文件丢了以后，从公共相册反查这场讲座的成片（#52，2026-12-19）。
+     *
+     * 背景：`connectedAndroidTest` 收尾会卸载 app，`files/lecture/{id}/` 整个被清空，
+     * 但相册里那份（`Movies/讲忆/讲忆_lecture_<id8>_<ts>.mp4`）还在。此时 DB 的
+     * `videoPath` 指向一个不存在的文件，播放页只能报「视频文件无效 size=0」——
+     * 用户明明在系统相册里能看到这条视频（2026-12-18 真机事故）。
+     *
+     * 为什么按 `lecture_<id8>` 匹配、不按标题：相册文件名里的标题部分来自
+     * `ComposeForegroundService` 传的 `"lecture_${lectureId.take(8)}"`，与会话标题
+     * 无关；前 8 位 id 是唯一能跨重装稳定对上的东西。
+     *
+     * 同一场讲座可能有多份（每次重合都往相册追加一份），按 `DATE_MODIFIED` 取最新：
+     * 时间戳大的那份是最后一次合成的产物，比旧版更完整。
+     */
+    suspend fun findAlbumVideoUri(lectureId: String): Uri? = withContext(Dispatchers.IO) {
+        if (lectureId.length < 8) return@withContext null
+        val token = "lecture_${lectureId.take(8)}_"
+        val projection = arrayOf(MediaStore.Video.Media._ID)
+        try {
+            context.contentResolver.query(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                "${MediaStore.Video.Media.RELATIVE_PATH} LIKE ? AND " +
+                    "${MediaStore.Video.Media.DISPLAY_NAME} LIKE ?",
+                arrayOf("${VIDEO_ALBUM_RELATIVE_PATH}%", "%$token%"),
+                "${MediaStore.Video.Media.DATE_MODIFIED} DESC"
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val id = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID))
+                    return@withContext ContentUris.withAppendedId(
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                        id
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            // 查询失败不能让整页加载失败：这只是兜底，主路径（会话目录）仍可用
+            Log.e(TAG, "findAlbumVideoUri failed lectureId=$lectureId: ${e.message}", e)
+        }
+        null
     }
 
     fun createAudioSliceFile(lectureId: String): String {

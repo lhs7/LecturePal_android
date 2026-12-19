@@ -1,5 +1,10 @@
 package com.lecturepal.app.feature.ui.playback
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -54,6 +59,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -82,6 +88,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.lecturepal.app.data.local.PerspectiveCorrector
@@ -204,12 +211,21 @@ fun PlaybackScreen(
                     // 而非剩余高度，总高会超出一个 TabBar（~56dp），外层又没有
                     // verticalScroll，导致 SessionTab 底部的操作按钮被推出屏幕。
                     Box(modifier = Modifier.weight(1f)) {
-                        // 可跳转的视频路径：合成产物优先，没合成就是原始录像。
-                        // 没有录像（只录音/录像失败）时返回 null → 字幕行退回「点按编辑」。
-                        val jumpVideoPath = session.videoPath
-                            ?.takeIf { session.isVideoGenerated && it.isNotEmpty() }
+                        // 可跳转的视频地址：由 ViewModel 解析好（内部文件在就用它，
+                        // 不在就退到相册副本，#52）。null = 既没录像也没相册副本，
+                        // 字幕行退回「点按编辑」。
+                        val jumpVideoPath = state.videoSource
                         when (activeTab) {
-                            0 -> SessionTab(session, viewModel, lectureId, onPlayVideo, state.rawVideoPath)
+                            0 -> SessionTab(
+                                session = session,
+                                viewModel = viewModel,
+                                lectureId = lectureId,
+                                onPlayVideo = onPlayVideo,
+                                rawVideoPath = state.rawVideoPath,
+                                videoSource = state.videoSource,
+                                videoFromAlbum = state.videoFromAlbum,
+                                videoFileMissing = state.videoFileMissing
+                            )
                             1 -> SubtitlesTab(
                                 subtitles = subtitles,
                                 viewModel = viewModel,
@@ -376,12 +392,40 @@ fun SessionTab(
     lectureId: String,
     onPlayVideo: (String, String, String?, Long) -> Unit = { _, _, _, _ -> },
     /** 原始摄像头录像路径；合成后用于「改看原始录像」入口。 */
-    rawVideoPath: String? = null
+    rawVideoPath: String? = null,
+    /** 解析好的可播地址（内部文件优先，其次相册副本），null = 无可播内容。 */
+    videoSource: String? = null,
+    /** 视频来自相册兜底（内部文件已丢失）。 */
+    videoFromAlbum: Boolean = false,
+    /** 会话标记已合成，但内部视频文件已经不在磁盘上。 */
+    videoFileMissing: Boolean = false
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val isComposing = uiState is PlaybackViewModel.UiState.Composing
     val exportingNotes by viewModel.exportingNotes.collectAsState()
-    val canPlay = session.isVideoGenerated && !session.videoPath.isNullOrEmpty()
+    // 🔴 判据必须是「解析出来的地址」而不是 session.videoPath：私有目录被清空后
+    // DB 里仍留着路径字符串（非空），用它判断会给出一个点了必然报错的播放按钮。
+    val canPlay = !videoSource.isNullOrEmpty()
+
+    // 「从相册找回视频」：相册里的成片不属于本 App 的私有文件（vivo 的 MediaProvider
+    // 连 owner_package_name 都不写），没有读媒体权限时查询会被过滤成 0 行。
+    // 所以只在用户主动点这个入口时才申请权限，启动时不弹。
+    val context = LocalContext.current
+    val mediaPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Manifest.permission.READ_MEDIA_VIDEO
+    } else {
+        Manifest.permission.READ_EXTERNAL_STORAGE
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) viewModel.refreshVideoSource() else viewModel.onAlbumPermissionDenied()
+    }
+    fun findVideoInAlbum() {
+        val granted = ContextCompat.checkSelfPermission(context, mediaPermission) ==
+            PackageManager.PERMISSION_GRANTED
+        if (granted) viewModel.refreshVideoSource() else permissionLauncher.launch(mediaPermission)
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -413,7 +457,7 @@ fun SessionTab(
                 //   outlined → 生成字幕 / 矫正图片 / 重跑（工具类，带状态副标题）
                 if (canPlay) {
                     Button(
-                        onClick = { onPlayVideo(lectureId, session.videoPath!!, session.subtitleVttPath, 0L) },
+                        onClick = { onPlayVideo(lectureId, videoSource!!, session.subtitleVttPath, 0L) },
                         modifier = Modifier.fillMaxWidth().height(54.dp),
                         enabled = !isComposing,
                         shape = RoundedCornerShape(18.dp)
@@ -426,6 +470,15 @@ fun SessionTab(
                             fontWeight = FontWeight.SemiBold
                         )
                     }
+                    // 相册兜底时明确告诉用户「你看到的不是原件」：
+                    // 不解释的话，用户会以为私有目录里的东西还在，删了相册副本又来问。
+                    if (videoFromAlbum) {
+                        Text(
+                            text = "本机文件已丢失，正在播放相册《讲忆》里的副本",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     // 合成后原片仍在（video_*.mp4 从不删），给一个最低权重的备选入口
                     if (session.isComposedVideo && !rawVideoPath.isNullOrEmpty()) {
                         TextButton(
@@ -436,6 +489,23 @@ fun SessionTab(
                             Text("改看原始录像（摄像头画面）", style = MaterialTheme.typography.labelLarge)
                         }
                     }
+                } else if (videoFileMissing) {
+                    // 内部视频没了、相册也还没查到 → 多半是没给读相册权限（#52）。
+                    // 这里给一个明确入口，而不是让用户对着「已合成」却无处可播。
+                    OutlinedButton(
+                        onClick = { findVideoInAlbum() },
+                        modifier = Modifier.fillMaxWidth().height(50.dp),
+                        shape = RoundedCornerShape(18.dp)
+                    ) {
+                        Icon(Icons.Default.VideoLibrary, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("从相册找回视频", style = MaterialTheme.typography.titleSmall)
+                    }
+                    Text(
+                        text = "本机视频文件已丢失，成片还在相册《讲忆》里",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
 
                 FilledTonalButton(
@@ -600,18 +670,25 @@ private fun StatusGrid(session: LectureSession) {
         session.transcriptionState == LectureSession.ProcessingSubState.FAILED -> TileState.Error
         else -> TileState.Neutral
     }
-    val aiText = when (session.aiState) {
-        LectureSession.ProcessingSubState.SUCCESS -> "已完成"
-        LectureSession.ProcessingSubState.PENDING,
-        LectureSession.ProcessingSubState.IN_PROGRESS -> "处理中"
-        LectureSession.ProcessingSubState.FAILED -> "失败"
-        LectureSession.ProcessingSubState.SKIPPED_NOT_CONFIGURED -> "未配置"
+    // 🔴 AI 状态不能只看 session.aiState（2026-12-19 用户发现的显示矛盾）：
+    // 手动在「AI 分析」页跑过分析后，库里 aiState 仍是录制收尾时写的
+    // SKIPPED_NOT_CONFIGURED，于是这里显示「未配置」，而正下方就是完整摘要。
+    // 判据改成「有没有产出」优先：有 summaryText 就是已完成。
+    val aiText = when {
+        !session.summaryText.isNullOrBlank() -> "已完成"
+        session.aiState == LectureSession.ProcessingSubState.SUCCESS -> "已完成"
+        session.aiState == LectureSession.ProcessingSubState.PENDING ||
+            session.aiState == LectureSession.ProcessingSubState.IN_PROGRESS -> "处理中"
+        session.aiState == LectureSession.ProcessingSubState.FAILED -> "失败"
+        session.aiState == LectureSession.ProcessingSubState.SKIPPED_NOT_CONFIGURED -> "未配置"
         else -> "待处理"
     }
-    val aiTone = when (session.aiState) {
-        LectureSession.ProcessingSubState.SUCCESS -> TileState.Success
-        LectureSession.ProcessingSubState.FAILED -> TileState.Error
-        LectureSession.ProcessingSubState.SKIPPED_NOT_CONFIGURED -> TileState.Warning
+    val aiTone = when {
+        !session.summaryText.isNullOrBlank() -> TileState.Success
+        session.aiState == LectureSession.ProcessingSubState.SUCCESS -> TileState.Success
+        session.aiState == LectureSession.ProcessingSubState.FAILED -> TileState.Error
+        // 「没配 Key」不是错误，用中性色：之前用 Warning（陶土色）太扎眼，
+        // 整块状态里唯一一抹橙色就在提示一件根本不紧急的事。
         else -> TileState.Neutral
     }
 
@@ -655,16 +732,34 @@ private fun StatusGrid(session: LectureSession) {
     }
 }
 
-/** 统计格里的一列：小标题在上、值在下，颜色表达状态。 */
+/**
+ * 统计格里的一列：状态点 + 值 + 小标题。
+ *
+ * 2026-12-19 调：原来把「值」整串染成状态色，四列全绿时像一排警报灯，
+ * 反而看不出哪个真有问题。现在状态只用一个小圆点表达，值本身用墨色，
+ * 只有失败/缺失才染成 error——一块状态卡里最多出现一个「红点」。
+ */
 @Composable
 private fun InlineStat(label: String, value: String, tone: TileState, modifier: Modifier = Modifier) {
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleSmall,
-            color = tileColor(tone),
-            maxLines = 1
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .background(tileColor(tone), CircleShape)
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleSmall,
+                color = if (tone == TileState.Error) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 1
+            )
+        }
         Spacer(Modifier.height(2.dp))
         Text(
             text = label,

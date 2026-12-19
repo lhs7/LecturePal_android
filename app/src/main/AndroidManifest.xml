@@ -17,6 +17,16 @@
     <!-- 录制悬浮「停止」按钮 / 控制面板。特殊权限(非运行时对话框),需引导用户
          到「设置 → 显示在其他应用上层」手动开启,见 RecordScreen 的权限引导。 -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- 「从相册找回成片」兜底（#52，2026-12-19）：卸载重装后私有目录被清空，
+         只有相册 Movies/讲忆 里还留着成片。相册里的文件 owner_package_name 是
+         NULL（vivo 的 MediaProvider 不写归属），没有读媒体权限时查询会被过滤成
+         0 行——真机实测：没有它，兜底查不到任何东西。
+         API 33+ 用 READ_MEDIA_VIDEO；32 及以下用 READ_EXTERNAL_STORAGE。
+         只在用户点「从相册找回视频」时才申请，不在启动时弹。 -->
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />

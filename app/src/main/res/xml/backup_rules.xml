@@ -1,13 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?><!--
-   Sample backup rules file; uncomment and customize as necessary.
-   See https://developer.android.com/guide/topics/data/autobackup
-   for details.
-   Note: This file is ignored for devices older than API 31
-   See https://developer.android.com/about/versions/12/backup-restore
+  讲忆的自动备份规则（#57，2026-12-19 定稿）。
+
+  原则：只备份「文字」，不备份「媒体」。
+  - 保留：databases（讲座标题 / 字幕文本 / AI 分析结果）、sharedpref（设置；
+          AI Key 是 Android Keystore 加密后的密文，换机后解不开会自动降级成
+          「未配置」，不会崩）。
+  - 排除：files/lecture/ 下的整场媒体（录音 / 原片 / 抓拍图 / 成片 / 字幕文件）。
+          一场 24 分钟的讲座就有 900MB+，远超 Google Drive 自动备份的 25MB 配额，
+          超配额会被整包静默跳过——看上去「开了备份」，实际什么都没备。
+
+  🔴 2026-12-18 事故的教训：此前这里是模板里的空规则，结果是「DB 救回来了、
+  媒体全没了」，App 里一堆讲座点了就报「视频文件无效 size=0」。现在媒体不再
+  尝试备份（也就不会再有半残状态），播放页另加了「按 lecture_<id8> 去相册反查
+  成片」的兜底（#52）。
 -->
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <exclude domain="file" path="lecture/" />
 </full-backup-content>

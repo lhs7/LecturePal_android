@@ -25,7 +25,7 @@ Standard Gradle wrapper on Windows (use `./gradlew` in this bash shell; `gradlew
 ./gradlew checkSherpaModel            # verifies Sherpa model assets present (runs in preBuild)
 ```
 
-Existing test classes (all JVM, `app/src/test`): `AiAnalysisUseCaseTest`, `LectureManageUseCaseTest`, `LectureSearchUseCaseTest`, `ExportNotesUseCaseTest`, `LocalAiSummaryUseCaseTest`, `AiSearchHitTest`, `LegacySubtitleDirMigrationTest`, `OrphanSessionDirCleanupTest`, `CompositionOutputCleanupTest`, `TranscriptChunkerTest`, `AgentRuntimeTest`, `LectureAgentToolsTest`, `MarkdownParserTest` — 84 tests. The only instrumented test is `LectureDatabaseMigrationTest` (Room `MigrationTestHelper`; 7/7 green on the vivo device 2026-12-18, including the full 4→10 chain). **跑它之前先提醒用户：`connectedAndroidTest` 结束会卸载 app，私有目录的录音 / 原片 / 字幕 / 成片会被清空**（2026-12-18 真机事故，见 #52）。
+Existing test classes (all JVM, `app/src/test`): `AiAnalysisUseCaseTest`, `LectureManageUseCaseTest`, `LectureSearchUseCaseTest`, `ExportNotesUseCaseTest`, `LocalAiSummaryUseCaseTest`, `AiSearchHitTest`, `LegacySubtitleDirMigrationTest`, `OrphanSessionDirCleanupTest`, `CompositionOutputCleanupTest`, `TranscriptChunkerTest`, `AgentRuntimeTest`, `LectureAgentToolsTest`, `MarkdownParserTest`, `DefaultLectureTitleTest` — 86 tests. The only instrumented test is `LectureDatabaseMigrationTest` (Room `MigrationTestHelper`; 7/7 green on the vivo device 2026-12-18, including the full 4→10 chain). **跑它之前先提醒用户：`connectedAndroidTest` 结束会卸载 app，私有目录的录音 / 原片 / 字幕 / 成片会被清空**（2026-12-18 真机事故，见 #52）。
 **跑它之前先提醒用户：`connectedAndroidTest` 结束会卸载 app，私有目录的录音 / 原片 / 字幕 / 成片会被清空**（2026-12-18 真机事故，见 #52）。
 
 No custom lint config beyond AGP defaults. There is no `lint` task tuning — `./gradlew :app:lintDebug` works as standard.
@@ -57,6 +57,18 @@ This is the core flow that spans multiple files and is not obvious from any sing
 - **点字幕跳视频时刻**：导航路由 `video_player/{lectureId}?path=&sub=&t={startMs}`，播放器在 `STATE_READY` 后 seek 一次。没有成片的会话 `onJumpTo = null`，字幕行退回「点按编辑」。
 - **搜索结果定位**：`PlaybackScreen` 里 `LaunchedEffect(initialSubtitleId, subtitles)` 切到「字幕」Tab 并 `scrollToItem`。**只做一次**（`didScrollToHit` 门闩）——否则编辑字幕或处理完成触发重载时，会把用户从别的 Tab 硬拉回来。
 
+## 视频源解析：内部文件优先，相册兜底（2026-12-19 新增，别绕过）
+
+播放页与问答页引用跳转**都不直接拿 `session.videoPath` 播放**，而是先解析：
+
+1. DB 记的路径文件存在且非空 → 用它（文件路径）；
+2. 否则按 `lecture_<id8>` 去 `Movies/讲忆` 的 MediaStore 反查（`ScopedStorageDataSource.findAlbumVideoUri`），拿到 `content://` URI；
+3. 都没有 → `videoSource = null`，不显示播放入口；若「本来该有文件却没了」则显示「从相册找回视频」入口。
+
+`PlaybackViewModel.resolveVideoSource()` 与 `AiAnalysisViewModel.resolveVideoSource()` 是同一套规则，改一处必须同步另一处（否则「详情页能播、问答页引用点了报错」）。`VideoPlayerViewModel.verifyMedia` / ExoPlayer 两条路径都同时接受文件路径与 `content://`，别再假设 `File(path)` 一定成立。
+
+**相册查询需要读媒体权限**：vivo 的 MediaProvider 不给 MediaStore 行写 `owner_package_name`（实测 NULL），没有 `READ_EXTERNAL_STORAGE`（API ≤32）/ `READ_MEDIA_VIDEO`（33+）时查询会被过滤成 0 行。权限只在用户点「从相册找回视频」时申请，**不要**在启动时弹。
+
 ## Overlay services (in-recording stop control)
 
 When recording starts and the overlay permission is granted, `RecordViewModel` starts `RecordFloatButtonService` (`data/service`) — a system-level floating stop button (`TYPE_APPLICATION_OVERLAY`, draggable, edge-snapping). Tapping it does **not** stop recording; it starts `ControlPanelService` (`ACTION_TOGGLE`) which shows a bottom panel with duration + a big stop button that calls `LectureSessionManager.stopRecording()`. Both services auto-dismiss by collecting `LectureSessionManager.sessionState` and stopping themselves when it leaves `RECORDING` — this covers normal stop, failure, and user exit in one place, so don't add per-callsite dismiss logic.
@@ -70,6 +82,8 @@ When recording starts and the overlay permission is granted, `RecordViewModel` s
 - **`foregroundServiceType` on services is required, not optional** under targetSdk 35: `RecordForegroundService`=microphone, `ComposeForegroundService`=mediaPlayback. Removing them causes `SecurityException` on Android 14+.
 - **`debug-android10-crash.md` is stale and wrong.** Its own header says so. It claims permissions/`foregroundServiceType` were removed and that DI was switched to Koin — none of that is true (project uses Hilt, manifest keeps the permissions). Do not make architecture decisions based on it.
 - **Overlay windows use `FLAG_NOT_FOCUSABLE`** (`RecordFloatButtonService`/`ControlPanelService`). Removing it makes the overlay steal focus from the app behind it (breaks keyboards, back key). Drag-vs-click discrimination uses `ViewConfiguration.scaledTouchSlop` — don't replace with a fixed pixel threshold.
+- **新建讲座的默认标题必须带日期时间**（`domain/model/DefaultLectureTitle.kt`，形如 `12月18日 15:00 的讲座`），不要再写死「未命名讲座」——录几场后首页一列同名行无法区分（2026-12-19 用户反馈）。历史占位标题由 `LegacyTitleRename` 在启动期一次性改名：只匹配**正好等于**占位串的行，走 `updateTitle` 定向 UPDATE，幂等。
+- **`AiAnalysisUseCase.executeAnalysis()` 必须回写 `aiState`**：成功写 `SUCCESS`、异常写 `FAILED`。只写 `summaryText` 会让详情页「处理状态」永远停在录制收尾时的 `SKIPPED_NOT_CONFIGURED`，出现「显示未配置、正下方却是完整摘要」的矛盾（2026-12-19 真机发现）。UI 侧另有一层兜底：`summaryText` 非空就按「已完成」展示。
 
 ## Storage layout
 

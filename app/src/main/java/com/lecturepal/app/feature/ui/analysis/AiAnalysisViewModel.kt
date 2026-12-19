@@ -3,6 +3,7 @@ package com.lecturepal.app.feature.ui.analysis
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lecturepal.app.core.Result as CoreResult
+import com.lecturepal.app.data.local.ScopedStorageDataSource
 import com.lecturepal.app.domain.agent.AgentEvent
 import com.lecturepal.app.domain.ai.AiAnalysisResult
 import com.lecturepal.app.domain.ai.AiProviderType
@@ -20,7 +21,8 @@ import javax.inject.Inject
 @HiltViewModel
 class AiAnalysisViewModel @Inject constructor(
     private val aiAnalysisUseCase: AiAnalysisUseCase,
-    private val agentQaUseCase: AgentQaUseCase
+    private val agentQaUseCase: AgentQaUseCase,
+    private val scopedStorageDataSource: ScopedStorageDataSource
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<UiState>(UiState.Idle)
@@ -39,6 +41,13 @@ class AiAnalysisViewModel @Inject constructor(
     /** 当前讲座（用于把引用时间戳换成视频跳转参数）。 */
     private val _session = MutableStateFlow<LectureSession?>(null)
     val session: StateFlow<LectureSession?> = _session.asStateFlow()
+
+    /**
+     * 引用 chip 实际要跳的地址（#52）：DB 路径的文件在就用它，不在就去相册反查。
+     * 与 `PlaybackViewModel.resolveVideoSource` 同一套规则——两处不一致会出现
+     * 「详情页能播、问答页引用点了报错」。
+     */
+    private var videoSource: String? = null
 
     private val _showApiKeyDialog = MutableStateFlow(false)
     val showApiKeyDialog: StateFlow<Boolean> = _showApiKeyDialog.asStateFlow()
@@ -60,7 +69,10 @@ class AiAnalysisViewModel @Inject constructor(
         viewModelScope.launch {
             // 引用跳转需要视频路径：先拿到会话，再决定引用 chip 是否可点。
             val sessionResult = aiAnalysisUseCase.getSession(lectureId)
-            if (sessionResult.isSuccess) _session.value = sessionResult.data
+            if (sessionResult.isSuccess && sessionResult.data != null) {
+                _session.value = sessionResult.data
+                videoSource = resolveVideoSource(sessionResult.data)
+            }
 
             if (!aiAnalysisUseCase.isAnyProviderConfigured()) {
                 _uiState.value = UiState.NotConfigured
@@ -246,9 +258,23 @@ class AiAnalysisViewModel @Inject constructor(
      * 此时引用 chip 只展示时间、不可点击（与字幕行的降级规则一致）。
      */
     fun videoTarget(): Pair<String, String?>? {
-        val current = _session.value ?: return null
-        val path = current.videoPath?.takeIf { it.isNotBlank() } ?: return null
-        return path to current.subtitleVttPath?.takeIf { it.isNotBlank() }
+        // 🔴 用解析后的 videoSource，不用 session.videoPath：私有目录被清空后
+        // 后者仍是非空字符串，点下去必然停在「视频文件无效」。
+        val path = videoSource?.takeIf { it.isNotBlank() } ?: return null
+        return path to _session.value?.subtitleVttPath?.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * 与 `PlaybackViewModel` 同一套规则：内部文件在就用它，不在就退到相册副本（#52）。
+     * 相册里没有这场讲座的视频时返回 null，引用 chip 只展示时间、不可点。
+     */
+    private suspend fun resolveVideoSource(session: LectureSession): String? {
+        val path = session.videoPath?.takeIf { it.isNotBlank() }
+        if (path != null) {
+            val file = java.io.File(path)
+            if (file.exists() && file.length() > 0L) return path
+        }
+        return scopedStorageDataSource.findAlbumVideoUri(session.lectureId)?.toString()
     }
 
     sealed class UiState {

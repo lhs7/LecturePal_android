@@ -16,6 +16,7 @@ import androidx.work.workDataOf
 import androidx.lifecycle.Observer
 import com.lecturepal.app.data.manager.LectureSessionManager
 import com.lecturepal.app.data.service.RecordFloatButtonService
+import com.lecturepal.app.domain.model.DefaultLectureTitle
 import com.lecturepal.app.domain.model.LectureSession
 import com.lecturepal.app.core.LogTrack
 import com.lecturepal.worker.LectureProcessingWorker
@@ -315,7 +316,7 @@ class RecordViewModel @Inject constructor(
             } catch (e: Exception) {
                 android.util.Log.e("RecordViewModel", "SESSION_STOP_FAILED: ${e.message}", e)
                 val fallbackSession = currentSession ?: LectureSession(
-                    lectureId = "", title = "未命名讲座",
+                    lectureId = "", title = DefaultLectureTitle.of(),
                     durationMs = _recordedDuration.value,
                     startTime = System.currentTimeMillis(), endTime = System.currentTimeMillis(),
                     audioPath = "", videoPath = null, imageCount = lectureSessionManager.imageCount.value,

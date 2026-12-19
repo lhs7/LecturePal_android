@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 import javax.inject.Inject
 
 @HiltViewModel
@@ -69,6 +70,11 @@ class PlaybackViewModel @Inject constructor(
         _message.value = null
     }
 
+    /** 用户拒绝了「读相册视频」权限：说清楚为什么找不回，别只留一个没反应的按钮。 */
+    fun onAlbumPermissionDenied() {
+        _message.value = "没有相册权限，无法从《讲忆》相册里找回这段视频"
+    }
+
     /** 笔记导出进行中，UI 用来禁用入口、防止连点导出多份文件。 */
     private val _exportingNotes = MutableStateFlow(false)
     val exportingNotes: StateFlow<Boolean> = _exportingNotes
@@ -97,7 +103,22 @@ class PlaybackViewModel @Inject constructor(
              * 原片路径就不再出现在库表里；用户要求「合成版为主、原片也保留可看」，
              * 所以由 ViewModel 单独反查并随状态一起下发。
              */
-            val rawVideoPath: String? = null
+            val rawVideoPath: String? = null,
+            /**
+             * 真正能播的地址（#52，2026-12-19）：DB 里 [LectureSession.videoPath]
+             * 指向的文件还在就用它，不在就去相册反查 `Movies/讲忆` 里的成片。
+             *
+             * 可能是文件绝对路径，也可能是 `content://media/...`——播放器两种都认。
+             * 为 null 表示「既没有内部文件、相册里也没有」，UI 不给播放入口。
+             */
+            val videoSource: String? = null,
+            /** [videoSource] 是否来自相册兜底（UI 上要说明「内部文件已丢失」）。 */
+            val videoFromAlbum: Boolean = false,
+            /**
+             * 会话标记了已合成，但 DB 里记的视频文件已经不在磁盘上（#52）。
+             * 为 true 且 [videoSource] 为空时，UI 给「从相册找回视频」的入口。
+             */
+            val videoFileMissing: Boolean = false
         ) : UiState()
         object Rebuilding : UiState()
         data class Failed(val message: String) : UiState()
@@ -111,9 +132,13 @@ class PlaybackViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             val result = lectureManageUseCase.getSessionById(lectureId)
             if (result.isSuccess && result.data != null) {
+                val resolved = resolveVideoSource(result.data)
                 _uiState.value = UiState.Loaded(
                     session = result.data,
-                    rawVideoPath = scopedStorageDataSource.findRawVideoPath(lectureId)
+                    rawVideoPath = scopedStorageDataSource.findRawVideoPath(lectureId),
+                    videoSource = resolved.source,
+                    videoFromAlbum = resolved.fromAlbum,
+                    videoFileMissing = resolved.fileMissing
                 )
                 loadSubtitles(lectureId)
                 loadAudioSlices(lectureId)
@@ -128,6 +153,56 @@ class PlaybackViewModel @Inject constructor(
 
     /** 正在持续观察的讲座 id，防止重复订阅 */
     private var sessionWatchJob: Job? = null
+
+    /**
+     * 决定播放页用哪个视频源（#52，2026-12-19）。
+     *
+     * 顺序：DB 里记的路径文件存在且非空 → 直接用；否则去相册找这场讲座的成片。
+     * 第二条是给「卸载重装 / `connectedAndroidTest` 清空私有目录」兜底的：
+     * 内部文件没了，但相册副本还在，用户不该看到「视频文件无效」。
+     *
+     * 相册查询需要读媒体权限（见 AndroidManifest 的说明），没授权时查不到——
+     * 所以这里同时回报「文件缺失」，UI 才能给出申请权限的入口。
+     */
+    private data class VideoResolution(
+        val source: String?,
+        val fromAlbum: Boolean,
+        val fileMissing: Boolean
+    )
+
+    private suspend fun resolveVideoSource(session: LectureSession): VideoResolution {
+        val path = session.videoPath?.takeIf { it.isNotBlank() }
+        if (path != null) {
+            val file = File(path)
+            if (file.exists() && file.length() > 0L) {
+                return VideoResolution(source = path, fromAlbum = false, fileMissing = false)
+            }
+        }
+        val albumUri = scopedStorageDataSource.findAlbumVideoUri(session.lectureId)
+        return VideoResolution(
+            source = albumUri?.toString(),
+            fromAlbum = albumUri != null,
+            // 只有「本来该有文件却没了」才算缺失；从没合成过的会话不该弹恢复入口
+            fileMissing = path != null
+        )
+    }
+
+    /**
+     * 用户刚授予「读相册视频」权限后重新解析视频源。
+     *
+     * 只改 [UiState.Loaded]，不触发整页重载：用户可能正停在「字幕」Tab 上。
+     */
+    fun refreshVideoSource() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val current = _uiState.value as? UiState.Loaded ?: return@launch
+            val resolved = resolveVideoSource(current.session)
+            _uiState.value = current.copy(
+                videoSource = resolved.source,
+                videoFromAlbum = resolved.fromAlbum,
+                videoFileMissing = resolved.fileMissing
+            )
+        }
+    }
 
     /**
      * 处理还没到终态时，持续订阅这场讲座的 DB 行。
@@ -152,7 +227,15 @@ class PlaybackViewModel @Inject constructor(
                     val current = _uiState.value
                     // 只在「已加载」时刷新，别把 Composing / Rebuilding 等瞬时态覆盖掉
                     if (current is UiState.Loaded) {
-                        _uiState.value = current.copy(session = session)
+                        // 视频源要跟着重算：处理完成 / 合成回写都会改 videoPath，
+                        // 只更新 session 会让播放按钮仍指向旧路径（或空）。
+                        val resolved = resolveVideoSource(session)
+                        _uiState.value = current.copy(
+                            session = session,
+                            videoSource = resolved.source,
+                            videoFromAlbum = resolved.fromAlbum,
+                            videoFileMissing = resolved.fileMissing
+                        )
                     }
                     if (LectureSession.ProcessingStatus.isTerminal(session.processingStatus)) {
                         // 处理结束：字幕 / 矫正图 / 摘要都可能刚落地，重新拉一遍

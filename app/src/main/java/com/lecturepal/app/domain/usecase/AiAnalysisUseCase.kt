@@ -76,6 +76,11 @@ class AiAnalysisUseCase @Inject constructor(
         } catch (e: Exception) {
             LogTrack.lectureE(lectureId, LectureSession.AiAnalysisState.AI_ANALYSIS_FAILED,
                 "error=${e.message}", e)
+            // 失败也要落库，否则详情页仍显示上一次的状态（可能是「未配置」）
+            lectureRepo.updateProcessingState(
+                lectureId,
+                aiState = LectureSession.ProcessingSubState.FAILED
+            )
             Result.failure(500, e.message ?: "AI 分析失败")
         }
     }
@@ -162,6 +167,15 @@ class AiAnalysisUseCase @Inject constructor(
         if (result.summary.isNotBlank()) {
             lectureRepo.updateSummary(lectureId, result.summary)
         }
+
+        // 🔴 必须把 aiState 回写成 SUCCESS（2026-12-19 修）。
+        // 此前这里只写 summaryText，`aiState` 永远停在录制收尾时的
+        // SKIPPED_NOT_CONFIGURED——于是详情页「处理状态」显示「AI 分析 未配置」，
+        // 而正下方就是完整的 AI 摘要，用户一眼看出自相矛盾（真机截图）。
+        lectureRepo.updateProcessingState(
+            lectureId,
+            aiState = LectureSession.ProcessingSubState.SUCCESS
+        )
 
         lectureRepo.updateProcessingProgress(lectureId, 90, "AI_COMPLETED", "AI 分析完成")
         LogTrack.lectureI(lectureId, LectureSession.AiAnalysisState.AI_ANALYSIS_SUCCESS,

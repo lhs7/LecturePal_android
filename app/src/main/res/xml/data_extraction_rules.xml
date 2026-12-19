@@ -1,19 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?><!--
-   Sample data extraction rules file; uncomment and customize as necessary.
-   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
-   for details.
+  Android 12+ 的备份 / 换机迁移规则（#57，2026-12-19）。
+  与 backup_rules.xml 同一原则：只备份文字，排除 files/lecture/ 下的整场媒体。
+  详细原因见 backup_rules.xml 顶部注释（25MB 配额 + 2026-12-18 半残事故）。
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <exclude domain="file" path="lecture/" />
     </cloud-backup>
-    <!--
+    <!-- 换机迁移同理：整场媒体体积太大，走数据线拷贝而不是迁移通道 -->
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="file" path="lecture/" />
     </device-transfer>
-    -->
 </data-extraction-rules>

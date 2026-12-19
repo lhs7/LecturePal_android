@@ -106,7 +106,10 @@ class VideoPlayerViewModel @Inject constructor(
             // 🔴 合成视频（final_*.mp4）的字幕已经烧进画面，再挂 VTT 字幕轨会产生
             // 双重字幕叠加（画面里一份 + 播放器渲染一份）。检测到合成产物时不挂 VTT。
             // 原始录像（video_*.mp4）没有烧录字幕，仍需挂 VTT，故不能无条件关闭。
-            val subtitlesBurnedIn = File(videoPath).name.startsWith("final_")
+            // 相册兜底的副本（content:// 且文件名是 MediaStore 的数字 id）同样是
+            // 合成产物，按烧录处理。
+            val subtitlesBurnedIn = videoPath.startsWith("content://") ||
+                File(videoPath).name.startsWith("final_")
             val hasSubtitle = !subtitlesBurnedIn &&
                 vttFile != null && vttFile.exists() && vttFile.length() > 0
             if (subtitlesBurnedIn) {
@@ -135,8 +138,14 @@ class VideoPlayerViewModel @Inject constructor(
                 ExoPlayer.Builder(context)
                     .build()
                     .apply {
-                        val file = File(videoPath)
-                        val uri = Uri.fromFile(file)
+                        // 🔴 必须同时支持两种来源：会话目录里的文件路径，以及相册兜底
+                        // 拿到的 content:// URI（#52）。用 File() 包 content URI 会拼成
+                        // 一个不存在的路径，播放器直接报 400/404。
+                        val uri = if (videoPath.startsWith("content://")) {
+                            Uri.parse(videoPath)
+                        } else {
+                            Uri.fromFile(File(videoPath))
+                        }
                         LogTrack.lectureI(lectureId, "VIDEO_PLAYER_URI", "uri=$uri")
 
                         // 构建 MediaItem，如果有字幕则添加 SubtitleConfiguration
@@ -331,14 +340,31 @@ class VideoPlayerViewModel @Inject constructor(
         positionTickerJob = null
     }
 
+    /**
+     * 读取 content:// URI 的实际字节数；打不开返回 -1（等价于「文件不存在」）。
+     * 相册兜底（#52）拿到的视频没有文件路径，只能走 ContentResolver。
+     */
+    private fun contentUriSize(path: String): Long = try {
+        context.contentResolver.openFileDescriptor(Uri.parse(path), "r")
+            ?.use { it.statSize } ?: -1L
+    } catch (_: Exception) {
+        -1L
+    }
+
     private suspend fun verifyMedia(
         videoPath: String, lectureId: String
     ): VideoInfo = withContext(Dispatchers.IO) {
+        val isContentUri = videoPath.startsWith("content://")
         try {
-            val file = File(videoPath)
-            if (!file.exists()) return@withContext VideoInfo(exists = false)
-            val fileSize = file.length()
-            if (fileSize <= 0) return@withContext VideoInfo(exists = true, size = fileSize)
+            val fileSize = if (isContentUri) {
+                contentUriSize(videoPath)
+            } else {
+                val file = File(videoPath)
+                if (!file.exists()) return@withContext VideoInfo(exists = false)
+                file.length()
+            }
+            if (fileSize < 0L) return@withContext VideoInfo(exists = false)
+            if (fileSize == 0L) return@withContext VideoInfo(exists = true, size = fileSize)
 
             var duration = 0L
             var width = 0
@@ -351,7 +377,11 @@ class VideoPlayerViewModel @Inject constructor(
 
             val retriever = MediaMetadataRetriever()
             try {
-                retriever.setDataSource(videoPath)
+                if (isContentUri) {
+                    retriever.setDataSource(context, Uri.parse(videoPath))
+                } else {
+                    retriever.setDataSource(videoPath)
+                }
                 val durStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 duration = durStr?.toLongOrNull() ?: 0L
                 hasVideo = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes"
@@ -367,7 +397,11 @@ class VideoPlayerViewModel @Inject constructor(
 
             val extractor = MediaExtractor()
             try {
-                extractor.setDataSource(videoPath)
+                if (isContentUri) {
+                    extractor.setDataSource(context, Uri.parse(videoPath), null)
+                } else {
+                    extractor.setDataSource(videoPath)
+                }
                 trackCount = extractor.trackCount
                 for (i in 0 until trackCount) {
                     val format = extractor.getTrackFormat(i)
