@@ -10,6 +10,8 @@
 .DS_Store
 /build
 /app/build
+# Android Studio「Generate Signed APK」向导的输出目录（会复制一份 280MB 的包进来）
+/app/release
 /captures
 .externalNativeBuild
 .cxx
@@ -22,6 +24,7 @@ local.properties
 *.keystore
 *.jks
 *.p12
+keystore.properties
 
 # 会话手稿 / 跨会话产物，不入库
 /.claude/handoffs/

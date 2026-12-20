@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -5,6 +7,22 @@ plugins {
     alias(libs.plugins.ksp)
     alias(libs.plugins.dagger.hilt)
 }
+
+// 发布签名：口令与 keystore 路径放在仓库根目录的 keystore.properties（.gitignore 里，
+// 永不入库）。文件不存在时 release 变体退化为 unsigned 包——这样在没有签名的机器上
+// （比如别人 clone 下来、或 CI 只跑测试）`assembleDebug` / 单测仍然照常工作。
+// 生成 keystore 的完整步骤见 docs/RELEASING.md。
+val keystoreProps = Properties().apply {
+    // 必须显式按 UTF-8 读：Properties.load(InputStream) 默认 ISO-8859-1，
+    // 路径里的中文（D:/release发布/...）会被读成乱码，报的却是「keystore 不存在」
+    rootProject.file("keystore.properties").takeIf { it.exists() }
+        ?.reader(Charsets.UTF_8)?.use { load(it) }
+}
+
+// 版本号唯一出口：改这里，versionName 与产物文件名同时变，不会出现「APK 叫 1.0、
+// 商店后台写 1.1」的错位。versionCode 必须每次发版 +1，否则安装时不认作升级。
+val appVersionCode = 1
+val appVersionName = "1.0"
 
 android {
     namespace = "com.lecturepal"
@@ -27,8 +45,8 @@ android {
         applicationId = "com.lecturepal.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -41,10 +59,30 @@ android {
         }
     }
 
+    signingConfigs {
+        // 四个字段都填齐才建签名配置。填一半时只警告、出 unsigned 包——
+        // 否则报的是「密码不正确」，会让人误以为密钥坏了。
+        val signingReady = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+            .all { !keystoreProps.getProperty(it).isNullOrBlank() }
+        if (signingReady) {
+            create("release") {
+                // 路径相对于仓库根目录解析；keystore 本体放在仓库之外（见 docs/RELEASING.md）
+                storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
+        } else if (keystoreProps.isNotEmpty()) {
+            logger.warn("⚠️ keystore.properties 存在但没填全，release 会产出 unsigned 包（见 docs/RELEASING.md）")
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            // 没有 keystore.properties 时 findByName 返回 null → 出 unsigned 包，不报错
+            signingConfig = signingConfigs.findByName("release")
             proguardFiles(
                 // 不用 -optimize 变体：OpenCV / Sherpa-ONNX 通过 JNI 反射调用，
                 // 激进内联与重排类容易误伤，先用保守的默认配置
@@ -98,6 +136,15 @@ android {
             useLegacyPackaging = false
         }
     }
+}
+
+// 产物改名：默认的 app-release.apk 在手里同时放着几个版本时根本分不清谁是谁。
+// `./gradlew :app:stageReleaseApk` → app/build/outputs/dist/LecturePal-<版本号>.apk
+tasks.register<Copy>("stageReleaseApk") {
+    dependsOn("assembleRelease")
+    from(layout.buildDirectory.dir("outputs/apk/release")) { include("app-release.apk") }
+    into(layout.buildDirectory.dir("outputs/dist"))
+    rename("app-release.apk", "LecturePal-$appVersionName.apk")
 }
 
 

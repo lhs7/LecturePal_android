@@ -33,6 +33,8 @@ No custom lint config beyond AGP defaults. There is no `lint` task tuning — `.
 
 **AGP/Gradle are pinned — do not accept Android Studio's AGP upgrade prompt.** AGP 8.7.3 + Gradle 9.9.3 is the verified-working combo. The AS Upgrade Assistant offers 8.13.x, which fails at plugin apply on Gradle ≥9.6 (`InternalProblems` internal API removed). The only future path is a deliberate AGP 8.7.3 → 9.x migration (see `OPTIMIZATION_TODO.md` #13/#14).
 
+**发布签名 / 出包 / 发 GitHub Release 的完整步骤见 `docs/RELEASING.md`。** 三个不能忘的点：keystore（`D:\release发布\android_key\1`）与 `keystore.properties` 都在仓库之外 / `.gitignore` 里，**永不入库**；版本号只在 `app/build.gradle.kts` 顶部 `appVersionCode` / `appVersionName` 改；`./gradlew :app:stageReleaseApk` 出 `app/build/outputs/dist/LecturePal-<版本>.apk`。**第一次把 release 包装到已有 debug 包的手机上必须卸载重装（签名不同），所以先备份 `databases/` + `files/lecture/`。**
+
 **Adding a dependency needs the local proxy running** (`127.0.0.1:7897`); with it off, any new coordinate fails as `Could not resolve` — that is the network, not a typo. `compileDebugKotlin` does not check dependency thresholds; `assembleDebug` does, so a green compile is not proof the dependency landed.
 
 ## Sherpa model dependency (hard prerequisite)
