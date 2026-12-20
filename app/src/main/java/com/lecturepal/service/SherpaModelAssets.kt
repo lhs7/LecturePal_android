@@ -37,6 +37,12 @@ object SherpaModelAssets {
     private const val FEATURE_DIM = 80
     private const val NUM_THREADS = 2
 
+    // modified_beam_search 的候选路径数（sherpa 默认 4）。调到 8 准确率略好但更慢，
+    // 手机上 2 线程跑 24 分钟录音已经要几分钟，先守 4。
+    private const val MAX_ACTIVE_PATHS = 4
+    // 热词加分（sherpa 官方示例取 2.0）。调太高会让模型在无关处硬塞热词，先跟官方一致。
+    private const val HOTWORDS_SCORE = 2.0f
+
     data class Validation(val ready: Boolean, val errorReason: String = "")
 
     /**
@@ -72,6 +78,20 @@ object SherpaModelAssets {
      *  rule2: 必须含语音，尾静音 1.4s 即切
      *  rule3: 最长 20s 强制切
      * 这套规则对"教师连续讲课、偶尔停顿"的课堂场景较为自然。
+     *
+     * 解码方式（2026-12-19 从 greedy_search 改为 modified_beam_search）：
+     *  - 课堂录音是**录完之后离线批处理**，不追求实时，慢一点换准确率是划算的；
+     *  - beam search 保留 4 条候选路径（maxActivePaths），对同音字 / 术语的纠错率
+     *    明显高于贪心解码；代价是解码耗时约为贪心的 2~3 倍（离线可接受）；
+     *  - **热词（hotwords）只有 modified_beam_search 才生效**，这也是必须切过来的原因。
+     *
+     * 热词走「每条 stream 自带」：调用方用 `recognizer.createStream(hotwordsText)` 传，
+     * 而不是 `hotwordsFile`。🔴 模型用 `newFromAsset` 从 AssetManager 加载，sherpa
+     * v2.0.4 校验 `hotwords_file` 时走 `FileExists(AAssetManager*, path)` —— 只查 APK
+     * 资产、不回落文件系统，传 filesDir 下的路径会被判「文件不存在」→ 原生识别器
+     * 构造失败（`failed to create native OnlineRecognizer`）。2026-12-20 真机踩过。
+     * 这里仍保留 [OnlineRecognizerConfig.hotwordsScore] 与 modelingUnit：前者给
+     * stream 热词定默认权重，后者决定热词怎么切 token。
      */
     fun buildRecognizerConfig(): OnlineRecognizerConfig {
         return OnlineRecognizerConfig(
@@ -86,6 +106,9 @@ object SherpaModelAssets {
                 numThreads = NUM_THREADS,
                 provider = "cpu",
                 modelType = "zipformer",
+                // 热词按「汉字单字」查 tokens.txt。本模型英文是 BPE 子词，要支持英文热词
+                // 得带 bpe.vocab（assets 里没有），所以这里固定 cjkchar，只对中文术语生效。
+                modelingUnit = "cjkchar",
                 debug = false,
             ),
             enableEndpoint = true,
@@ -94,7 +117,9 @@ object SherpaModelAssets {
                 rule2 = EndpointRule(true, 1.4f, 0.0f),
                 rule3 = EndpointRule(false, 0.0f, 20.0f),
             ),
-            decodingMethod = "greedy_search",
+            decodingMethod = "modified_beam_search",
+            maxActivePaths = MAX_ACTIVE_PATHS,
+            hotwordsScore = HOTWORDS_SCORE,
         )
     }
 }

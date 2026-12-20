@@ -98,6 +98,7 @@ import com.lecturepal.app.feature.ui.components.EmptyState
 import com.lecturepal.app.feature.ui.components.HairlineDivider
 import com.lecturepal.app.feature.ui.components.IconBadge
 import com.lecturepal.app.feature.ui.components.LectureTopBar
+import com.lecturepal.app.feature.ui.components.MarkdownText
 import com.lecturepal.app.feature.ui.components.PillTabRow
 import com.lecturepal.app.feature.ui.components.SectionLabel
 import com.lecturepal.app.feature.ui.components.StatusChip
@@ -814,9 +815,12 @@ private fun SummaryCard(session: LectureSession) {
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         ) {
             Column(modifier = Modifier.padding(18.dp)) {
-                Text(
-                    text = summary,
-                    style = MaterialTheme.typography.bodyLarge,
+                // 🔴 AI 摘要本身是 Markdown（模型输出 `**重点**`、`- 条目`、`## 标题`）。
+                // 此前这里用 Text(summary) 直接渲染，星号和井号原样显示——2026-12-20
+                // 用户在「总结」里看到 `**` 才发现。LLM 产出的文本一律走 MarkdownText。
+                MarkdownText(
+                    markdown = summary,
+                    baseStyle = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                     lineHeight = 26.sp
                 )

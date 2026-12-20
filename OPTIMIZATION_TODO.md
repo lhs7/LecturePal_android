@@ -735,7 +735,7 @@
   锁住步数上限、工具预算、异常回灌、未知工具、空回答、检索排序、时间解析。
 - **未做**：写工具与确认弹窗、跨讲座工具、向量检索（按设计稿放 P1/P2）。
 
-### 57. 自动备份规则仍是 AS 模板（隐私 + 恢复风险）⬜待决
+### 57. 自动备份规则仍是 AS 模板（隐私 + 恢复风险）✅ 2026-12-19 已定稿（`a9f893a`）
 - `AndroidManifest` 里 `allowBackup="true"`，`backup_rules.xml` /
   `data_extraction_rules.xml` 都还是 Android Studio 的示例模板（全是注释）。
 - 后果一：`files/lecture/` 的整场录音、录像、抓拍图会尝试上传 Google Drive

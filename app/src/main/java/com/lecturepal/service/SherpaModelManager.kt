@@ -15,6 +15,12 @@ import javax.inject.Singleton
  *
  * OnlineRecognizer 的构造是重量级操作（加载 ~95MB 模型、构建解码图），
  * 由 @Singleton 常驻缓存，首次 ASR 用时加载，之后复用（与旧 Vosk 一致）。
+ *
+ * 2026-12-20：热词改成**随每条 stream 传入**（`createStream(hotwords)`），
+ * 识别器本身不再携带热词，所以这里没有任何「热词变了要重建」的逻辑——
+ * 用户改热词后下一场转写直接生效，也不需要 release 正在被别的转写使用的实例。
+ * （旧实现传 `hotwordsFile`，但 AssetManager 加载路径下 sherpa 只认 APK 资产，
+ * 见 [SherpaModelAssets.buildRecognizerConfig] 的注释。）
  */
 @Singleton
 class SherpaModelManager @Inject constructor(
@@ -29,7 +35,7 @@ class SherpaModelManager @Inject constructor(
     private var recognizer: OnlineRecognizer? = null
 
     /**
-     * 获取 Sherpa 识别器，按需加载
+     * 获取 Sherpa 识别器，按需加载（首次之后直接复用缓存实例）
      *
      * @return 加载好的 OnlineRecognizer 实例
      * @throws IllegalStateException 如果模型加载失败
@@ -37,7 +43,11 @@ class SherpaModelManager @Inject constructor(
     @Synchronized
     fun getRecognizer(): OnlineRecognizer {
         recognizer?.let { return it }
+        return createRecognizer().also { recognizer = it }
+    }
 
+    @Synchronized
+    private fun createRecognizer(): OnlineRecognizer {
         val validation = SherpaModelAssets.validateModelDir(context)
         if (!validation.ready) {
             android.util.Log.e(TAG, "SHERPA_MODEL_INVALID reason=${validation.errorReason}")
@@ -45,13 +55,15 @@ class SherpaModelManager @Inject constructor(
         }
 
         val created = try {
-            OnlineRecognizer(context.assets, SherpaModelAssets.buildRecognizerConfig())
+            OnlineRecognizer(
+                context.assets,
+                SherpaModelAssets.buildRecognizerConfig()
+            )
         } catch (e: Exception) {
             android.util.Log.e(TAG, "Failed to load Sherpa model: ${e.message}", e)
             throw IllegalStateException("Sherpa model load failed: ${e.message}", e)
         }
 
-        recognizer = created
         android.util.Log.d(TAG, "SHERPA_MODEL_LOADED dir=${SherpaModelAssets.MODEL_ASSET_DIR}")
         return created
     }
@@ -68,7 +80,7 @@ class SherpaModelManager @Inject constructor(
     }
 
     /**
-     * 释放识别器资源
+     * 释放识别器资源（整个进程级别，只在确认没有转写进行时调用）
      */
     @Synchronized
     fun release() {

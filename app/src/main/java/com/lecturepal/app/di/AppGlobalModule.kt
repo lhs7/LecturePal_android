@@ -14,6 +14,7 @@ import com.lecturepal.app.data.local.PerspectiveCorrector
 import com.lecturepal.app.data.local.PptCorrectionProcessor
 import com.lecturepal.app.data.local.ScopedStorageDataSource
 import com.lecturepal.app.data.local.TimelineManager
+import com.lecturepal.app.data.local.AsrPrefs
 import com.lecturepal.app.data.local.SherpaSubtitleDataSource
 import com.lecturepal.service.SherpaModelManager
 import com.lecturepal.app.data.manager.LectureSessionManager
@@ -114,9 +115,10 @@ object AppGlobalModule {
     @Singleton
     fun provideSherpaSubtitleDataSource(
         @ApplicationContext context: Context,
-        sherpaModelManager: SherpaModelManager
+        sherpaModelManager: SherpaModelManager,
+        asrPrefs: AsrPrefs
     ): SherpaSubtitleDataSource {
-        return SherpaSubtitleDataSource(context, sherpaModelManager)
+        return SherpaSubtitleDataSource(context, sherpaModelManager, asrPrefs)
     }
 
     @Provides

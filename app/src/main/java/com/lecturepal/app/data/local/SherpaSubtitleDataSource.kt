@@ -39,11 +39,11 @@ import javax.inject.Inject
 @RequiresApi(Build.VERSION_CODES.Q)
 class SherpaSubtitleDataSource @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val sherpaModelManager: SherpaModelManager
+    private val sherpaModelManager: SherpaModelManager,
+    private val asrPrefs: AsrPrefs
 ) {
 
     private val TAG = "LecturePal_Sherpa"
-    private var recognizer: OnlineRecognizer? = null
 
     companion object {
         private const val SHERPA_TARGET_SAMPLE_RATE = 16000
@@ -60,28 +60,19 @@ class SherpaSubtitleDataSource @Inject constructor(
     // 模型加载与验证（统一使用 SherpaModelAssets / SherpaModelManager）
     // ================================================================
 
-    private suspend fun ensureModelLoaded(): Boolean {
-        return withContext(Dispatchers.IO) {
-            if (recognizer != null) {
-                return@withContext true
-            }
-
-            try {
-                val validation = SherpaModelAssets.validateModelDir(context)
-
-                if (!validation.ready) {
-                    android.util.Log.e(TAG, "SHERPA_MODEL_INVALID reason=${validation.errorReason}")
-                    return@withContext false
-                }
-
-                android.util.Log.d(TAG, "SHERPA_MODEL_VALID true")
-                recognizer = sherpaModelManager.getRecognizer()
-                android.util.Log.d(TAG, "SHERPA_MODEL_LOADED dir=${SherpaModelAssets.MODEL_ASSET_DIR}")
-                true
-            } catch (e: Exception) {
-                android.util.Log.e(TAG, "SUBTITLE_MODEL_MISSING load_failed: ${e.message}", e)
-                false
-            }
+    /**
+     * 取识别器（常驻缓存，不需要归还）。
+     *
+     * 🔴 这里**不能**自己缓存 recognizer 引用：本类是 @Singleton，缓存下来就绕过
+     * SherpaModelManager 的生命周期管理（release 后再用 = JNI 悬空指针）。
+     */
+    private suspend fun obtainRecognizer(): OnlineRecognizer {
+        return try {
+            withContext(Dispatchers.IO) { sherpaModelManager.getRecognizer() }
+        } catch (e: Exception) {
+            android.util.Log.e(TAG, "SUBTITLE_ASR_FAILED reason=MODEL_UNAVAILABLE: ${e.message}", e)
+            // 模型缺失 / 加载失败属于可预期降级，抛可判定异常让 Worker 标 UNAVAILABLE
+            throw ModelUnavailableException("Sherpa 模型缺失或已损坏: ${e.message}")
         }
     }
 
@@ -94,12 +85,9 @@ class SherpaSubtitleDataSource @Inject constructor(
             val audioFile = File(audioPath)
             android.util.Log.d(TAG, "SUBTITLE_AUDIO_INPUT path=$audioPath size=${if (audioFile.exists()) audioFile.length() else -1}")
 
-            if (!ensureModelLoaded()) {
-                android.util.Log.e(TAG, "SUBTITLE_ASR_FAILED reason=MODEL_MISSING")
-                // 不要静默返回 emptyList()——调用方无法区分"模型缺失"与"真的没有语音"，
-                // 会把降级场景误报成识别失败。改为抛出可判定的异常（与旧 Vosk 一致）。
-                throw ModelUnavailableException("Sherpa 模型缺失或已损坏")
-            }
+            // 取识别器（登记一次使用，finally 里归还）。模型不可用直接抛
+            // ModelUnavailableException，让 Worker 标 UNAVAILABLE 而不是 FAILED。
+            val rec = obtainRecognizer()
 
             val results = mutableListOf<SubtitleResult>()
             var extractor: MediaExtractor? = null
@@ -144,9 +132,16 @@ class SherpaSubtitleDataSource @Inject constructor(
 
                 extractor.selectTrack(audioTrackIndex)
 
-                // 3. 创建 Sherpa 流（一次流对应一段连续语音，端点检测后 reset 复用）
-                val rec = recognizer ?: throw IllegalStateException("Sherpa recognizer not loaded")
-                val activeStream = rec.createStream()
+                // 3. 创建 Sherpa 流（一次流对应一段连续语音，端点检测后 reset 复用）。
+                //    热词随 stream 传入（不能用 hotwordsFile：模型从 AssetManager 加载时
+                //    sherpa 只认 APK 资产里的文件，见 AsrPrefs 的注释）。
+                val hotwords = asrPrefs.hotwordsText()
+                val activeStream = if (hotwords.isEmpty()) {
+                    rec.createStream()
+                } else {
+                    android.util.Log.d(TAG, "SUBTITLE_HOTWORDS_ON lines=${hotwords.lines().size}")
+                    rec.createStream(hotwords)
+                }
                 stream = activeStream
 
                 // 4. 解码循环：AAC → PCM(16kHz mono) → Float → Sherpa
@@ -441,7 +436,7 @@ class SherpaSubtitleDataSource @Inject constructor(
     // 是双重所有权地雷（#26），已删除。生命周期由 SherpaModelManager 统一管理。
 
     fun isModelAvailable(): Boolean {
-        return recognizer != null || SherpaModelAssets.validateModelDir(context).ready
+        return SherpaModelAssets.validateModelDir(context).ready
     }
 
     data class SubtitleResult(

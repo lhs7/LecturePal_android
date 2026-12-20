@@ -5,13 +5,16 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lecturepal.app.core.EncryptedPrefsManager
+import com.lecturepal.app.data.local.AsrPrefs
 import com.lecturepal.app.domain.ai.AiProviderType
 import com.lecturepal.app.domain.usecase.AiAnalysisUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 data class SettingsUiState(
@@ -26,13 +29,19 @@ data class SettingsUiState(
     val maskedApiKey: String? = null,
     val isSaving: Boolean = false,
     val saveResult: String? = null,
-    val isSaveSuccess: Boolean = false
+    val isSaveSuccess: Boolean = false,
+    // 识别热词（2026-12-19）：原始输入 + 解析后的条数，条数实时回显让用户知道有没有生效
+    val hotwords: String = "",
+    val hotwordsCount: Int = 0,
+    val hotwordsSaveResult: String? = null,
+    val isHotwordsSaved: Boolean = false
 )
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val aiAnalysisUseCase: AiAnalysisUseCase,
-    private val encryptedPrefs: EncryptedPrefsManager
+    private val encryptedPrefs: EncryptedPrefsManager,
+    private val asrPrefs: AsrPrefs
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
@@ -50,14 +59,43 @@ class SettingsViewModel @Inject constructor(
         val maskedKey = currentProviderId?.let { encryptedPrefs.getMaskedApiKey(it) }
         val savedModel = currentProviderId?.let { encryptedPrefs.getModel(it) }
         val savedBaseUrl = currentProviderId?.let { encryptedPrefs.getBaseUrl(it) }
+        val savedHotwords = asrPrefs.getRawHotwords()
 
         _uiState.value = _uiState.value.copy(
             configuredProvider = currentProvider,
             selectedProvider = currentProvider ?: AiProviderType.OPEN_AI,
             maskedApiKey = maskedKey,
             model = savedModel ?: (currentProvider?.defaultModel ?: ""),
-            baseUrl = savedBaseUrl ?: (currentProvider?.defaultBaseUrl ?: "")
+            baseUrl = savedBaseUrl ?: (currentProvider?.defaultBaseUrl ?: ""),
+            hotwords = savedHotwords,
+            hotwordsCount = asrPrefs.parseHotwords(savedHotwords).size
         )
+    }
+
+    fun updateHotwords(raw: String) {
+        _uiState.value = _uiState.value.copy(
+            hotwords = raw,
+            hotwordsCount = asrPrefs.parseHotwords(raw).size,
+            hotwordsSaveResult = null,
+            isHotwordsSaved = false
+        )
+    }
+
+    fun saveHotwords() {
+        val raw = _uiState.value.hotwords
+        // 落盘是文件 IO（写 files/asr/hotwords.txt），别在 Main 线程上做
+        viewModelScope.launch {
+            val count = withContext(Dispatchers.IO) {
+                asrPrefs.saveHotwords(raw)
+                asrPrefs.parseHotwords(raw).size
+            }
+            _uiState.value = _uiState.value.copy(
+                hotwordsCount = count,
+                hotwordsSaveResult = if (count == 0) "已清空，下次识别不再使用热词"
+                else "已保存 $count 个热词，下次转写生效",
+                isHotwordsSaved = true
+            )
+        }
     }
 
     fun selectProvider(provider: AiProviderType) {

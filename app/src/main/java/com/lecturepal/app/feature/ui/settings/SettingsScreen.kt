@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -284,6 +285,77 @@ fun SettingsScreen(
                             uiState.saveResult!!,
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(24.dp))
+            SectionLabel("识别热词")
+            Spacer(Modifier.height(10.dp))
+
+            // 2026-12-19：ASR 换成 modified_beam_search 后支持热词加权。
+            // 课程名 / 专业术语 / 人名这些模型最容易听错的词，填进来能显著提高召回。
+            SurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconBadge(
+                            icon = Icons.Default.RecordVoiceOver,
+                            size = 36.dp,
+                            container = MaterialTheme.colorScheme.secondaryContainer,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            iconSize = 18.dp
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                "课堂术语",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                "课程名、专业术语、老师姓名等容易听错的词",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+
+                    OutlinedTextField(
+                        value = uiState.hotwords,
+                        onValueChange = { viewModel.updateHotwords(it) },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("热词（逗号或换行分隔）") },
+                        placeholder = { Text("解析几何，傅里叶变换，泰勒展开") },
+                        minLines = 3,
+                        shape = RoundedCornerShape(14.dp),
+                        supportingText = {
+                            Text(
+                                "已填 ${uiState.hotwordsCount} 个 · 仅中文术语生效 · 上限 60 个",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    )
+
+                    Spacer(Modifier.height(10.dp))
+
+                    Button(
+                        onClick = { viewModel.saveHotwords() },
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Text("保存热词", style = MaterialTheme.typography.labelMedium)
+                    }
+
+                    if (uiState.hotwordsSaveResult != null) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = uiState.hotwordsSaveResult ?: "",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (uiState.isHotwordsSaved) MaterialTheme.colorScheme.tertiary
+                            else MaterialTheme.colorScheme.error
                         )
                     }
                 }
