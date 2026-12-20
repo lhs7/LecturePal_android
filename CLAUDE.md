@@ -16,7 +16,7 @@ Standard Gradle wrapper on Windows (use `./gradlew` in this bash shell; `gradlew
 
 ```bash
 ./gradlew :app:compileDebugKotlin     # fastest compile check — use this after edits
-./gradlew :app:assembleDebug          # debug APK (~345MB — see APK size below)
+./gradlew :app:assembleDebug          # debug APK (~363MB — see APK size below)
 ./gradlew :app:assembleRelease        # R8 + resource shrinking; needs signing config
 ./gradlew :app:bundleRelease          # AAB — preferred for distribution (per-ABI, ~40MB installed)
 ./gradlew test                        # JVM unit tests
@@ -25,12 +25,15 @@ Standard Gradle wrapper on Windows (use `./gradlew` in this bash shell; `gradlew
 ./gradlew checkSherpaModel            # verifies Sherpa model assets present (runs in preBuild)
 ```
 
-Existing test classes (all JVM, `app/src/test`): `AiAnalysisUseCaseTest`, `LectureManageUseCaseTest`, `LectureSearchUseCaseTest`, `ExportNotesUseCaseTest`, `LocalAiSummaryUseCaseTest`, `AiSearchHitTest`, `LegacySubtitleDirMigrationTest`, `OrphanSessionDirCleanupTest`, `CompositionOutputCleanupTest`, `TranscriptChunkerTest`, `AgentRuntimeTest`, `LectureAgentToolsTest`, `MarkdownParserTest`, `DefaultLectureTitleTest` — 86 tests. The only instrumented test is `LectureDatabaseMigrationTest` (Room `MigrationTestHelper`; 7/7 green on the vivo device 2026-12-18, including the full 4→10 chain). **跑它之前先提醒用户：`connectedAndroidTest` 结束会卸载 app，私有目录的录音 / 原片 / 字幕 / 成片会被清空**（2026-12-18 真机事故，见 #52）。
-**跑它之前先提醒用户：`connectedAndroidTest` 结束会卸载 app，私有目录的录音 / 原片 / 字幕 / 成片会被清空**（2026-12-18 真机事故，见 #52）。
+**Tests:** 17 files / 98 JVM tests in `app/src/test`. The load-bearing ones: `AgentRuntimeTest` (runtime step/budget limits), `AiAnalysisUseCaseTest` (provider wiring), `LectureAgentToolsTest` (tool contracts), `ApiErrorMessageTest` (HTTP code → 中文提示), `LegacySubtitleDirMigrationTest` / `OrphanSessionDirCleanupTest` / `CompositionOutputCleanupTest` (disk cleanup). They run against a stub `android.jar` with `isReturnDefaultValues = true` (`app/build.gradle.kts`), so **`Log`/`Uri` return defaults and `org.json` is a stub that parses nothing** — domain code passes `Map<String, Any?>`, never JSON objects.
+
+The only instrumented test is `LectureDatabaseMigrationTest` (Room `MigrationTestHelper`; 7/7 green on the vivo device 2026-12-18, including the full 4→10 chain). **跑它之前先提醒用户：`connectedAndroidTest` 结束会卸载 app，私有目录的录音 / 原片 / 字幕 / 成片会被清空**（2026-12-18 真机事故，见 #52）。
 
 No custom lint config beyond AGP defaults. There is no `lint` task tuning — `./gradlew :app:lintDebug` works as standard.
 
 **AGP/Gradle are pinned — do not accept Android Studio's AGP upgrade prompt.** AGP 8.7.3 + Gradle 9.9.3 is the verified-working combo. The AS Upgrade Assistant offers 8.13.x, which fails at plugin apply on Gradle ≥9.6 (`InternalProblems` internal API removed). The only future path is a deliberate AGP 8.7.3 → 9.x migration (see `OPTIMIZATION_TODO.md` #13/#14).
+
+**Adding a dependency needs the local proxy running** (`127.0.0.1:7897`); with it off, any new coordinate fails as `Could not resolve` — that is the network, not a typo. `compileDebugKotlin` does not check dependency thresholds; `assembleDebug` does, so a green compile is not proof the dependency landed.
 
 ## Sherpa model dependency (hard prerequisite)
 
@@ -42,14 +45,14 @@ This is the core flow that spans multiple files and is not obvious from any sing
 
 1. **RecordScreen / RecordViewModel** → starts `RecordForegroundService` (foregroundServiceType=`microphone`, holds WakeLock) and `RecordFloatButtonService` (overlay, see next section).
 2. **`LectureSessionManager`** (`data/manager`, `@Singleton`) is the orchestrator. It owns the session state machine, drives `AudioRecordDataSource` (audio: AudioRecord→MediaCodec AAC→MediaMuxer, 16kHz/mono/16-bit, 1280-byte = 40ms slices) and `CameraXDataSource` (periodic PPT capture + `PerspectiveCorrector`/`PptCorrectionProcessor` via OpenCV). Start/stop are idempotent; stop order is fixed: PPT scheduler → video stop → audio stop → verify → DB → WorkManager enqueue.
-3. On stop, a **`LectureProcessingWorker`** (`@HiltWorker`, `worker/`) is enqueued as unique work `lecture_processing_{lectureId}`. Pipeline: validate video → extract audio → ASR (Sherpa-ONNX) → generate subtitles (SRT/VTT) → "AI summary" (**currently a placeholder that just joins the subtitle text** — see Known issues #32) → update DB. Each component has its own success/failure flag; **failures are degraded, not fatal** — e.g. Sherpa unavailable → `transcriptionState=UNAVAILABLE` but recording stays SUCCESS.
+3. On stop, a **`LectureProcessingWorker`** (`@HiltWorker`, `worker/`) is enqueued as unique work `lecture_processing_{lectureId}`. Pipeline: validate video → extract audio → ASR (Sherpa-ONNX) → generate subtitles (SRT/VTT) → AI 分析 (`AiAnalysisUseCase.analyzeLecture()`；未配置 Key 记 `SKIPPED_NOT_CONFIGURED`) → auto-compose → update DB. Each component has its own success/failure flag; **failures are degraded, not fatal** — e.g. Sherpa unavailable → `transcriptionState=UNAVAILABLE` but recording stays SUCCESS.
 4. Results land in Room (`lecture_sessions`, `capture_images`, `audio_slices`, `subtitles`, `ai_results` tables).
 
-**Recovery on cold start:** `LectureApplication.onCreate()` queries for sessions stuck in `PENDING`/`IN_PROGRESS` and re-enqueues their workers (FAILED sessions are deliberately *not* retried, to avoid infinite loops). Any change to the processing-status string values must keep `LectureSessionDao.getInterruptedSessions()` SQL `IN(...)` matching exactly — it does prefix-free exact match, so a status like `"PROCESSING"` (vs `"PROCESSING_IN_PROGRESS"`) silently orphans the session forever. This has bitten before.
+**Recovery on cold start:** `LectureApplication.recoverInterruptedSessions()` re-enqueues sessions stuck in `PENDING`/`IN_PROGRESS`. The DAO query also returns `PROCESSING_FAILED`, and the Kotlin filter drops those on purpose — retrying them would loop forever, so the guard lives in code, not in the SQL. Any change to the processing-status string values must keep `LectureSessionDao.getInterruptedSessions()` `IN(...)` matching exactly — it does prefix-free exact match, so a status like `"PROCESSING"` (vs `"PROCESSING_IN_PROGRESS"`) silently orphans the session forever. This has bitten before.
 
 ## 复习能力（2026-12-17 新增，别退化）
 
-录完能看之后，这四项是「能拿来复习」的最小集合：
+录完能看之后，下面这几项是「能拿来复习」的最小集合：
 
 - **字幕编辑**：`LocalAiSummaryUseCase.updateSubtitleText()` 同时改 Room `subtitles` 行**和**会话目录下的 `.srt`/`.vtt` 文件。字幕有两个事实来源——Room 喂 UI、文件喂播放器——只改一边就会「界面改了、播放器还是旧字幕」。
 - **跨讲座全文搜索**：`LectureSearchUseCase` 合并三路结果（标题 `LIKE`、字幕 `LIKE`、`ai_results` 的摘要/重点/关键词 `LIKE`）。转义统一走 `data/local/SqlLike.kt` 的 `escapeLike()`，**不要在 DAO 调用点自己拼转义**；AI 查询失败降级为空列表，不让整次搜索失败。
@@ -80,7 +83,6 @@ When recording starts and the overlay permission is granted, `RecordViewModel` s
 - **Room migrations are mandatory.** `LectureDatabase` is at `version = 10` with `ALL_MIGRATIONS` covering 1→10. `AppGlobalModule` intentionally does **not** use `fallbackToDestructiveMigration()` (only `...OnDowngrade`). Adding/modifying an entity field requires: (a) a new `MIGRATION_N_N+1` with the matching `ALTER TABLE`, (b) bump `version`, (c) verify the exported schema JSON in `app/schemas/com.lecturepal.app.data.local.LectureDatabase/{N}.json` matches column-for-column — Room's `onOpen` integrity check will throw `IllegalStateException` on mismatch. Migration tests live in `androidTest` (uses `MigrationTestHelper` reading schemas from `androidTest.assets`). **2026-12-15 真机迁移测试固化的三条规则**:实体非空列的 `ALTER TABLE ADD COLUMN` 必须写 `NOT NULL DEFAULT`(可空性比对严格);迁移 SQL 的 `DEFAULT` 字面量必须与实体 `@ColumnInfo(defaultValue)` 一致(Kotlin 构造默认值不进 schema,不算数);迁移里建的索引必须在实体 `indices` 里同步声明,否则新装库缺索引。**删实体同样必须配迁移**(删表改变 identityHash),见 `MIGRATION_9_10`。
 - **WorkManager is manually initialized** in `LectureApplication.onCreate()` (the default `WorkManagerInitializer` ContentProvider is removed in the manifest) because the ContentProvider runs before Hilt injects `HiltWorkerFactory`. Do not re-enable the default initializer.
 - **`foregroundServiceType` on services is required, not optional** under targetSdk 35: `RecordForegroundService`=microphone, `ComposeForegroundService`=mediaPlayback. Removing them causes `SecurityException` on Android 14+.
-- **`debug-android10-crash.md` is stale and wrong.** Its own header says so. It claims permissions/`foregroundServiceType` were removed and that DI was switched to Koin — none of that is true (project uses Hilt, manifest keeps the permissions). Do not make architecture decisions based on it.
 - **Overlay windows use `FLAG_NOT_FOCUSABLE`** (`RecordFloatButtonService`/`ControlPanelService`). Removing it makes the overlay steal focus from the app behind it (breaks keyboards, back key). Drag-vs-click discrimination uses `ViewConfiguration.scaledTouchSlop` — don't replace with a fixed pixel threshold.
 - **新建讲座的默认标题必须带日期时间**（`domain/model/DefaultLectureTitle.kt`，形如 `12月18日 15:00 的讲座`），不要再写死「未命名讲座」——录几场后首页一列同名行无法区分（2026-12-19 用户反馈）。历史占位标题由 `LegacyTitleRename` 在启动期一次性改名：只匹配**正好等于**占位串的行，走 `updateTitle` 定向 UPDATE，幂等。
 - **`AiAnalysisUseCase.executeAnalysis()` 必须回写 `aiState`**：成功写 `SUCCESS`、异常写 `FAILED`。只写 `summaryText` 会让详情页「处理状态」永远停在录制收尾时的 `SKIPPED_NOT_CONFIGURED`，出现「显示未配置、正下方却是完整摘要」的矛盾（2026-12-19 真机发现）。UI 侧另有一层兜底：`summaryText` 非空就按「已完成」展示。
@@ -105,9 +107,9 @@ Gallery export: corrected images → `Pictures/讲忆` (`CorrectedImageGallerySa
 
 **`OpenAiCompatibleProvider` 是 OpenAI 兼容协议的基类（2026-12-19 抽出）：** `OpenAiProvider` 与 `SenseNovaProvider` 都只继承它，各自给出 `type` 与 `defaultEndpoint`。基类会优先用设置页保存的 Base URL（`EncryptedPrefsManager.getBaseUrl`，用户填 `https://xxx/v1` 或完整 endpoint 都行），再拼接 `/chat/completions`。接国内厂商（DeepSeek/通义/智谱/Moonshot/百川）基本都是这套协议，照抄 `SenseNovaProvider` 即可。
 
-**Provider 装配方式（曾踩坑，勿回退）：** 三个 Provider 都是 `@Inject constructor(EncryptedPrefsManager)`，`apiKey` 与 `model` 都是实时从 `EncryptedPrefsManager` 读取的 getter，**没有内存 `configure()` 方法、没有可变 `var`**。这是修复两个旧 Bug 的结果——(1) 此前 `configure(key)` 只设内存变量，杀进程后 `isConfigured` 立即变 false（设置页明明显示已配好却提示"请先配置"）；(2) 设置页保存的 model 从不被 Provider 读取，用户改模型名根本不生效。现在 key/model 只存在 `EncryptedPrefsManager` 一处，保存即生效、冷启动自动恢复，**不要再在 `LectureApplication.onCreate()` 加恢复逻辑**（getter 实时读盘，无需预热）。
+**Provider 装配方式（曾踩坑，勿回退）：** 四个 Provider 都是 `@Inject constructor(EncryptedPrefsManager)`，`apiKey` 与 `model` 都是实时从 `EncryptedPrefsManager` 读取的 getter，**没有内存 `configure()` 方法、没有可变 `var`**。这是修复两个旧 Bug 的结果——(1) 此前 `configure(key)` 只设内存变量，杀进程后 `isConfigured` 立即变 false（设置页明明显示已配好却提示"请先配置"）；(2) 设置页保存的 model 从不被 Provider 读取，用户改模型名根本不生效。现在 key/model 只存在 `EncryptedPrefsManager` 一处，保存即生效、冷启动自动恢复，**不要再在 `LectureApplication.onCreate()` 加恢复逻辑**（getter 实时读盘，无需预热）。
 
-`AiProviderType` 枚举有 10 个值，`OPEN_AI`/`CLAUDE`/`GEMINI`/`SENSENOVA`（商汤日日新）标了 `isImplemented=true`。其余 6 个（DeepSeek/Qwen/智谱/Moonshot/百川）只保留枚举，**未实现**——`AiAnalysisUseCase.providerFor()` 对它们返回 `null`，UI 下拉用 `AiProviderType.implemented` 只列已实现的四家。此前它们会被误映射到 `openAiProvider`（用户选"DeepSeek"实际存的是 OpenAI 的 key、发的是 OpenAI 的地址），现已杜绝。新增一家需同时：继承 `OpenAiCompatibleProvider`（非 OpenAI 协议就实现 `AiProvider` 子类）+ 在 `providerFor()` / `getActiveProvider()` / `getActiveProviderType()` / `isAnyProviderConfigured()` 四处加分支 + 把枚举的 `isImplemented` 改 true。漏掉 `isAnyProviderConfigured()` 会让「已配置商汤」被当成「没配 AI」，单测 `AiAnalysisUseCaseTest` 锁着这条。
+`AiProviderType` 枚举有 9 个值，`OPEN_AI`/`CLAUDE`/`GEMINI`/`SENSENOVA`（商汤日日新）标了 `isImplemented=true`。其余 5 个（DeepSeek/Qwen/智谱/Moonshot/百川）只保留枚举，**未实现**——`AiAnalysisUseCase.providerFor()` 对它们返回 `null`，UI 下拉用 `AiProviderType.implemented` 只列已实现的四家。此前它们会被误映射到 `openAiProvider`（用户选"DeepSeek"实际存的是 OpenAI 的 key、发的是 OpenAI 的地址），现已杜绝。新增一家需同时：继承 `OpenAiCompatibleProvider`（非 OpenAI 协议就实现 `AiProvider` 子类）+ 在 `providerFor()` / `getActiveProvider()` / `getActiveProviderType()` / `isAnyProviderConfigured()` 四处加分支 + 把枚举的 `isImplemented` 改 true。漏掉 `isAnyProviderConfigured()` 会让「已配置商汤」被当成「没配 AI」，单测 `AiAnalysisUseCaseTest` 锁着这条。
 
 ## Agent 问答（2026-12-19 新增，P0 单讲座问答）
 
@@ -145,7 +147,7 @@ Gallery export: corrected images → `Pictures/讲忆` (`CorrectedImageGallerySa
 `LecturePalTheme` 使用一套刻意设计的「学院笔记本」色板，**不是** Material 默认紫 `#6200EE` + 青 `#03DAC6` 模板色：暖纸底 `#FAF7F2`、墨蓝主色 `#2E5C8A`、陶土副色 `#B8704F`、鼠尾草绿点缀 `#5C7A52`。深色模式是**手工调校、不是简单反相**（主色提亮、容器色加深，保持暖调不偏冷）。
 
 - **`dynamicColor = false` 是默认**：Material You 动态取色会被壁纸色覆盖、破坏这套品牌色，不要默认打开（`LecturePalTheme` 保留参数供将来做「跟随壁纸」开关）。
-- **不引入字体资产**：主题只用系统字体族，靠字重/行高/字距微调营造排版感。这是有意取舍（APK 已 ~345MB），不是疏漏。
+- **不引入字体资产**：主题只用系统字体族，靠字重/行高/字距微调营造排版感。这是有意取舍（APK 已 363MB），不是疏漏。
 - 界面改动应沿用 `MaterialTheme.colorScheme.{primary,secondary,tertiary,...}` 语义色，**不要硬编码新的 hex**；卡片「装订脊」色条、状态胶囊、呼吸红点等细节风格见 `HomeScreen`/`RecordScreen` 注释。
 - **LLM 回答一律走 `components/MarkdownText.kt`**（2026-12-19）：模型输出的是 Markdown，
   直接 `Text()` 会把 `**标题**` 原样显示成星号（真机截图踩过）。它只实现
@@ -167,21 +169,19 @@ Gallery export: corrected images → `Pictures/讲忆` (`CorrectedImageGallerySa
   （`selectedIds` 非空即选择模式，`BackHandler` 先退选择）、以及原来的三点菜单。
   多选删除逐条走 `LectureManageUseCase.deleteSession`，**不要**另写批量 SQL——
   删课还要清目录、矫正图、字幕和 `ai_results`，复制一份只会多一个「删了课存储不降」。
-- 若有人想改回 Material 默认紫、加字体资产或默认打开动态取色，先读下面「APK 大小」已知问题再动手。
+- 若有人想改回 Material 默认紫、加字体资产或默认打开动态取色，先读下面「Known issues / contracts」里的 APK size 再动手。
 
-## Known issues / not yet actioned
+## Known issues / contracts
 
-- **`OPTIMIZATION_TODO.md` is the live optimization roadmap** — 45 items. #1–#27 done; **#28–#41 / #45 fixed on 2026-12-16** (compile + 21 unit tests green — the ones touching recording/composition/gallery are marked 待真机 there and still need a device pass); **#42–#44 closed on 2026-12-17**:
-  - **#42** dead code removed: `MediaStoreManager`, `CodecCompatUtil`, `AudioTrimmer`/`AudioTrimUseCase`, `AppConfigEntity`/`AppConfigDao`, `MediaInput.VideoClip`, unused `FileUtils` helpers, `LectureFullData`, and ~30 zero-caller repository/DAO methods. Room v10 + `MIGRATION_9_10` drops `app_config`. `CrashHandler` stays and is installed in `LectureApplication.onCreate()`.
-  - **#43** ABI filter measured and enabled: `defaultConfig.ndk.abiFilters = arm64-v8a / armeabi-v7a` → debug APK 553MB → 362MB (−34%, x86/x86_64 `.so` gone). If you ever run `connectedAndroidTest` on an x86_64 emulator, add `"x86_64"` back temporarily.
-  - **#44** docs: README / CLAUDE.md / OPTIMIZATION_TODO refreshed; `.gitignore` ignores `/.idea/.name`; **`AGENTS.md` is now a thin pointer to CLAUDE.md** — keep it that way, duplicating the doc is what made it stale.
-- **Behaviour contracts added 2026-12-16 — don't regress these:**
-  - The worker's AI step calls `AiAnalysisUseCase.analyzeLecture()`; **not configured ⇒ `SKIPPED_NOT_CONFIGURED`, never "success"**. `LocalAiSummaryUseCase.generateSummary` (the subtitle-join masquerading as a summary) is deleted on purpose.
+- **`OPTIMIZATION_TODO.md` is the live roadmap** (59 items, ✅/🔧/⬜ per entry, with 待真机 notes and history). Read it before proposing work; don't restate its entries here.
+- **Behaviour contracts — don't regress these:**
+  - The worker's AI step calls `AiAnalysisUseCase.analyzeLecture()`; **not configured ⇒ `SKIPPED_NOT_CONFIGURED`, never "success"**. The subtitle-join `LocalAiSummaryUseCase.generateSummary` was deleted on purpose — nothing may masquerade as an AI summary.
   - Renaming a lecture goes through `LectureSessionDao.updateTitle` (targeted UPDATE). Never `getSessionById → copy(title) → saveSession` — that overwrites concurrent `videoPath`/progress writes.
   - `LectureRepoImpl.deleteSession()` deletes files too (it delegates to `deleteSessionWithFiles`, which also clears `ai_results` — that table has no FK).
   - `RecordViewModel` observes `LectureSessionManager.sessionState`, so a stop initiated by the floating panel (which bypasses the ViewModel) still finalises the UI and schedules the Worker.
   - Pass 1 of composition writes `slideshow_<ts>.mp4`; only the camera recording may use the `video_` prefix (`findRawVideoPath` picks the largest `video_*`). **旧成片清理必须同时认这两个前缀**（`ScopedStorageDataSource.isStaleCompositionOutput`）：没有字幕时 Pass 2 不跑，`finalPath` 就是 Pass 1 的 `slideshow_*.mp4`，只删 `final_` 会让「无字幕讲座每重合一次多留一份 5~50MB 文件」——2026-12-18 真机实测同一目录堆了三份才发现。
-- **APK size:** debug APK ~345MB — 2 ABIs of `.so` (arm64-v8a 59.6MB + armeabi-v7a 40.7MB, OpenCV + Sherpa-ONNX + CameraX image_processing) plus ~190MB of Sherpa assets. `android.ndk.abiFilters` **does** work on AGP 8.7 (measured 2026-12-17; the old "AGP removed it" comment was wrong). Release should still ship as an **AAB** (`bundleRelease`) so bundletool delivers the per-device ABI (~40MB installed).
+  - **Provider 报错统一走 `data/ai/ApiErrors.kt`**（2026-12-19）：`apiErrorMessage(provider, code, body)` 把 HTTP 码翻成中文可执行提示并附截断的服务端 message。新增 Provider 必须调用它，别再抛裸 `HTTP 401`。
+- **APK size:** debug APK 363MB (347 MiB) — 2 ABIs of `.so` (arm64-v8a 59.6MB + armeabi-v7a 40.7MB, OpenCV + Sherpa-ONNX + CameraX image_processing) plus ~190MB of Sherpa assets. `android.ndk.abiFilters` **does** work on AGP 8.7 (measured 2026-12-17; the old "AGP removed it" comment was wrong). Release should still ship as an **AAB** (`bundleRelease`) so bundletool delivers the per-device ABI (~40MB installed).
 
 ## Verifying on the real device (vivo V2057A, Android 10 / API 29)
 
@@ -189,7 +189,8 @@ Gallery export: corrected images → `Pictures/讲忆` (`CorrectedImageGallerySa
 - **Verify against the DB and the artifacts instead.** Pull `databases/lecture_pal_db` **and** `-wal` (row data lives in the WAL — a lone `.db` is a 4KB shell) and query it with Python `sqlite3`; inspect `files/lecture/{id}/`; use `ffprobe` on the composed video and extract frames to measure black bars.
 - **`adb exec-out run-as com.lecturepal.app cat` needs paths relative to the app data dir** (`files/lecture/...`, `databases/...`). Absolute `/data/user/0/com.lecturepal.app/...` paths return a 142-byte error. Always use `exec-out`, never `shell cat` — the latter corrupts binaries via CRLF translation.
 - **Run `adb shell am force-stop com.lecturepal.app` before a regression recording.** A killed process leaves `recordingState=RECORDING_IN_PROGRESS` in the DB (cold start does not self-heal it) and can leave the floating overlay on screen.
-- **The vivo USB install dialog times out almost immediately** — a ~345MB debug APK can still be rejected (`INSTALL_FAILED_ABORTED`) unless "USB 安装" is enabled in developer options or someone taps it on screen. `connectedAndroidTest` uninstalls both APKs when it finishes.
+- **Never uninstall the app to "clean up".** Uninstalling wipes `databases/` and `files/lecture/` — the user's recordings, subtitles and composed videos are gone (only album copies survive; this cost a full restore on 2026-12-18). Update with `adb install -r`; the vivo interceptor page needs 已了解风险检测结果 → 继续安装.
+- **The vivo USB install dialog times out almost immediately** — a ~363MB debug APK can still be rejected (`INSTALL_FAILED_ABORTED`) unless "USB 安装" is enabled in developer options or someone taps it on screen. `connectedAndroidTest` uninstalls both APKs when it finishes.
 - `.idea/.name` is untracked and **must never be committed**.
 
 ## Code conventions

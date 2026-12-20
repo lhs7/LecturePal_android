@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lecturepal.app.core.Result
 import com.lecturepal.app.data.local.Media3ComposeDataSource
+import androidx.media3.common.util.UnstableApi
 import com.lecturepal.app.data.local.ScopedStorageDataSource
 import com.lecturepal.app.data.service.ComposeForegroundService
 import com.lecturepal.app.domain.model.AudioSlice
@@ -367,6 +368,9 @@ class PlaybackViewModel @Inject constructor(
      * 轮询最长 15 分钟，用户一进页面就看不到内容。这里只启动服务 + 安静轮询，
      * 完成后再刷新数据。
      */
+    // ComposeForegroundService 标了 media3 的 @UnstableApi（内部用 Transformer），
+    // 引用它的类/常量要显式 opt-in，否则 lint 的 UnsafeOptInUsageError 报红。
+    @androidx.annotation.OptIn(UnstableApi::class)
     private fun autoComposeIfNeeded(session: LectureSession) {
         if (session.isComposedVideo || session.imageCount <= 0) return
         if (session.processingStatus !in composableStates) return

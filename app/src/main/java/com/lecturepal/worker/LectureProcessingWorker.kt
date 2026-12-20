@@ -12,6 +12,7 @@ import android.net.Uri
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import androidx.hilt.work.HiltWorker
+import androidx.media3.common.util.UnstableApi
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
@@ -28,8 +29,8 @@ import com.lecturepal.app.domain.usecase.AiAnalysisUseCase
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import java.io.File
-import java.io.FileInputStream
 import java.nio.ByteBuffer
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -77,7 +78,6 @@ class LectureProcessingWorker @AssistedInject constructor(
         const val PROGRESS_EXTRACT_AUDIO = 10
         const val PROGRESS_ASR = 40
         const val PROGRESS_SUBTITLE = 60
-        const val PROGRESS_SUMMARY = 80
         const val PROGRESS_DONE = 100
     }
 
@@ -91,7 +91,7 @@ class LectureProcessingWorker @AssistedInject constructor(
         LogTrack.lectureI(lectureId, "PROCESSING_RUNNING", "workerId=${id}")
 
         // 记录视频源路径标签
-        if (videoUriStr != null && videoUriStr.isNotEmpty()) {
+        if (!videoUriStr.isNullOrEmpty()) {
             LogTrack.lectureI(lectureId, "VIDEO_SOURCE_WORKER", "path=$videoUriStr")
         }
         setProgress(workDataOf("progress" to 0, "stage" to "WORKER_START"))
@@ -117,7 +117,7 @@ class LectureProcessingWorker @AssistedInject constructor(
 
         try {
             // Step 0: 解析并验证视频源
-            val videoValidation = if (videoUriStr != null && videoUriStr.isNotEmpty()) {
+            val videoValidation = if (!videoUriStr.isNullOrEmpty()) {
                 validateVideoSource(videoUriStr, lectureId)
             } else {
                 VideoValidationResult.Missing
@@ -175,7 +175,14 @@ class LectureProcessingWorker @AssistedInject constructor(
                     processingStageDetail = "无音频源可用"
                 )
                 setProgress(workDataOf("progress" to PROGRESS_DONE, "stage" to "NO_AUDIO"))
-                return partialSuccess(lectureId, videoSuccess, false, false, false, 0)
+                return partialSuccess(
+                    lectureId,
+                    videoSuccess,
+                    audioSuccess = false,
+                    subtitleSuccess = false,
+                    aiSuccess = false,
+                    subtitleCount = 0
+                )
             }
 
             setProgress(workDataOf("progress" to PROGRESS_EXTRACT_AUDIO, "stage" to "AUDIO_EXTRACTED"))
@@ -251,7 +258,7 @@ class LectureProcessingWorker @AssistedInject constructor(
             }
 
             // 记录最终视频输出路径
-            if (videoUriStr != null && videoUriStr.isNotEmpty()) {
+            if (!videoUriStr.isNullOrEmpty()) {
                 LogTrack.lectureI(lectureId, "VIDEO_OUTPUT_FINAL", "path=$videoUriStr")
             }
 
@@ -319,7 +326,8 @@ class LectureProcessingWorker @AssistedInject constructor(
             // Sherpa 模型缺失/损坏 → 预期内的降级，不算处理失败。
             // 🔴 此前只靠字符串匹配判断，而 VoskSubtitleDataSource 模型缺失时
             // 静默返回空列表，导致这个分支实际不可达、降级策略形同虚设。
-            LogTrack.lectureW(lectureId, "ASR_MODEL_UNAVAILABLE", "Sherpa 模型不可用，跳过转写")
+            LogTrack.lectureW(lectureId, "ASR_MODEL_UNAVAILABLE",
+                "Sherpa 模型不可用，跳过转写: ${e.message}")
             updateSessionState(lectureId,
                 transcriptionState = LectureSession.ProcessingSubState.UNAVAILABLE,
                 processingStage = "ASR_UNAVAILABLE",
@@ -446,13 +454,17 @@ class LectureProcessingWorker @AssistedInject constructor(
 
     /**
      * SRT 时间格式: HH:MM:SS,mmm
+     *
+     * 🔴 必须显式 `Locale.US`：字幕文件是**数据格式**，播放器只认 ASCII 数字。
+     * 用默认 locale 时，阿拉伯语 / 波斯语等区域会输出本地数字（`٠٠:٠١`），
+     * 字幕整份解析失败，而中文环境下永远看不出来。
      */
     private fun formatSrtTime(ms: Long): String {
         val hours = (ms / 3600000).toInt()
         val minutes = ((ms % 3600000) / 60000).toInt()
         val seconds = ((ms % 60000) / 1000).toInt()
         val millis = (ms % 1000).toInt()
-        return String.format("%02d:%02d:%02d,%03d", hours, minutes, seconds, millis)
+        return String.format(Locale.US, "%02d:%02d:%02d,%03d", hours, minutes, seconds, millis)
     }
 
     /**
@@ -463,7 +475,7 @@ class LectureProcessingWorker @AssistedInject constructor(
         val minutes = ((ms % 3600000) / 60000).toInt()
         val seconds = ((ms % 60000) / 1000).toInt()
         val millis = (ms % 1000).toInt()
-        return String.format("%02d:%02d:%02d.%03d", hours, minutes, seconds, millis)
+        return String.format(Locale.US, "%02d:%02d:%02d.%03d", hours, minutes, seconds, millis)
     }
 
     /**
@@ -634,19 +646,13 @@ class LectureProcessingWorker @AssistedInject constructor(
      */
     private fun resolveLocalFileOrContentUri(input: String): MediaSource {
         if (input.isEmpty()) throw java.io.IOException("Empty media source")
-        return try {
-            val uri = Uri.parse(input)
-            when (uri.scheme) {
-                "content" -> MediaSource.ContentUri(uri)
-                "file" -> MediaSource.FilePath(uri.path ?: input)
-                else -> {
-                    // 没有 scheme 或未知 scheme → 当作文件路径
-                    MediaSource.FilePath(input)
-                }
-            }
-        } catch (e: Exception) {
-            // Uri.parse 失败 → 当作文件路径
-            MediaSource.FilePath(input)
+        // `Uri.parse` 不会抛异常（非法输入也只会得到一个没有 scheme 的 opaque Uri），
+        // 所以这里不需要 try/catch；未知 scheme 一律按文件路径处理。
+        val uri = Uri.parse(input)
+        return when (uri.scheme) {
+            "content" -> MediaSource.ContentUri(uri)
+            "file" -> MediaSource.FilePath(uri.path ?: input)
+            else -> MediaSource.FilePath(input)
         }
     }
 
@@ -821,7 +827,11 @@ class LectureProcessingWorker @AssistedInject constructor(
      * `startForegroundService` 可能抛 `ForegroundServiceStartNotAllowedException`。
      * 所以这里只做**尽力而为**：失败只记日志，播放页打开时还有一次机会
      * （`PlaybackViewModel.loadSession()` 里会补一次，那时应用在前台）。
+     *
+     * `ComposeForegroundService` 标了 media3 的 `@UnstableApi`（它内部用 Transformer），
+     * 引用它的类/常量需要显式 opt-in，否则 lint 的 `UnsafeOptInUsageError` 会报红。
      */
+    @androidx.annotation.OptIn(UnstableApi::class)
     private fun startAutoCompose(lectureId: String) {
         try {
             val intent = Intent(applicationContext, ComposeForegroundService::class.java).apply {
@@ -842,7 +852,7 @@ class LectureProcessingWorker @AssistedInject constructor(
         subtitleCount: Int
     ): Result {
         val overallSuccess = videoSuccess || audioSuccess
-        android.util.Log.d(TAG, "WORKER_PARTIAL_SUCCESS: video=$videoSuccess audio=$audioSuccess subtitle=$subtitleSuccess ai=$aiSuccess count=$subtitleCount")
+        android.util.Log.d(TAG, "WORKER_PARTIAL_SUCCESS lectureId=$lectureId: video=$videoSuccess audio=$audioSuccess subtitle=$subtitleSuccess ai=$aiSuccess count=$subtitleCount")
         return Result.success(workDataOf(
             KEY_RESULT to if (overallSuccess) "partial_success" else "no_usable_output",
             KEY_VIDEO_SUCCESS to videoSuccess,

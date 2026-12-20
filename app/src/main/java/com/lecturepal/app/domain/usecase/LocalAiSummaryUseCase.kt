@@ -9,6 +9,7 @@ import com.lecturepal.app.domain.repository.ISubtitleRepo
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.Locale
 import java.util.UUID
 
 /**
@@ -182,7 +183,9 @@ class LocalAiSummaryUseCase @Inject constructor(
         val seconds = ((milliseconds % 60000) / 1000).toInt()
         val ms = (milliseconds % 1000).toInt()
 
-        return String.format("%02d:%02d:%02d,%03d", hours, minutes, seconds, ms)
+        // 字幕文件是数据格式，必须 ASCII 数字：默认 locale 在阿拉伯语等区域
+        // 会输出本地数字，播放器解析失败（见 LectureProcessingWorker.formatSrtTime 同名注释）
+        return String.format(Locale.US, "%02d:%02d:%02d,%03d", hours, minutes, seconds, ms)
     }
 
     /** VTT 时间格式：`HH:MM:SS.mmm`（与 SRT 只差逗号/句点）。 */
