@@ -1,9 +1,13 @@
 package com.lecturepal.app.feature.ui.settings
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -33,7 +37,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -101,19 +104,15 @@ fun SettingsScreen(
             // 当前配置状态
             StatusHero(configuredProvider = uiState.configuredProvider)
 
-            Spacer(Modifier.height(24.dp))
-            SectionLabel("选择 LLM 厂商")
-            Spacer(Modifier.height(10.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                uiState.providers.forEach { provider ->
-                    ProviderOption(
-                        provider = provider,
-                        selected = uiState.selectedProvider == provider,
-                        configured = uiState.configuredProvider == provider,
-                        onSelect = { viewModel.selectProvider(provider) }
-                    )
-                }
-            }
+            Spacer(Modifier.height(20.dp))
+            SectionLabel("LLM 厂商")
+            Spacer(Modifier.height(8.dp))
+            ProviderSelector(
+                providers = uiState.providers,
+                selectedProvider = uiState.selectedProvider,
+                configuredProvider = uiState.configuredProvider,
+                onSelect = { viewModel.selectProvider(it) }
+            )
 
             Spacer(Modifier.height(24.dp))
             SectionLabel("凭据")
@@ -255,6 +254,62 @@ fun SettingsScreen(
                             } else {
                                 Text("保存配置", style = MaterialTheme.typography.labelMedium)
                             }
+                        }
+                    }
+
+                    // 测试连接（2026-12-20）：保存完当场验证 Key/地址/模型是否可用。
+                    // 用户此前踩过「Key 多了个空格 → 401」，界面只回一句 HTTP 错误，
+                    // 所以这里把「测什么、花多少」写在按钮旁边。
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "测试连接",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                "用已保存的配置发一句问候，约消耗几十个 token",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(
+                            onClick = { viewModel.testConnection() },
+                            enabled = !uiState.isTesting && uiState.configuredProvider != null
+                        ) {
+                            if (uiState.isTesting) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Text("测试", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+
+                    if (uiState.testResult != null) {
+                        val testOk = uiState.testResult!!.startsWith("连接成功")
+                        Spacer(Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                if (testOk) Icons.Default.Check else Icons.Default.Info,
+                                contentDescription = null,
+                                tint = if (testOk) MaterialTheme.colorScheme.tertiary
+                                else MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                uiState.testResult!!,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (testOk) MaterialTheme.colorScheme.tertiary
+                                else MaterialTheme.colorScheme.error
+                            )
                         }
                     }
                 }
@@ -415,101 +470,118 @@ fun SettingsScreen(
     }
 }
 
-/** 当前配置状态：一张有色彩的卡，配状态胶囊。 */
+/**
+ * AI 服务状态：一行式状态条（2026-12-20 重做）。
+ *
+ * 🔴 原先是一整块主色填充的大卡 + 44dp 图标，用户评价「界面很丑」。
+ * 状态信息只需要「一行 + 一个圆点」：整块染色把真正要操作的厂商选择压成了配角。
+ * 按 CLAUDE.md「状态卡用 6dp 圆点表达状态，不整串染色」的约定收成一行。
+ */
 @Composable
 private fun StatusHero(configuredProvider: AiProviderType?) {
     val configured = configuredProvider != null
-    SurfaceCard(
-        modifier = Modifier.fillMaxWidth(),
-        containerColor = if (configured) MaterialTheme.colorScheme.primaryContainer
-        else MaterialTheme.colorScheme.surfaceContainerLow,
-        borderColor = if (configured) MaterialTheme.colorScheme.primaryContainer
-        else MaterialTheme.colorScheme.outlineVariant
-    ) {
+    SurfaceCard(modifier = Modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconBadge(
-                icon = if (configured) Icons.Default.Cloud else Icons.Default.Key,
-                size = 44.dp,
-                container = if (configured) MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)
-                else MaterialTheme.colorScheme.surfaceContainerHigh,
-                tint = if (configured) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-                iconSize = 22.dp
-            )
-            Spacer(Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (configured) "AI 服务已就绪" else "尚未配置 AI 服务",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (configured) MaterialTheme.colorScheme.onPrimaryContainer
-                    else MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = if (configured) "当前使用 ${configuredProvider!!.displayName}"
-                    else "配置后可生成摘要、重点与问答",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (configured) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                    else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
-
-/** 厂商选项卡：图标 + 名称 + 模型说明 + 单选圆点。 */
-@Composable
-private fun ProviderOption(
-    provider: AiProviderType,
-    selected: Boolean,
-    configured: Boolean,
-    onSelect: () -> Unit
-) {
-    SurfaceCard(
-        modifier = Modifier.fillMaxWidth(),
-        onClick = onSelect,
-        containerColor = if (selected) MaterialTheme.colorScheme.surfaceContainerLow
-        else MaterialTheme.colorScheme.surface,
-        borderColor = if (selected) MaterialTheme.colorScheme.primary
-        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconBadge(
-                icon = providerIcon(provider),
-                size = 40.dp,
-                container = if (selected) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surfaceContainerHigh,
-                tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-                iconSize = 20.dp
+            Box(
+                Modifier
+                    .size(8.dp)
+                    .background(
+                        if (configured) MaterialTheme.colorScheme.tertiary
+                        else MaterialTheme.colorScheme.outlineVariant,
+                        CircleShape
+                    )
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        provider.displayName,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    if (configured) {
-                        Spacer(Modifier.width(8.dp))
-                        StatusChip(text = "已配置", tone = ChipTone.Success, showDot = false)
-                    }
-                }
                 Text(
-                    provider.description,
+                    text = if (configured) "AI 服务已就绪" else "尚未配置 AI 服务",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = if (configured) "当前使用 ${configuredProvider!!.displayName}"
+                    else "配置后可生成摘要、重点与问答",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            RadioButton(selected = selected, onClick = onSelect)
+            StatusChip(
+                text = if (configured) "已配置" else "未配置",
+                tone = if (configured) ChipTone.Success else ChipTone.Neutral,
+                showDot = false
+            )
         }
     }
+}
+
+/**
+ * 厂商选择：一排胶囊（图标 + 名称），选中填主色容器，已配置的加一个小圆点。
+ *
+ * 🔴 原先四张整宽卡片竖着排，一屏放不下，且「已配置」胶囊 + 单选圆点的视觉权重
+ * 比厂商标名还高。改成胶囊后四家一行可容纳，选中厂商的说明放在下方一行。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProviderSelector(
+    providers: List<AiProviderType>,
+    selectedProvider: AiProviderType,
+    configuredProvider: AiProviderType?,
+    onSelect: (AiProviderType) -> Unit
+) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        providers.forEach { provider ->
+            val selected = provider == selectedProvider
+            Surface(
+                shape = CircleShape,
+                color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surfaceContainerLow,
+                contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+                border = BorderStroke(
+                    1.dp,
+                    if (selected) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                ),
+                modifier = Modifier
+                    .height(40.dp)
+                    .clickable { onSelect(provider) }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        providerIcon(provider),
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(provider.displayName, style = MaterialTheme.typography.labelMedium)
+                    if (configuredProvider == provider) {
+                        Spacer(Modifier.width(6.dp))
+                        Box(
+                            Modifier
+                                .size(6.dp)
+                                .background(MaterialTheme.colorScheme.tertiary, CircleShape)
+                        )
+                    }
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    Text(
+        text = selectedProvider.description,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
 }
 
 private fun providerIcon(provider: AiProviderType) = when (provider) {

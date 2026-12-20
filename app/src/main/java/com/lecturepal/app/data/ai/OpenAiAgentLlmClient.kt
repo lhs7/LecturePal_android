@@ -110,7 +110,7 @@ class OpenAiAgentLlmClient @Inject constructor(
             if (code != 200) {
                 val error = connection.errorStream?.bufferedReader()?.readText().orEmpty()
                 android.util.Log.e(TAG, "AGENT_API_ERROR code=$code body=${error.take(300)}")
-                throw IllegalStateException("接口返回 $code：${error.take(120).ifBlank { "无错误详情" }}")
+                throw IllegalStateException(apiErrorMessage(type.displayName, code, error))
             }
 
             val response = connection.inputStream.bufferedReader().readText()

@@ -442,7 +442,7 @@ private fun ProviderReAnalyzeBar(
                     onClearTestResult()
                     onTestConnection(selectedProvider)
                 }) {
-                    Text("测试", style = MaterialTheme.typography.labelMedium)
+                    Text("测试连接", style = MaterialTheme.typography.labelMedium)
                 }
                 Button(
                     onClick = {
@@ -454,6 +454,16 @@ private fun ProviderReAnalyzeBar(
                 ) {
                     Text("重新分析", style = MaterialTheme.typography.labelMedium)
                 }
+            }
+
+            // 说明「测试连接」测的是什么、花多少（2026-12-20 用户问「为什么有个测试按钮」）
+            if (testResult == null) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "「测试连接」用已保存的配置发一句问候，验证 Key、地址与模型名，约消耗几十个 token",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             if (testResult != null) {

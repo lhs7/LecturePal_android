@@ -30,6 +30,10 @@ data class SettingsUiState(
     val isSaving: Boolean = false,
     val saveResult: String? = null,
     val isSaveSuccess: Boolean = false,
+    // 测试连接（2026-12-20）：用已保存的配置发一句极短的请求，
+    // 把 401 / 404 这类错误当场翻成可操作的说明，省得用户去翻日志。
+    val isTesting: Boolean = false,
+    val testResult: String? = null,
     // 识别热词（2026-12-19）：原始输入 + 解析后的条数，条数实时回显让用户知道有没有生效
     val hotwords: String = "",
     val hotwordsCount: Int = 0,
@@ -83,7 +87,7 @@ class SettingsViewModel @Inject constructor(
 
     fun saveHotwords() {
         val raw = _uiState.value.hotwords
-        // 落盘是文件 IO（写 files/asr/hotwords.txt），别在 Main 线程上做
+        // SharedPreferences 落盘也是磁盘 IO，别在 Main 线程上做
         viewModelScope.launch {
             val count = withContext(Dispatchers.IO) {
                 asrPrefs.saveHotwords(raw)
@@ -108,20 +112,44 @@ class SettingsViewModel @Inject constructor(
             model = savedModel ?: provider.defaultModel,
             baseUrl = savedBaseUrl ?: provider.defaultBaseUrl,
             maskedApiKey = maskedKey,
-            saveResult = null
+            saveResult = null,
+            testResult = null
         )
     }
 
+    /**
+     * 测试连接：用**已保存**的配置发一句极短的请求（约几十个 token）。
+     *
+     * 它存在的意义是「保存完当场知道能不能用」：401 可能是 Key 填错、Key 与平台不匹配、
+     * 或首尾多了空格，真实调用的错误提示由 `ApiErrors` 翻译，这里只负责触发与展示。
+     * 未保存就点测试时，测的是上一次保存的配置——按钮旁有提示文案说明这一点。
+     */
+    fun testConnection() {
+        if (_uiState.value.isTesting) return
+        _uiState.value = _uiState.value.copy(isTesting = true, testResult = null)
+        viewModelScope.launch {
+            val result = aiAnalysisUseCase.testConnection(_uiState.value.selectedProvider)
+            _uiState.value = _uiState.value.copy(
+                isTesting = false,
+                testResult = if (result.isSuccess) {
+                    "连接成功，可以生成摘要与问答"
+                } else {
+                    result.message
+                }
+            )
+        }
+    }
+
     fun updateApiKey(key: String) {
-        _uiState.value = _uiState.value.copy(apiKey = key, saveResult = null)
+        _uiState.value = _uiState.value.copy(apiKey = key, saveResult = null, testResult = null)
     }
 
     fun updateModel(model: String) {
-        _uiState.value = _uiState.value.copy(model = model, saveResult = null)
+        _uiState.value = _uiState.value.copy(model = model, saveResult = null, testResult = null)
     }
 
     fun updateBaseUrl(baseUrl: String) {
-        _uiState.value = _uiState.value.copy(baseUrl = baseUrl, saveResult = null)
+        _uiState.value = _uiState.value.copy(baseUrl = baseUrl, saveResult = null, testResult = null)
     }
 
     fun saveConfig() {

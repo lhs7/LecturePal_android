@@ -81,7 +81,7 @@ class GeminiAiProvider @Inject constructor(
     }
 
     private suspend fun callApi(prompt: String): String = withContext(Dispatchers.IO) {
-        if (!isConfigured) throw IllegalStateException("Gemini API key not configured")
+        if (!isConfigured) throw IllegalStateException("未配置 Gemini 的 API Key，请到「设置 → AI 服务」填写")
 
         val requestBody = JSONObject().apply {
             put("contents", JSONArray().apply {
@@ -112,7 +112,7 @@ class GeminiAiProvider @Inject constructor(
             if (responseCode != 200) {
                 val error = connection.errorStream?.bufferedReader()?.readText() ?: "Unknown error"
                 android.util.Log.e(TAG, "Gemini API error $responseCode: $error")
-                throw IllegalStateException("Gemini API error: $responseCode")
+                throw IllegalStateException(apiErrorMessage("Gemini", responseCode, error))
             }
 
             val response = connection.inputStream.bufferedReader().readText()

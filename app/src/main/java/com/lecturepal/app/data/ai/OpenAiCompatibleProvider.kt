@@ -142,7 +142,7 @@ abstract class OpenAiCompatibleProvider(
     }
 
     protected suspend fun callApi(prompt: String): String = withContext(Dispatchers.IO) {
-        if (!isConfigured) throw IllegalStateException("${type.displayName} API key not configured")
+        if (!isConfigured) throw IllegalStateException("未配置 ${type.displayName} 的 API Key，请到「设置 → AI 服务」填写")
 
         val requestBody = JSONObject().apply {
             put("model", model)
@@ -174,7 +174,7 @@ abstract class OpenAiCompatibleProvider(
             if (responseCode != 200) {
                 val error = connection.errorStream?.bufferedReader()?.readText() ?: "Unknown error"
                 android.util.Log.e(TAG, "API error $responseCode: $error")
-                throw IllegalStateException("API error: $responseCode")
+                throw IllegalStateException(apiErrorMessage(type.displayName, responseCode, error))
             }
 
             val response = connection.inputStream.bufferedReader().readText()

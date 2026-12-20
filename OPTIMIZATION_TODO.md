@@ -753,3 +753,36 @@
   `file.delete()`。但 FALLBACK 分支（未检测到四边形）会把
   `correctedImagePath` 直接写成**原图路径**，此时删的就是用户的原图。
 - 修复：只有 `correctedPath != imagePath` 时才删。
+
+### 59. Agent 能力演进路线（2026-12-20 调研结论，⬜ 待用户拍板）
+
+**调研来源：** Anthropic《Building Effective Agents》
+<https://www.anthropic.com/engineering/building-effective-agents>；LangGraph 最小 agent
+（模型节点 → 工具节点 → 回到模型）与之同形。
+
+**判定标准（业内通行）：**
+- **workflow**：LLM 与工具由**代码预设的路径**编排（prompt chaining / routing / 并行等）；
+- **agent**：LLM **自己动态决定**流程与工具调用，循环「思考 → 调工具 → 读结果 → 决定下一步」，
+  直到自认为完成或触达上限。
+- 一句话：**下一步是谁定的**——代码定是 workflow，模型定是 agent。
+
+**现状（#56 落地的「问这节课」）：算 agent，但属于「窄范围只读检索型」。**
+- 模型自己选工具、自己决定收尾；工具结果回灌；工具异常不终止、错误回灌重试；
+- 上限 5 步 / 8 次调用，超限先 `tool_choice=none` 收尾作答；
+- 工具只有三个只读：`search_subtitles` / `get_transcript` / `get_lecture_meta`；
+- UI 实时显示工具轨迹 + `[MM:SS]` 可点引用。
+
+**与「真正的助手 agent」的差距（按建议实现顺序）：**
+1. **多轮上下文**（成本最低）：`AgentQaUseCase.ask(lectureId, question)` 目前没有历史参数，
+   每次提问互相独立，追问「那第三点呢」接不上。改法：把 `qaHistory` 转成
+   `AgentMessage` 列表传入运行时，并对历史做长度截断（按 token 预算）。
+2. **写工具 + 确认弹窗**：改名、导出笔记、删除、重新合成。前提是先有确认 UI 与撤销路径，
+   否则模型一个误调用就改了用户数据。
+3. **跨讲座检索**：`search_lectures` / 跨课时间线，支撑「这几节课的共同主题是什么」。
+4. **长任务**：把「整理三节课成一份复习笔记并导出」这类多步任务交给运行时执行，
+   需要任务状态与中断恢复（WorkManager 级），成本最高。
+
+**明确不做的：** 多 Agent 协作、自主长期运行的后台 agent——课堂笔记场景没有收益，
+反而放大不可控成本与隐私面。
+
+**状态：** ⬜ 待用户拍板先做哪一档；调研结论已存档，代码未动。
