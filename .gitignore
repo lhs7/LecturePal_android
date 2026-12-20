@@ -38,3 +38,6 @@ keystore.properties
 
 # Android Studio 的模块名缓存，CLAUDE.md 明令不得提交（约束变成机制）
 /.idea/.name
+
+# Android Studio 记的「部署目标设备」含真机序列号，不入库
+/.idea/deploymentTargetSelector.xml

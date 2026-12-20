@@ -11,7 +11,7 @@
 | 签名密钥（keystore） | `D:\release发布\android_key\1` | ❌ 在仓库外 |
 | 密钥口令 | 仓库根目录 `keystore.properties` | ❌ `.gitignore` 里 |
 | Gradle 读取逻辑 | `app/build.gradle.kts` 顶部 `keystoreProps` + `signingConfigs` | ✅ |
-| 备份 | `C:\Users\Lvhongsuo\keystore-backup\release发布_20261220\`（2026-12-20，已逐字节校验） | ❌ 在仓库外 |
+| 备份 | `%USERPROFILE%\keystore-backup\release发布_20261220\`（2026-12-20，已逐字节校验） | ❌ 在仓库外 |
 
 `keystore.properties` 长这样（**口令和别名要自己填**，填完别贴到聊天 / issue / 截图里）：
 
@@ -34,7 +34,7 @@ keyPassword=<同上，PKCS12 里与 storePassword 相同>
 
 **Android 的规矩是「同一个包名 + 同一个签名」才能覆盖安装。** keystore 或口令丢了，已经装了你 App 的手机**再也装不上新版本**——只能让所有人卸载重装（用户数据全没）。这是不可逆的。
 
-已经备过一份（`C:\Users\Lvhongsuo\keystore-backup\release发布_20261220\`），但**同一个硬盘上的备份不算备份**。请再往网盘 / 移动硬盘 / 另一台机器放一份，连同 `keystore.properties` 一起：
+已经备过一份（`%USERPROFILE%\keystore-backup\release发布_20261220\`），但**同一个硬盘上的备份不算备份**。请再往网盘 / 移动硬盘 / 另一台机器放一份，连同 `keystore.properties` 一起：
 
 ```
 D:\release发布\android_key\1
@@ -100,14 +100,14 @@ INSTALL_FAILED_UPDATE_INCOMPATIBLE: Package ... signatures do not match
 ```bash
 # 1) 备份（约 450MB，几分钟）
 adb exec-out run-as com.lecturepal.app tar cf - databases files/lecture \
-  > /c/Users/LVHONG~1/AppData/Local/Temp/lp-before-release.tar
+  > /c/Users/<你的用户名>/AppData/Local/Temp/lp-before-release.tar
 
 # 2) 卸载 → 装 release 包
 adb uninstall com.lecturepal.app
 adb install app/build/outputs/dist/LecturePal-1.0.apk
 
 # 3) 恢复（app 已换成 release 签名，run-as 依然可用）
-adb push /c/Users/LVHONG~1/AppData/Local/Temp/lp-before-release.tar /data/local/tmp/
+adb push /c/Users/<你的用户名>/AppData/Local/Temp/lp-before-release.tar /data/local/tmp/
 adb shell "run-as com.lecturepal.app tar xf /data/local/tmp/lp-before-release.tar"
 ```
 

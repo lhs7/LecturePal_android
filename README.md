@@ -13,6 +13,10 @@
 [![targetSdk](https://img.shields.io/badge/targetSdk-35-blue)](#)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white)](#)
 [![Compose](https://img.shields.io/badge/Jetpack%20Compose-BOM%202024.09-4285F4?logo=jetpackcompose&logoColor=white)](#)
+[![Release](https://img.shields.io/github/v/release/lhs7/LecturePal_android?color=2E5C8A&label=release)](https://github.com/lhs7/LecturePal_android/releases/latest)
+[![License](https://img.shields.io/badge/license-Apache--2.0-2E5C8A)](LICENSE)
+
+**[📥 下载 APK](https://github.com/lhs7/LecturePal_android/releases/latest)** · Android 10（API 29）及以上
 
 </div>
 
@@ -77,14 +81,18 @@ scripts/download_sherpa_model.bat
 ```bash
 ./gradlew :app:compileDebugKotlin  # 最快编译检查,改完先跑这个
 ./gradlew :app:assembleDebug       # Debug APK
-./gradlew :app:bundleRelease       # AAB(发布首选,按 ABI 拆分)
+./gradlew :app:stageReleaseApk     # 签名 Release APK(R8 混淆,见 docs/RELEASING.md)
+./gradlew :app:bundleRelease       # AAB(上架国内商店用,按 ABI 拆分)
 ./gradlew test                     # JVM 单元测试
 ```
 
-> 💡 **APK 体积:** Debug APK ~345MB —— 已用 `ndk.abiFilters` 只保留真机 ABI
-> (arm64-v8a + armeabi-v7a),`.so` 合计 ~100MB,另有 ~190MB 的 Sherpa 模型 assets。
-> (过滤前 7 个 ABI 合计 553MB,x86/x86_64 两个模拟器 ABI 白占 ~180MB。)
-> 正式分发请用 `bundleRelease`,bundletool 会按设备下发对应 ABI,**实机安装约 40MB**。
+> 💡 **APK 体积:** Debug APK ~363MB,Release APK ~280MB —— 已用 `ndk.abiFilters`
+> 只保留真机 ABI(arm64-v8a + armeabi-v7a),`.so` 合计 ~100MB,另有 ~190MB 的 Sherpa
+> 模型 assets。(过滤前 7 个 ABI 合计 553MB,x86/x86_64 两个模拟器 ABI 白占 ~180MB。)
+> 上架商店请用 `bundleRelease`,bundletool 会按设备下发对应 ABI,**实机安装约 40MB**。
+>
+> 签名密钥与口令不入库:出包前先按 [`docs/RELEASING.md`](docs/RELEASING.md) 配好
+> `keystore.properties`(没有它只会出 unsigned 包)。
 
 **首次录制需要:**
 1. 授予麦克风 / 相机权限
@@ -128,7 +136,12 @@ app/src/main/java/com/lecturepal/app/
 
 ## 📄 许可证
 
-本项目暂未设置开源许可证,保留所有权利。如需使用请先联系作者。
+[**Apache License 2.0**](LICENSE) © 2026 lhs7
+
+可以自由使用、修改、分发（含商用），需要保留版权与许可声明。两点限制值得注意：
+
+- **不授予商标权**（许可第 6 条）——「讲忆 / LecturePal」的名称、图标仍归作者，别拿它去发布你的分叉。
+- 分发时必须附带许可原文；本 App 内置的 OpenCV、Sherpa-ONNX、AndroidX / Media3、CameraX、Room、Hilt 等组件同样是 Apache-2.0，它们的声明保留在各自 AAR 中。
 
 ---
 
