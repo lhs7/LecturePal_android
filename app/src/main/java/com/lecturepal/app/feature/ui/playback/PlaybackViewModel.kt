@@ -119,7 +119,17 @@ class PlaybackViewModel @Inject constructor(
              * 会话标记了已合成，但 DB 里记的视频文件已经不在磁盘上（#52）。
              * 为 true 且 [videoSource] 为空时，UI 给「从相册找回视频」的入口。
              */
-            val videoFileMissing: Boolean = false
+            val videoFileMissing: Boolean = false,
+            /**
+             * 库表记了 [LectureSession.audioPath]，但磁盘上找不到这个文件。
+             *
+             * 🔴 「字段非空」不等于「文件还在」（2026-12-21 真机，会话 c7952653）：
+             * 那场 24 分钟的讲座恢复后只剩字幕和抓拍图，音频 / 录像都没回来，而
+             * DB 里两列路径都在。状态卡只判字段非空，于是写着「音频 已生成」，
+             * 旁边视频写「待合成」——用户看到的是一个根本不存在的音频和一个
+             * 暗示「还有原片可合成」的视频，两边都在说假话。
+             */
+            val audioFileMissing: Boolean = false
         ) : UiState()
         object Rebuilding : UiState()
         data class Failed(val message: String) : UiState()
@@ -139,7 +149,8 @@ class PlaybackViewModel @Inject constructor(
                     rawVideoPath = scopedStorageDataSource.findRawVideoPath(lectureId),
                     videoSource = resolved.source,
                     videoFromAlbum = resolved.fromAlbum,
-                    videoFileMissing = resolved.fileMissing
+                    videoFileMissing = resolved.fileMissing,
+                    audioFileMissing = isRecordedFileMissing(result.data.audioPath)
                 )
                 loadSubtitles(lectureId)
                 loadAudioSlices(lectureId)
@@ -165,6 +176,17 @@ class PlaybackViewModel @Inject constructor(
      * 相册查询需要读媒体权限（见 AndroidManifest 的说明），没授权时查不到——
      * 所以这里同时回报「文件缺失」，UI 才能给出申请权限的入口。
      */
+    /**
+     * 库表里记了路径，但磁盘上找不到文件（或只剩 0 字节空壳）。
+     *
+     * 空路径返回 false——那是「从没录到」，和「录过但丢了」是两回事，状态卡分开显示。
+     */
+    private fun isRecordedFileMissing(path: String?): Boolean {
+        if (path.isNullOrBlank()) return false
+        val file = File(path)
+        return !file.exists() || file.length() == 0L
+    }
+
     private data class VideoResolution(
         val source: String?,
         val fromAlbum: Boolean,
@@ -235,7 +257,8 @@ class PlaybackViewModel @Inject constructor(
                             session = session,
                             videoSource = resolved.source,
                             videoFromAlbum = resolved.fromAlbum,
-                            videoFileMissing = resolved.fileMissing
+                            videoFileMissing = resolved.fileMissing,
+                            audioFileMissing = isRecordedFileMissing(session.audioPath)
                         )
                     }
                     if (LectureSession.ProcessingStatus.isTerminal(session.processingStatus)) {
@@ -373,6 +396,9 @@ class PlaybackViewModel @Inject constructor(
     @androidx.annotation.OptIn(UnstableApi::class)
     private fun autoComposeIfNeeded(session: LectureSession) {
         if (session.isComposedVideo || session.imageCount <= 0) return
+        // 音频文件没了就别自动合成：校验输入必然失败，只会把会话推进 Failed
+        // 并弹一条看不懂的报错（会话 c7952653 恢复后即如此）
+        if (isRecordedFileMissing(session.audioPath)) return
         if (session.processingStatus !in composableStates) return
         if (media3ComposeDataSource.isComposing()) return
         if (!autoComposeAttempted.add(session.lectureId)) return

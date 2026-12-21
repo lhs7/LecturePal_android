@@ -128,7 +128,9 @@ class AiAnalysisViewModel @Inject constructor(
         _testResult.value = null
         viewModelScope.launch {
             val result = aiAnalysisUseCase.testConnection(providerType)
-            _testResult.value = if (result.isSuccess) "连接成功" else "连接失败: ${result.message}"
+            // 前缀只在 UI 层加一次：UseCase 返回的是原因，避免出现
+            // 「连接失败: 连接失败: ...」
+            _testResult.value = if (result.isSuccess) "连接成功" else "连接失败：${result.message}"
         }
     }
 

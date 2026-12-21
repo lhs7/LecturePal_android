@@ -101,6 +101,7 @@ import com.lecturepal.app.feature.ui.components.LectureTopBar
 import com.lecturepal.app.feature.ui.components.MarkdownText
 import com.lecturepal.app.feature.ui.components.PillTabRow
 import com.lecturepal.app.feature.ui.components.SectionLabel
+import com.lecturepal.app.feature.ui.components.SessionStatus
 import com.lecturepal.app.feature.ui.components.StatusChip
 import com.lecturepal.app.feature.ui.components.SurfaceCard
 import com.lecturepal.app.feature.ui.components.sessionStatus
@@ -193,7 +194,9 @@ fun PlaybackScreen(
 
                     SessionHeader(
                         session = session,
-                        onRename = { showRenameDialog = true }
+                        onRename = { showRenameDialog = true },
+                        videoFileMissing = state.videoFileMissing,
+                        videoFromAlbum = state.videoFromAlbum
                     )
 
                     Spacer(Modifier.height(4.dp))
@@ -225,7 +228,8 @@ fun PlaybackScreen(
                                 rawVideoPath = state.rawVideoPath,
                                 videoSource = state.videoSource,
                                 videoFromAlbum = state.videoFromAlbum,
-                                videoFileMissing = state.videoFileMissing
+                                videoFileMissing = state.videoFileMissing,
+                                audioFileMissing = state.audioFileMissing
                             )
                             1 -> SubtitlesTab(
                                 subtitles = subtitles,
@@ -305,9 +309,18 @@ fun PlaybackScreen(
 @Composable
 private fun SessionHeader(
     session: LectureSession,
-    onRename: () -> Unit
+    onRename: () -> Unit,
+    videoFileMissing: Boolean = false,
+    videoFromAlbum: Boolean = false
 ) {
-    val status = sessionStatus(session)
+    // 🔴 胶囊与状态卡必须同一口径（2026-12-21）：本机成片丢了、相册副本还在时，
+    // 标题下面写「待合成」、状态卡写「在相册」、合成按钮写「缺少音频，无法合成」，
+    // 三处各说各的。胶囊也认「文件在不在」：能播的就是「已合成」，只是副本在相册。
+    val status = when {
+        videoFromAlbum -> SessionStatus("已合成（相册副本）", ChipTone.Success)
+        videoFileMissing -> SessionStatus("视频丢失", ChipTone.Error)
+        else -> sessionStatus(session)
+    }
     Column(modifier = Modifier.padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 8.dp)) {
         Row(verticalAlignment = Alignment.Top) {
             Text(
@@ -399,7 +412,9 @@ fun SessionTab(
     /** 视频来自相册兜底（内部文件已丢失）。 */
     videoFromAlbum: Boolean = false,
     /** 会话标记已合成，但内部视频文件已经不在磁盘上。 */
-    videoFileMissing: Boolean = false
+    videoFileMissing: Boolean = false,
+    /** 库表记了音频路径，但文件已不在磁盘上（恢复 / 清空私有目录后）。 */
+    audioFileMissing: Boolean = false
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val isComposing = uiState is PlaybackViewModel.UiState.Composing
@@ -436,7 +451,12 @@ fun SessionTab(
         item {
             SectionLabel("处理状态", modifier = Modifier.padding(bottom = 2.dp))
             Spacer(Modifier.height(8.dp))
-            StatusGrid(session)
+            StatusGrid(
+                session = session,
+                videoFileMissing = videoFileMissing,
+                videoFromAlbum = videoFromAlbum,
+                audioFileMissing = audioFileMissing
+            )
         }
 
         item {
@@ -466,7 +486,13 @@ fun SessionTab(
                         Icon(Icons.Default.PlayArrow, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            if (session.isComposedVideo) "播放合成视频" else "播放原始录像",
+                            when {
+                                // 相册里只收「合成好的成片」，播的是成片副本——
+                                // 这里写「播放原始录像」会和下面那行「正在播放相册里的副本」打架
+                                videoFromAlbum -> "播放相册副本"
+                                session.isComposedVideo -> "播放合成视频"
+                                else -> "播放原始录像"
+                            },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -512,7 +538,9 @@ fun SessionTab(
                 FilledTonalButton(
                     onClick = { viewModel.composeVideo(lectureId) },
                     modifier = Modifier.fillMaxWidth().height(50.dp),
-                    enabled = !isComposing,
+                    // 🔴 音频文件已经不在磁盘上时不让点：合成必然挂在校验输入那一步，
+                    // 用户只会收到一条看不懂的报错（会话 c7952653 恢复后就是这样）。
+                    enabled = !isComposing && !audioFileMissing,
                     shape = RoundedCornerShape(18.dp)
                 ) {
                     Icon(Icons.Default.VideoLibrary, contentDescription = null, modifier = Modifier.size(20.dp))
@@ -520,6 +548,7 @@ fun SessionTab(
                     Text(
                         when {
                             isComposing -> "合成中…"
+                            audioFileMissing -> "缺少音频，无法合成"
                             session.isComposedVideo -> "重新合成视频"
                             else -> "合成视频"
                         },
@@ -650,16 +679,43 @@ fun SessionTab(
  * 同样的信息量，高度从约 110dp 降到约 56dp，首屏能露出操作区。
  */
 @Composable
-private fun StatusGrid(session: LectureSession) {
+private fun StatusGrid(
+    session: LectureSession,
+    videoFileMissing: Boolean,
+    videoFromAlbum: Boolean,
+    audioFileMissing: Boolean
+) {
+    // 🔴 「视频」这一列判的是**合成产物在不在**，不是「录制时有没有摄像头录像」。
+    // isComposedVideo 同时认 final_（有字幕）和 slideshow_（无字幕成品）——此前只认
+    // final_，无字幕讲座合成完这里仍写「待合成」，右边却是「音频 已生成」，
+    // 上面还挂着「合成视频」按钮，用户看到的状态自相矛盾（2026-12-21）。
+    //
+    // 🔴 而且「库表里有路径」不等于「文件还在」（同一天的真机反例，会话 c7952653）：
+    // 那场 24 分钟的讲座恢复后只剩字幕和抓拍图，音频 / 录像都没回来，DB 两列路径
+    // 却都在。只判字段非空就会写出一个根本不存在的音频。所以先问磁盘、再问状态。
     val videoText = when {
+        videoFromAlbum -> "在相册"
+        videoFileMissing -> "丢失"
         session.isComposedVideo -> "已合成"
         session.isVideoGenerated -> "待合成"
-        else -> "待合成"
+        else -> "无录像"
     }
-    val videoTone = if (session.isVideoGenerated && !session.videoPath.isNullOrEmpty())
-        TileState.Success else TileState.Neutral
-    val audioText = if (session.audioPath.isNotEmpty()) "已生成" else "缺失"
-    val audioTone = if (session.audioPath.isNotEmpty()) TileState.Success else TileState.Neutral
+    val videoTone = when {
+        videoFromAlbum -> TileState.Warning
+        videoFileMissing -> TileState.Error
+        session.isComposedVideo -> TileState.Success
+        else -> TileState.Neutral
+    }
+    val audioText = when {
+        audioFileMissing -> "丢失"
+        session.audioPath.isNotBlank() -> "已生成"
+        else -> "缺失"
+    }
+    val audioTone = when {
+        audioFileMissing -> TileState.Error
+        session.audioPath.isNotBlank() -> TileState.Success
+        else -> TileState.Neutral
+    }
     val subtitleText = when {
         session.subtitleCueCount > 0 -> "${session.subtitleCueCount} 条"
         session.transcriptionState == LectureSession.ProcessingSubState.FAILED -> "失败"

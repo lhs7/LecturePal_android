@@ -234,7 +234,10 @@ class AiAnalysisUseCase @Inject constructor(
             provider.generateSummary("Hello", 10)
             Result.success("连接成功")
         } catch (e: Exception) {
-            Result.failure(500, "连接失败: ${e.message}")
+            // 🔴 这里只给「原因」，不加「连接失败」前缀：两个调用方（设置页 /
+            // 分析页）各自负责前缀。此前两边都加，分析页于是显示成
+            // 「连接失败: 连接失败: HTTP 401 ...」（2026-12-21 修）。
+            Result.failure(500, e.message ?: "未知错误")
         }
     }
 

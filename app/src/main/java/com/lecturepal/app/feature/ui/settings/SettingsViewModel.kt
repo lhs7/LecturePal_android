@@ -134,7 +134,8 @@ class SettingsViewModel @Inject constructor(
                 testResult = if (result.isSuccess) {
                     "连接成功，可以生成摘要与问答"
                 } else {
-                    result.message
+                    // UseCase 只返回原因，前缀在这里统一加（与分析页一致）
+                    "连接失败：${result.message}"
                 }
             )
         }

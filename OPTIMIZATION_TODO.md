@@ -629,9 +629,9 @@
 | ⑤ | 字幕烧录（Pass 2） | ✅ 造了两条字幕再合成，产出 `final_<ts>.mp4`，中间 `slideshow_*` 被删；成片里字幕位置/字号正常 |
 | ⑤ | Room v9→v10 升级能打开 | ✅ 真机跑 `connectedDebugAndroidTest`：**7/7 通过**（含 4→10 整链、`app_config` 必须消失、`lecture_sessions` 结构不变） |
 
-**另外发现（未改，属设计取舍）：** 没有字幕的讲座合成后 `videoPath` 指向 `slideshow_*.mp4`，
-而 `isComposedVideo` 只认 `final_` 前缀 → 详情页仍显示「待合成」，用户会反复点合成。
-是否把「无字幕的 slideshow」也视为已合成，需要在「状态不误报」和「别诱导重复合成」之间选一个。
+**另外发现（原为设计取舍，2026-12-21 已拍板修复，见 #60）：** 没有字幕的讲座合成后
+`videoPath` 指向 `slideshow_*.mp4`，而 `isComposedVideo` 当时只认 `final_` 前缀 →
+详情页仍显示「待合成」，用户会反复点合成。现改为「slideshow 也算已合成」。
 
 
 ---
@@ -786,3 +786,37 @@
 反而放大不可控成本与隐私面。
 
 **状态：** ⬜ 待用户拍板先做哪一档；调研结论已存档，代码未动。
+
+---
+
+## 📅 2026-12-21 第九轮：状态口径收口
+
+### 60. 详情页状态卡与真实文件状态自相矛盾 ✅已修（2026-12-21 真机验证）
+
+- **真机证据（会话 c7952653，12月18日 15:00，24 分钟）：** 状态卡写「视频 待合成 /
+  音频 已生成 / 字幕 329 条」，可磁盘上 `audio_*.aac` 和 `video_*.mp4` **一个都没有**，
+  只剩字幕与 296 张抓拍图。2026-12-20 那次恢复只带回了 DB 行 + 图片 + 字幕。
+  同一页标题下写「待合成」、按钮写「播放原始录像」（播的却是相册里的成片副本），
+  合成按钮还能点（必然失败）——同一个事实四种说法。
+- **根因（两层）：**
+  1. `LectureSession.isComposedVideo` 只认 `final_` 前缀。没有字幕时 Pass 2 不跑，
+     成品就是 Pass 1 的 `slideshow_<ts>.mp4`（`finalPath = slideshowPath`），
+     于是「明明合成完了」被判成没合成。清理逻辑（#49）早就认两个前缀，界面没跟上。
+  2. 状态卡判的是「库表字段非空没有」，不是「文件在不在」——DB 行还在 ≠ 文件还在。
+- **修复：**
+  - 判据上收成 `LectureSession.isCompositionOutputName(name)` 一个纯函数
+    （`final_*.mp4` 或 `slideshow_*.mp4`，只认 `.mp4`，绝不碰 `video_` / `audio_` / `image_`）；
+    `isComposedVideo` 与 `ScopedStorageDataSource.isStaleCompositionOutput` 都调它。
+  - `UiState.Loaded` 新增 `audioFileMissing`，与已有的 `videoFileMissing` 同源
+    （`PlaybackViewModel.isRecordedFileMissing`），随 `watchUntilTerminal` 一起刷新。
+  - 状态卡四列改成先问磁盘再问状态：视频 = 在相册 / 丢失 / 已合成 / 待合成 / 无录像，
+    音频 = 丢失 / 已生成 / 缺失；页头胶囊同样认「文件在不在」（已合成（相册副本）/ 视频丢失）；
+    主按钮文案按来源区分（播放相册副本 / 播放合成视频 / 播放原始录像）。
+  - 音频文件缺失时禁用合成按钮并写「缺少音频，无法合成」，
+    `autoComposeIfNeeded` 也不再自动触发（否则必然在校验输入处失败）。
+- **测试：** 新增 `LectureSessionCompositionTest` 6 用例，其中一条锁死
+  「状态判据 == 清理判据」这条不变量；`./gradlew test` 全绿。
+- **真机复验（2026-12-21，vivo V2057A）：** 15:00 会话 → 胶囊「已合成（相册副本）」、
+  状态卡「视频 在相册 / 音频 丢失 / 字幕 329 条 / PPT 296 张」、主按钮「播放相册副本」
+  + 「本机文件已丢失…」说明、合成按钮灰显「缺少音频，无法合成」，四处口径一致；
+  同机 14:46 正常会话仍是「已合成 / 已生成 / 13 条 / 12 张」，未回归。

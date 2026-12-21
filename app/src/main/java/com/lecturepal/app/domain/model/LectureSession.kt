@@ -30,16 +30,35 @@ data class LectureSession(
     val subtitleCueCount: Int = 0
 ) {
     /**
-     * 是否已产出"合成视频"（矫正幻灯片 + 音频 + 字幕）。
+     * 是否已产出"合成视频"（幻灯片画面 + 音频，字幕有则已烧进去）。
      *
      * ⚠️ 不能用 isVideoGenerated 判断——它在录制成功后即为 true（原始摄像头录像
-     * 已存在），此时还没合成。合成产物文件名固定为 final_*.mp4
-     * （见 Media3ComposeDataSource.burnSubtitlesIntoVideo），据此判断。
-     * 注：若合成时无字幕，产物是 slideshow 中间文件（非 final_ 前缀），
-     * 此时按"未合成"展示，状态不会误报为已合成。
+     * 已存在），此时还没合成。判据是 videoPath 的文件名前缀。
+     *
+     * 🔴 前缀有两个，必须都认（2026-12-21 修）：有字幕时 Pass 2 产出
+     * `final_<ts>.mp4`；**没有字幕时 Pass 2 根本不跑**，`finalPath = slideshowPath`，
+     * 成品就是 Pass 1 的 `slideshow_<ts>.mp4`。此前只认 `final_`，于是无字幕讲座
+     * 合成完详情页仍写「视频 待合成」、按钮写「播放原始录像」、还挂着「合成视频」，
+     * 旁边却是「音频 已生成」——用户看到的状态互相打架，还会被诱导重复合成。
+     *
+     * 与 `ScopedStorageDataSource.isStaleCompositionOutput`（清理旧成片）共用同一个
+     * 判据 [isCompositionOutputName]，避免「写路径的人」和「认路径的人」各说各话。
      */
     val isComposedVideo: Boolean
-        get() = videoPath?.substringAfterLast('/')?.startsWith("final_") == true
+        get() = isCompositionOutputName(videoPath?.substringAfterLast('/'))
+
+    companion object {
+        /**
+         * 文件名是不是合成产物（`final_` / `slideshow_`，且是 `.mp4`）。
+         *
+         * 绝不匹配 `video_`（原始摄像头录像）、`audio_` / `image_` 等原始素材。
+         * 传 null 或空串返回 false。
+         */
+        fun isCompositionOutputName(name: String?): Boolean =
+            name != null &&
+                name.endsWith(".mp4") &&
+                (name.startsWith("final_") || name.startsWith("slideshow_"))
+    }
 
     object RecordingState {
         const val IDLE = "RECORDING_IDLE"

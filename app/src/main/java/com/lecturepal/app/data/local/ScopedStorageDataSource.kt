@@ -8,6 +8,7 @@ import android.os.Build
 import android.provider.MediaStore
 import android.util.Log
 import androidx.annotation.RequiresApi
+import com.lecturepal.app.domain.model.LectureSession
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -47,11 +48,13 @@ class ScopedStorageDataSource @Inject constructor(
          *   （`finalPath = slideshowPath`），所以也必须参与清理
          *
          * 绝不匹配 `video_`（原始录像）与 `audio_` / `image_` 等原始素材。
-         * 抽成纯函数是为了单测「无字幕的重合不会堆文件」这条规则。
+         * 判据本身收在 [LectureSession.isCompositionOutputName] 一处 —— 详情页的
+         * `isComposedVideo`（决定显示「已合成」还是「待合成」）用的是同一个函数，
+         * 否则清理认得 `slideshow_`、状态卡却认不得，就成了「文件留着没人删、
+         * 界面又说没合成」。
          */
         internal fun isStaleCompositionOutput(name: String): Boolean =
-            name.endsWith(".mp4") &&
-                (name.startsWith("final_") || name.startsWith("slideshow_"))
+            LectureSession.isCompositionOutputName(name)
     }
 
     /**

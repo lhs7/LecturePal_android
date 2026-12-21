@@ -74,6 +74,8 @@ This is the core flow that spans multiple files and is not obvious from any sing
 
 **相册查询需要读媒体权限**：vivo 的 MediaProvider 不给 MediaStore 行写 `owner_package_name`（实测 NULL），没有 `READ_EXTERNAL_STORAGE`（API ≤32）/ `READ_MEDIA_VIDEO`（33+）时查询会被过滤成 0 行。权限只在用户点「从相册找回视频」时申请，**不要**在启动时弹。
 
+**状态展示同样先问磁盘、再问库表（2026-12-21）**：`audioPath` / `videoPath` 非空 **不代表文件还在**——2026-12-20 那次恢复只带回了 DB 行 + 抓拍图 + 字幕，音频与录像一个没回来，状态卡却写「音频 已生成」。`PlaybackViewModel.isRecordedFileMissing()` 负责这一层，结果以 `videoFileMissing` / `audioFileMissing` / `videoFromAlbum` 下发给 UI；状态卡、页头胶囊、主按钮文案、合成按钮的可用性都读这几个标志，**别再直接判 `session.audioPath.isNotEmpty()`**。
+
 ## Overlay services (in-recording stop control)
 
 When recording starts and the overlay permission is granted, `RecordViewModel` starts `RecordFloatButtonService` (`data/service`) — a system-level floating stop button (`TYPE_APPLICATION_OVERLAY`, draggable, edge-snapping). Tapping it does **not** stop recording; it starts `ControlPanelService` (`ACTION_TOGGLE`) which shows a bottom panel with duration + a big stop button that calls `LectureSessionManager.stopRecording()`. Both services auto-dismiss by collecting `LectureSessionManager.sessionState` and stopping themselves when it leaves `RECORDING` — this covers normal stop, failure, and user exit in one place, so don't add per-callsite dismiss logic.
@@ -181,7 +183,7 @@ Gallery export: corrected images → `Pictures/讲忆` (`CorrectedImageGallerySa
   - Renaming a lecture goes through `LectureSessionDao.updateTitle` (targeted UPDATE). Never `getSessionById → copy(title) → saveSession` — that overwrites concurrent `videoPath`/progress writes.
   - `LectureRepoImpl.deleteSession()` deletes files too (it delegates to `deleteSessionWithFiles`, which also clears `ai_results` — that table has no FK).
   - `RecordViewModel` observes `LectureSessionManager.sessionState`, so a stop initiated by the floating panel (which bypasses the ViewModel) still finalises the UI and schedules the Worker.
-  - Pass 1 of composition writes `slideshow_<ts>.mp4`; only the camera recording may use the `video_` prefix (`findRawVideoPath` picks the largest `video_*`). **旧成片清理必须同时认这两个前缀**（`ScopedStorageDataSource.isStaleCompositionOutput`）：没有字幕时 Pass 2 不跑，`finalPath` 就是 Pass 1 的 `slideshow_*.mp4`，只删 `final_` 会让「无字幕讲座每重合一次多留一份 5~50MB 文件」——2026-12-18 真机实测同一目录堆了三份才发现。
+  - Pass 1 of composition writes `slideshow_<ts>.mp4`; only the camera recording may use the `video_` prefix (`findRawVideoPath` picks the largest `video_*`). **`final_` 和 `slideshow_` 都是「合成产物」，判据只有 `LectureSession.isCompositionOutputName` 一处**（`isComposedVideo` 与旧成片清理 `ScopedStorageDataSource.isStaleCompositionOutput` 都调它）：没有字幕时 Pass 2 不跑，`finalPath` 就是 Pass 1 的 `slideshow_*.mp4`——只认 `final_` 会让清理漏删（2026-12-18 真机同一目录堆三份），也会让详情页对着能播的成片写「待合成」、旁边却是「音频 已生成」（2026-12-21 修）。
   - **Provider 报错统一走 `data/ai/ApiErrors.kt`**（2026-12-19）：`apiErrorMessage(provider, code, body)` 把 HTTP 码翻成中文可执行提示并附截断的服务端 message。新增 Provider 必须调用它，别再抛裸 `HTTP 401`。
 - **APK size:** debug APK 363MB (347 MiB) — 2 ABIs of `.so` (arm64-v8a 59.6MB + armeabi-v7a 40.7MB, OpenCV + Sherpa-ONNX + CameraX image_processing) plus ~190MB of Sherpa assets. `android.ndk.abiFilters` **does** work on AGP 8.7 (measured 2026-12-17; the old "AGP removed it" comment was wrong). Release should still ship as an **AAB** (`bundleRelease`) so bundletool delivers the per-device ABI (~40MB installed).
 
