@@ -140,6 +140,13 @@ Gallery export: corrected images → `Pictures/讲忆` (`CorrectedImageGallerySa
   `get_lecture_meta`。写工具（导出、改名、删除）要配 UI 确认，尚未接入。
 - **引用**：回答里写 `[MM:SS]`，`AgentCitations` 抽出来变成可点的 chip，点一下走
   已有的 `video_player/{id}?path=&sub=&t=` 跳到那一秒；没有视频的会话 chip 不可点。
+- **多轮追问**（2026-12-21）：`AgentRuntime.run(question, history)` 接受本场此前已完成的
+  问答，回放成 `user/assistant` 消息对；裁剪只在 `domain/agent/AgentHistory.trim()` 一处
+  （最近 6 轮 + 4000 字符，超了从最旧的整轮丢，单轮超预算截断答案但保留问题）。
+  **只回放「问题 + 最终回答」，不回放 `tool_calls` / 工具结果**——旧检索结果再带一遍，
+  模型会把它当成新证据。`AiQA.isError` 标记失败气泡（"问答失败: …"），
+  ViewModel 收集历史时过滤掉；Claude / Gemini 的降级路径把历史以纯文本前缀并进 context。
+  历史目前只在内存里（退出详情页即丢），跨会话保留要按 `docs/AGENT-ARCHITECTURE.md` 第 8 节建 Room 表。
 - **降级**：Claude / Gemini 不是 OpenAI 兼容协议，`AgentQaUseCase` 对它们退回原来的
   单轮问答（能用、但没有工具轨迹）。要补，需给两家各写一个 `AgentLlmClient`。
 - **入口页**（2026-12-19）：底部导航的「问答」打开 `feature/ui/agent/AgentHubScreen`

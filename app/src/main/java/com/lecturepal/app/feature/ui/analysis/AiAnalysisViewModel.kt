@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.lecturepal.app.core.Result as CoreResult
 import com.lecturepal.app.data.local.ScopedStorageDataSource
 import com.lecturepal.app.domain.agent.AgentEvent
+import com.lecturepal.app.domain.agent.AgentQaTurn
 import com.lecturepal.app.domain.ai.AiAnalysisResult
 import com.lecturepal.app.domain.ai.AiProviderType
 import com.lecturepal.app.domain.ai.AiQA
@@ -61,6 +62,13 @@ class AiAnalysisViewModel @Inject constructor(
     private var currentLectureId: String? = null
 
     fun loadAnalysis(lectureId: String) {
+        // 🔴 问答历史是「这节课」的上下文：换讲座必须清空。多轮追问上线后，
+        // 历史会作为上下文喂给模型——不清的话，同一 ViewModel 实例被复用时
+        // 会把上一节课的问答当成这一节的证据（表现为「答案对，但引用的是别的课」）。
+        if (lectureId != currentLectureId) {
+            _qaHistory.value = emptyList()
+            _agentTrace.value = emptyList()
+        }
         currentLectureId = lectureId
         _uiState.value = UiState.Loading
         // 🔴 顶部的厂商胶囊默认是 OPEN_AI 枚举值，不刷新就会出现
@@ -152,6 +160,12 @@ class AiAnalysisViewModel @Inject constructor(
         }
         _agentTrace.value = emptyList()
 
+        // 多轮追问：把本场此前**成功**的问答带进去（失败气泡不带，那是噪音）。
+        // 轮数与字符预算的裁剪在 AgentHistory.trim 里做，这里只管收集。
+        val history = _qaHistory.value
+            .filterNot { it.isError }
+            .map { AgentQaTurn(it.question, it.answer) }
+
         viewModelScope.launch {
             val trace = mutableListOf<AgentTraceRow>()
             var settled = false
@@ -159,7 +173,7 @@ class AiAnalysisViewModel @Inject constructor(
             // 🔴 collect 里抛出的异常（网络、JSON 解析）会直接冒泡出协程：
             // 不接住的话 isLoadingQA 永远是 true，问答页卡在转圈。
             try {
-                agentQaUseCase.ask(lectureId, question).collect { event ->
+                agentQaUseCase.ask(lectureId, question, history).collect { event ->
                     when (event) {
                         is AgentEvent.ToolStarted -> {
                             trace += AgentTraceRow(event.summary, TraceStatus.RUNNING)
@@ -188,7 +202,7 @@ class AiAnalysisViewModel @Inject constructor(
                         is AgentEvent.Failed -> {
                             settled = true
                             _qaHistory.value = _qaHistory.value +
-                                AiQA(question = question, answer = "问答失败: ${event.message}")
+                                AiQA(question = question, answer = "问答失败: ${event.message}", isError = true)
                         }
                     }
                 }
@@ -197,12 +211,12 @@ class AiAnalysisViewModel @Inject constructor(
             } catch (e: Exception) {
                 settled = true
                 _qaHistory.value = _qaHistory.value +
-                    AiQA(question = question, answer = "问答失败: ${e.message ?: "网络异常"}")
+                    AiQA(question = question, answer = "问答失败: ${e.message ?: "网络异常"}", isError = true)
             } finally {
                 if (!settled) {
                     // 流被取消/异常结束时不给用户留一个空气泡。
                     _qaHistory.value = _qaHistory.value +
-                        AiQA(question = question, answer = "问答失败: 连接中断，请重试")
+                        AiQA(question = question, answer = "问答失败: 连接中断，请重试", isError = true)
                 }
                 _agentTrace.value = emptyList()
                 _uiState.value = when (val current = _uiState.value) {

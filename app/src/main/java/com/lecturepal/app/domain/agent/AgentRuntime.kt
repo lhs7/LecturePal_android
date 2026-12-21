@@ -34,11 +34,20 @@ class AgentRuntime(
 
     private val toolsByName = tools.associateBy { it.name }
 
-    fun run(question: String): Flow<AgentEvent> = flow {
-        val messages = mutableListOf<AgentMessage>(
-            AgentMessage.System(systemPrompt),
-            AgentMessage.User(question)
-        )
+    /**
+     * @param history 同一节课此前已完成的问答，按时间正序；只用于让模型接住追问。
+     *   裁剪（轮数 + 字符预算）在 [AgentHistory.trim] 里统一做，
+     *   调用方传原始历史即可，不必自己防重。
+     */
+    fun run(question: String, history: List<AgentQaTurn> = emptyList()): Flow<AgentEvent> = flow {
+        val messages = mutableListOf<AgentMessage>(AgentMessage.System(systemPrompt))
+        // 回放历史时只放「问题 + 最终回答」，不放当时的 tool_calls / tool 结果：
+        // 那些原文已经在上一轮的上下文里，再带一遍只会挤占这一轮的检索预算。
+        for (turn in AgentHistory.trim(history)) {
+            messages += AgentMessage.User(turn.question)
+            messages += AgentMessage.Assistant(turn.answer)
+        }
+        messages += AgentMessage.User(question)
         val executed = mutableListOf<AgentStep>()
         var toolCallsUsed = 0
         var step = 0
@@ -172,6 +181,8 @@ class AgentRuntime(
 2. **通常调用 1~2 次工具就足够**：检索到相关段落后直接回答，不要为了"更全"反复换关键词检索。
 3. 引用具体内容时必须带上时间戳，格式为 [MM:SS]（例如 [12:34]），用户点击可以跳转到视频那一刻。
 4. 如果工具查不到相关内容，直接说「这节课的转写里没有提到」，并给出你建议用户换个问法的方向。
-5. 回答用中文，简洁、分点，不要复述整段原文。"""
+5. 回答用中文，简洁、分点，不要复述整段原文。
+6. 用户可能在追问上一轮（例如「第三点呢」「再详细说说」）：先看对话历史，
+   能从已有回答接上就直接接，不必重新检索；确实需要新证据时再调工具。"""
     }
 }

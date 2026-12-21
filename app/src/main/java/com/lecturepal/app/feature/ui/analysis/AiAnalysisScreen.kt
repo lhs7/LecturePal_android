@@ -688,8 +688,11 @@ private fun QATab(
                             value = question,
                             onValueChange = { question = it },
                             placeholder = {
+                                // 已经问过一轮就明说「可以接着问」：多轮上下文在 2026-12-21 上线，
+                                // 但用户不会自己发现「第三点呢」这种追问能接上。
                                 Text(
-                                    "问点这节课的事…",
+                                    if (qaHistory.any { !it.isError }) "接着追问，比如「第三点呢」"
+                                    else "问点这节课的事…",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

@@ -7,6 +7,8 @@ import com.lecturepal.app.core.EncryptedPrefsManager
 import com.lecturepal.app.domain.ai.AiProvider
 import com.lecturepal.app.domain.ai.AiProviderType
 import com.lecturepal.app.domain.ai.AiQA
+import com.lecturepal.app.domain.agent.AgentHistory
+import com.lecturepal.app.domain.agent.AgentQaTurn
 import com.lecturepal.app.domain.model.LectureSession
 import com.lecturepal.app.domain.repository.IAiResultRepo
 import com.lecturepal.app.domain.repository.ILectureRepo
@@ -184,7 +186,18 @@ class AiAnalysisUseCase @Inject constructor(
         return Result.success(result)
     }
 
-    suspend fun askQuestion(lectureId: String, question: String): Result<AiQA> = withContext(Dispatchers.Default) {
+    /**
+     * 单轮问答（Claude / Gemini 等非 OpenAI 兼容厂商走这里）。
+     *
+     * @param history 此前已完成的问答，用于接住追问。这几家走原生协议、没有消息数组，
+     *   所以历史以纯文本前缀并进 context。裁剪规则与 Agent 路径同一套
+     *   （[AgentHistory.trim]），**不要在这里另写一份**。
+     */
+    suspend fun askQuestion(
+        lectureId: String,
+        question: String,
+        history: List<AgentQaTurn> = emptyList()
+    ): Result<AiQA> = withContext(Dispatchers.Default) {
         try {
             val provider = getActiveProvider()
             if (!provider.isConfigured) {
@@ -195,8 +208,16 @@ class AiAnalysisUseCase @Inject constructor(
             val transcript = subtitles.joinToString(" ")
             // 只把与问题最相关的段落交给模型：整场字幕塞进去既贵又答不准。
             val context = TranscriptChunker.selectRelevant(transcript, question)
+            val historyBlock = AgentHistory.trim(history).joinToString("\n\n") {
+                "问：${it.question}\n答：${it.answer}"
+            }
+            val fullContext = if (historyBlock.isBlank()) {
+                context
+            } else {
+                "【此前对话】\n$historyBlock\n\n【课程转写片段】\n$context"
+            }
 
-            val answer = provider.askQuestion(context, question)
+            val answer = provider.askQuestion(fullContext, question)
             Result.success(answer)
         } catch (e: Exception) {
             android.util.Log.e(TAG, "AI question failed: ${e.message}", e)

@@ -138,6 +138,43 @@ class AgentRuntimeTest {
         assertEquals(2, events.filterIsInstance<AgentEvent.Completed>().single().steps.size)
     }
 
+    // ---- 多轮追问 ----
+
+    @Test
+    fun `追问时把历史按 问题-回答 回放进消息列表`() = runTest {
+        val client = FakeLlmClient(listOf(AgentTurn(content = "第三点是可逆矩阵。")))
+        val history = listOf(
+            AgentQaTurn("这节课讲了什么", "讲了矩阵的秩。"),
+            AgentQaTurn("第一点是什么", "秩的定义。")
+        )
+
+        AgentRuntime(client, emptyList()).run("第三点呢", history).toList()
+
+        val sent = client.seenMessages.single()
+        // system + 2 轮 × (user, assistant) + 当前提问
+        assertEquals(6, sent.size)
+        assertEquals("这节课讲了什么", (sent[1] as AgentMessage.User).content)
+        assertEquals("讲了矩阵的秩。", (sent[2] as AgentMessage.Assistant).content)
+        assertEquals("第三点呢", (sent.last() as AgentMessage.User).content)
+        assertTrue("历史里不该出现工具消息", sent.none { it is AgentMessage.Tool })
+    }
+
+    @Test
+    fun `历史超过上限时只回放最近几轮`() = runTest {
+        val client = FakeLlmClient(listOf(AgentTurn(content = "好")))
+        val history = List(10) { AgentQaTurn("问题$it", "答案$it") }
+
+        AgentRuntime(client, emptyList()).run("继续", history).toList()
+
+        val userTexts = client.seenMessages.single()
+            .filterIsInstance<AgentMessage.User>()
+            .map { it.content }
+        assertEquals(AgentHistory.MAX_TURNS + 1, userTexts.size)
+        // 保留的是最近 6 轮：10 轮里从「问题4」开始，最旧的 4 轮被丢掉
+        assertEquals("问题${10 - AgentHistory.MAX_TURNS}", userTexts.first())
+        assertEquals("继续", userTexts.last())
+    }
+
     // ---- 异常路径 ----
 
     @Test

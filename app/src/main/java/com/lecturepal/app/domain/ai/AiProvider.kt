@@ -41,7 +41,12 @@ data class AiQA(
     /** Agent 模式下执行过的工具步骤（单轮问答为空）。 */
     val steps: List<com.lecturepal.app.domain.agent.AgentStep> = emptyList(),
     /** 回答里引用的时间锚点，UI 可点击跳到视频那一刻。 */
-    val citations: List<com.lecturepal.app.domain.agent.AgentCitation> = emptyList()
+    val citations: List<com.lecturepal.app.domain.agent.AgentCitation> = emptyList(),
+    /**
+     * 失败气泡（"问答失败: …"）：只给用户看，**不参与多轮追问的上下文**。
+     * 原先靠答案文本前缀判断，一句「问答失败」进了模型上下文就是纯噪音。
+     */
+    val isError: Boolean = false
 )
 
 /**
