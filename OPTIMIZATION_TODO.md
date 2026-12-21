@@ -855,7 +855,13 @@
   - 系统提示加第 6 条：能从上文接上就直接接，确实需要新证据再调工具。
 - **测试：** `AgentHistoryTest` 5 例（预算从最旧丢、截断保留问题、空白轮跳过、保持正序）；
   `AgentRuntimeTest` +2（历史回放顺序、超过上限只留最近 6 轮）。`./gradlew test` 121 例全绿。
-- **没做：** 历史只在内存里，退出详情页即丢；跨会话保留要建 Room `agent_messages`
-  （`docs/AGENT-ARCHITECTURE.md` 第 8 节，Room v11）。
+- **同一轮补齐：历史落盘（回答「这个 agent 带记忆吗」）。**
+  `data/local/QaHistoryStore` 把成功的问答写进 `files/lecture/{id}/qa_history.json`
+  （最多 50 条、原子写、解析失败当没有），退出详情页再回来还能接着问；
+  问答 Tab 顶部新增「清空对话记录」。失败气泡不落盘。读侧走
+  `getLectureDirPath(createIfMissing = false)`——打开问答页不该在磁盘上留空目录。
+  **不做 Room 表**：聊天历史是缓存不是事实来源（同 `docs/AGENT-ARCHITECTURE.md` 5.4）。
+- **没做：** 历史不跨设备同步，也没有「长期记忆」（用户偏好、跨讲座知识）；
+  这两项要等 Room v11 与向量检索（`docs/AGENT-ARCHITECTURE.md` 第 8 节）。
 - **真机验证未做：** 装 release 前 App 私有数据已被清空（用户自己卸载了 debug 版），
   AI Key 随之消失；要验多轮追问，得先在设置页重新填 Key。

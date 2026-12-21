@@ -146,7 +146,11 @@ Gallery export: corrected images → `Pictures/讲忆` (`CorrectedImageGallerySa
   **只回放「问题 + 最终回答」，不回放 `tool_calls` / 工具结果**——旧检索结果再带一遍，
   模型会把它当成新证据。`AiQA.isError` 标记失败气泡（"问答失败: …"），
   ViewModel 收集历史时过滤掉；Claude / Gemini 的降级路径把历史以纯文本前缀并进 context。
-  历史目前只在内存里（退出详情页即丢），跨会话保留要按 `docs/AGENT-ARCHITECTURE.md` 第 8 节建 Room 表。
+  **落盘（2026-12-21）**：`data/local/QaHistoryStore` 把**成功**的问答写进
+  `files/lecture/{id}/qa_history.json`（最多 50 条、原子写、解析失败当没有），
+  退出详情页再回来还能接着问；问答 Tab 顶部有「清空对话记录」。
+  注意 `ScopedStorageDataSource.getLectureDirPath(createIfMissing = false)`——
+  打开问答页读历史**不该**在磁盘上留一个空的会话目录。
 - **降级**：Claude / Gemini 不是 OpenAI 兼容协议，`AgentQaUseCase` 对它们退回原来的
   单轮问答（能用、但没有工具轨迹）。要补，需给两家各写一个 `AgentLlmClient`。
 - **入口页**（2026-12-19）：底部导航的「问答」打开 `feature/ui/agent/AgentHubScreen`

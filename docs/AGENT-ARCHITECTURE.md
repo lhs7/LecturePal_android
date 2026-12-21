@@ -321,8 +321,10 @@ enum class ToolRisk { READ_ONLY, WRITE, DESTRUCTIVE }
 
 - **不强制保留首轮**：设计稿写的是「保留首轮 + 最近 5 轮」，但本项目还没做长期记忆，
   首轮里通常只是「这节课讲了什么」这类泛问题，价值不如第 5、6 轮高；
-- **没有 Room `agent_messages` 表**：历史目前活在 `AiAnalysisViewModel` 的内存里，
-  退出详情页即丢。要跨会话保留，才需要按 8 节草案建表（Room v11）。
+- **没有 Room `agent_messages` 表**：历史落在会话目录 `files/lecture/{id}/qa_history.json`
+  （`QaHistoryStore`，最多 50 条、只存成功的问答、原子写），退出详情页再回来还在，
+  删讲座时随目录一起清掉。不建表是因为聊天历史是**缓存不是事实来源**：
+  解析失败就当没有，绝不能挡住详情页打开。要做跨设备同步或长期记忆，再按 8 节草案建表。
 
 **How to apply:** 新增 Provider 或换运行时，历史裁剪仍走同一个 `AgentHistory.trim`；
 不要在调用点各自截断——两处预算不一致时，表现为「换个厂商就忘了上文」。

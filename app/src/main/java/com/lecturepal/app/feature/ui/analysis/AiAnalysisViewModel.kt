@@ -3,6 +3,7 @@ package com.lecturepal.app.feature.ui.analysis
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lecturepal.app.core.Result as CoreResult
+import com.lecturepal.app.data.local.QaHistoryStore
 import com.lecturepal.app.data.local.ScopedStorageDataSource
 import com.lecturepal.app.domain.agent.AgentEvent
 import com.lecturepal.app.domain.agent.AgentQaTurn
@@ -23,7 +24,8 @@ import javax.inject.Inject
 class AiAnalysisViewModel @Inject constructor(
     private val aiAnalysisUseCase: AiAnalysisUseCase,
     private val agentQaUseCase: AgentQaUseCase,
-    private val scopedStorageDataSource: ScopedStorageDataSource
+    private val scopedStorageDataSource: ScopedStorageDataSource,
+    private val qaHistoryStore: QaHistoryStore
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<UiState>(UiState.Idle)
@@ -62,10 +64,11 @@ class AiAnalysisViewModel @Inject constructor(
     private var currentLectureId: String? = null
 
     fun loadAnalysis(lectureId: String) {
-        // 🔴 问答历史是「这节课」的上下文：换讲座必须清空。多轮追问上线后，
-        // 历史会作为上下文喂给模型——不清的话，同一 ViewModel 实例被复用时
-        // 会把上一节课的问答当成这一节的证据（表现为「答案对，但引用的是别的课」）。
-        if (lectureId != currentLectureId) {
+        // 🔴 问答历史是「这节课」的上下文：换讲座必须清空内存再从磁盘读回来。
+        // 多轮追问上线后，历史会作为上下文喂给模型——不清的话，同一 ViewModel 实例
+        // 被复用时会把上一节课的问答当成这一节的证据（表现为「答案对，但引用的是别的课」）。
+        val switched = lectureId != currentLectureId
+        if (switched) {
             _qaHistory.value = emptyList()
             _agentTrace.value = emptyList()
         }
@@ -75,6 +78,12 @@ class AiAnalysisViewModel @Inject constructor(
         // 「实际用商汤分析、界面上写着 OpenAI」——用户会以为 Key 配错了。
         _providerType.value = aiAnalysisUseCase.getActiveProviderType()
         viewModelScope.launch {
+            // 历史落在会话目录里（QaHistoryStore），退出详情页再回来还能接着问。
+            if (switched) {
+                _qaHistory.value = qaHistoryStore.load(lectureId).map {
+                    AiQA(question = it.question, answer = it.answer)
+                }
+            }
             // 引用跳转需要视频路径：先拿到会话，再决定引用 chip 是否可点。
             val sessionResult = aiAnalysisUseCase.getSession(lectureId)
             if (sessionResult.isSuccess && sessionResult.data != null) {
@@ -198,6 +207,8 @@ class AiAnalysisViewModel @Inject constructor(
                                 steps = event.steps,
                                 citations = event.citations
                             )
+                            // 只落盘成功的问答：失败气泡对下一次提问是噪音。
+                            qaHistoryStore.append(lectureId, question, event.answer)
                         }
                         is AgentEvent.Failed -> {
                             settled = true
@@ -225,6 +236,19 @@ class AiAnalysisViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    /**
+     * 清空本场问答：内存与磁盘一起清。
+     *
+     * 历史会作为上下文喂给模型，留着旧话题会让追问越问越偏；用户也需要一个
+     * 「重新开始问」的出口（聊天类界面都有）。
+     */
+    fun clearQaHistory() {
+        val lectureId = currentLectureId ?: return
+        _qaHistory.value = emptyList()
+        _agentTrace.value = emptyList()
+        viewModelScope.launch { qaHistoryStore.clear(lectureId) }
     }
 
     fun selectTab(index: Int) {

@@ -263,6 +263,7 @@ fun AiAnalysisScreen(
                         testResult = testResult,
                         onTabSelected = { viewModel.selectTab(it) },
                         onAskQuestion = { viewModel.askQuestion(it) },
+                        onClearHistory = { viewModel.clearQaHistory() },
                         onCitationClick = onOpenVideo?.let { open ->
                             { startMs: Long ->
                                 viewModel.videoTarget()?.let { (videoPath, subtitlePath) ->
@@ -312,6 +313,7 @@ private fun AnalysisContent(
     testResult: String?,
     onTabSelected: (Int) -> Unit,
     onAskQuestion: (String) -> Unit,
+    onClearHistory: () -> Unit,
     onCitationClick: ((Long) -> Unit)?,
     onStartAnalysis: () -> Unit,
     onReAnalyze: (AiProviderType) -> Unit,
@@ -343,7 +345,7 @@ private fun AnalysisContent(
             0 -> SummaryTab(result.summary, onStartAnalysis)
             1 -> KeyPointsTab(result.keyPoints)
             2 -> KeywordsTab(result.keywords)
-            3 -> QATab(qaHistory, isLoadingQA, agentTrace, onCitationClick, onAskQuestion)
+            3 -> QATab(qaHistory, isLoadingQA, agentTrace, onCitationClick, onAskQuestion, onClearHistory)
         }
     }
 }
@@ -620,7 +622,8 @@ private fun QATab(
     isLoadingQA: Boolean,
     agentTrace: List<AgentTraceRow>,
     onCitationClick: ((Long) -> Unit)?,
-    onAskQuestion: (String) -> Unit
+    onAskQuestion: (String) -> Unit,
+    onClearHistory: () -> Unit
 ) {
     var question by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
@@ -645,6 +648,24 @@ private fun QATab(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
+        // 历史会落盘、也会作为追问上下文喂给模型，所以给一个显式的「重新开始」出口。
+        // 只在有对话时出现，免得空页面顶部挂个没用的按钮。
+        if (qaHistory.isNotEmpty() && !isLoadingQA) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 12.dp, top = 2.dp),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(onClick = onClearHistory) {
+                    Text(
+                        "清空对话记录",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
         LazyColumn(
             state = listState,
             modifier = Modifier

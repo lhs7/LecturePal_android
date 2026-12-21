@@ -365,8 +365,17 @@ class ScopedStorageDataSource @Inject constructor(
         }
     }
 
-    fun getLectureDirPath(lectureId: String): String {
-        return getLectureDir(lectureId).absolutePath
+    /**
+     * @param createIfMissing 读取侧（例如问答历史）传 false：**读一个还不存在的会话目录
+     *   不该在磁盘上留下一个空目录**——`OrphanSessionDirCleanup` 只回收「没有 DB 行」的目录，
+     *   这种「有 DB 行但空目录」会一直留着。
+     */
+    fun getLectureDirPath(lectureId: String, createIfMissing: Boolean = true): String {
+        val dir = File(context.filesDir, "$APP_DIR/$lectureId")
+        if (createIfMissing && !dir.exists()) {
+            dir.mkdirs()
+        }
+        return dir.absolutePath
     }
 
     /**
