@@ -13,6 +13,7 @@ import com.lecturepal.app.domain.model.AudioSlice
 import com.lecturepal.app.domain.model.CaptureImage
 import com.lecturepal.app.domain.model.LectureSession
 import com.lecturepal.app.domain.model.Subtitle
+import com.lecturepal.app.domain.model.isMediaFileMissing
 import com.lecturepal.app.domain.usecase.AiAnalysisUseCase
 import com.lecturepal.app.domain.usecase.AudioSliceUseCase
 import com.lecturepal.app.domain.usecase.CapturePptUseCase
@@ -180,12 +181,9 @@ class PlaybackViewModel @Inject constructor(
      * 库表里记了路径，但磁盘上找不到文件（或只剩 0 字节空壳）。
      *
      * 空路径返回 false——那是「从没录到」，和「录过但丢了」是两回事，状态卡分开显示。
+     * 判据本体在 domain（`isMediaFileMissing`），首页列表用的是同一个函数。
      */
-    private fun isRecordedFileMissing(path: String?): Boolean {
-        if (path.isNullOrBlank()) return false
-        val file = File(path)
-        return !file.exists() || file.length() == 0L
-    }
+    private fun isRecordedFileMissing(path: String?): Boolean = isMediaFileMissing(path)
 
     private data class VideoResolution(
         val source: String?,

@@ -129,10 +129,17 @@ fun StatusChip(
  */
 data class SessionStatus(val label: String, val tone: ChipTone)
 
-fun sessionStatus(session: LectureSession): SessionStatus {
+/**
+ * @param videoMissing 库里记了视频路径、磁盘上却找不到文件（判据 `isMediaFileMissing`）。
+ *   首页列表会传它——否则恢复丢失文件之后，详情页写「视频丢失」、首页还写「已合成」，
+ *   同一场讲座两个页面各说各的（2026-12-21）。
+ *
+ * 🔴 处理状态（失败 / 处理中 / 部分完成）排在 `videoMissing` 前面：
+ * 处理失败但录像还在的会话，用户要做的是重试处理；写「视频丢失」会盖掉真正的原因。
+ */
+fun sessionStatus(session: LectureSession, videoMissing: Boolean = false): SessionStatus {
     val status = session.processingStatus
     return when {
-        session.isComposedVideo -> SessionStatus("已合成", ChipTone.Success)
         status == LectureSession.ProcessingStatus.FAILED -> SessionStatus("处理失败", ChipTone.Error)
         status == LectureSession.ProcessingStatus.PENDING ||
             status == LectureSession.ProcessingStatus.IN_PROGRESS ->
@@ -140,6 +147,9 @@ fun sessionStatus(session: LectureSession): SessionStatus {
         status == LectureSession.ProcessingStatus.PARTIAL_AI_FAILED ||
             status == LectureSession.ProcessingStatus.PARTIAL_SUBTITLE_FAILED ->
             SessionStatus("部分完成", ChipTone.Warning)
+        // 文件没了要说实话：库里还记着成片路径，用户点进去却什么都播不了
+        videoMissing -> SessionStatus("视频丢失", ChipTone.Error)
+        session.isComposedVideo -> SessionStatus("已合成", ChipTone.Success)
         status == LectureSession.ProcessingStatus.COMPLETED && session.isVideoGenerated ->
             SessionStatus("待合成", ChipTone.Warning)
         else -> SessionStatus("未处理", ChipTone.Neutral)

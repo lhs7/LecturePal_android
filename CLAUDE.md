@@ -74,7 +74,7 @@ This is the core flow that spans multiple files and is not obvious from any sing
 
 **相册查询需要读媒体权限**：vivo 的 MediaProvider 不给 MediaStore 行写 `owner_package_name`（实测 NULL），没有 `READ_EXTERNAL_STORAGE`（API ≤32）/ `READ_MEDIA_VIDEO`（33+）时查询会被过滤成 0 行。权限只在用户点「从相册找回视频」时申请，**不要**在启动时弹。
 
-**状态展示同样先问磁盘、再问库表（2026-12-21）**：`audioPath` / `videoPath` 非空 **不代表文件还在**——2026-12-20 那次恢复只带回了 DB 行 + 抓拍图 + 字幕，音频与录像一个没回来，状态卡却写「音频 已生成」。`PlaybackViewModel.isRecordedFileMissing()` 负责这一层，结果以 `videoFileMissing` / `audioFileMissing` / `videoFromAlbum` 下发给 UI；状态卡、页头胶囊、主按钮文案、合成按钮的可用性都读这几个标志，**别再直接判 `session.audioPath.isNotEmpty()`**。
+**状态展示同样先问磁盘、再问库表（2026-12-21）**：`audioPath` / `videoPath` 非空 **不代表文件还在**——2026-12-20 那次恢复只带回了 DB 行 + 抓拍图 + 字幕，音频与录像一个没回来，状态卡却写「音频 已生成」。判据只有一处：`domain/model/MediaFiles.kt` 的 `isMediaFileMissing(path)`（空路径 = 从没录到，不算丢失；0 字节空壳算丢失）。详情页（`PlaybackViewModel.isRecordedFileMissing` → `videoFileMissing` / `audioFileMissing` / `videoFromAlbum`）与首页列表（`HomeViewModel.videoMissingIds` → `sessionStatus(session, videoMissing)`）共用它；状态卡、页头胶囊、主按钮文案、合成按钮的可用性都读这些标志，**别再直接判 `session.audioPath.isNotEmpty()`，也别另写 `File(path).exists()`**。`sessionStatus` 里 `videoMissing` 排在「处理失败 / 处理中 / 部分完成」之后——处理失败但录像还在的会话要显示失败原因。首页仍有一条边界：列表不做相册反查（要读媒体权限，首页不申请），只剩相册副本的会话在列表里写「视频丢失」，点进详情页才是「已合成（相册副本）」。
 
 ## Overlay services (in-recording stop control)
 

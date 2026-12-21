@@ -121,6 +121,7 @@ fun HomeScreen(
     // null = 首次查询还没返回，此时不显示空状态，避免「先闪一下没有记录」
     val sessions = sessionsState.orEmpty()
     val thumbnails by viewModel.thumbnails.collectAsState()
+    val videoMissingIds by viewModel.videoMissingIds.collectAsState()
     val scope = rememberCoroutineScope()
 
     var query by rememberSaveable { mutableStateOf("") }
@@ -268,6 +269,7 @@ fun HomeScreen(
                                 LectureCard(
                                     session = session,
                                     thumbnailPath = thumbnails[session.lectureId],
+                                    videoMissing = session.lectureId in videoMissingIds,
                                     selected = session.lectureId in selectedIds,
                                     selectionMode = selectionMode,
                                     onView = {
@@ -578,6 +580,7 @@ private fun StatusLine(text: String, tone: ChipTone) {
 private fun LectureCard(
     session: LectureSession,
     thumbnailPath: String?,
+    videoMissing: Boolean,
     selected: Boolean,
     selectionMode: Boolean,
     onView: () -> Unit,
@@ -592,7 +595,7 @@ private fun LectureCard(
     var menuExpanded by remember { mutableStateOf(false) }
     var newTitle by remember { mutableStateOf("") }
 
-    val status = sessionStatus(session)
+    val status = sessionStatus(session, videoMissing)
 
     // 左滑删除：滑过阈值只是「请出删除确认」，确认框里点删除才真删。
     // confirmValueChange 返回 false 让行自己弹回去 —— 否则用户手指一滑，
