@@ -24,6 +24,12 @@ keyPassword=<同上，PKCS12 里与 storePassword 相同>
 
 四个字段没填齐时，`assembleRelease` 只出一个 **unsigned** 包并在构建日志里警告，不会报「密码不正确」那种误导性的错——所以别人 clone 下来照样能跑测试和 debug 包。
 
+**填这三格用 `scripts\fill_keystore_props.bat`（双击）**，别手工编辑：
+- 口令用 `Read-Host -AsSecureString` 输入，不回显、不进 PowerShell 历史；
+- 别名不用自己记——脚本拿口令 `keytool -list` 读出来，**顺便验证口令对不对**（错了会当场报，文件不动）；
+- PKCS12 里密钥口令和库口令是同一个（`keytool -keypasswd` 直接拒绝），所以两个字段写同一个值；
+- 写出的是 **UTF-8 无 BOM**。`Properties` 会把 BOM 粘到第一个键名上（`storeFile` → `﻿storeFile`），症状就是「明明填了却说没填全、出 unsigned 包」。
+
 > ⚠️ **`keystore.properties` 和密钥本体都不能提交，也不能上传 GitHub。** `.gitignore` 已挡；如果你哪天把 keystore 挪进仓库目录，先确认 `git status` 里看不到它。
 >
 > ⚠️ **`D:\release发布\` 里另外那套东西不是 Android 签名用的**：`2026.12.19.p12` / `12.19.cer`（Huawei CBG Root CA G2）/ `2026.12.19Release.p7b`（HOS Profile Management）是**华为 AGC / HarmonyOS 应用签名**的材料，CSR 用的是 EC 密钥、CN=lhs。拿它签 Android APK 机器上能过，但证书用途不对，别混用。
