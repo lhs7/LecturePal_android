@@ -865,3 +865,35 @@
   这两项要等 Room v11 与向量检索（`docs/AGENT-ARCHITECTURE.md` 第 8 节）。
 - **真机验证未做：** 装 release 前 App 私有数据已被清空（用户自己卸载了 debug 版），
   AI Key 随之消失；要验多轮追问，得先在设置页重新填 Key。
+
+---
+
+## 📅 2026-12-22 第十一轮：国内大模型厂商批量接入
+
+### 62. LLM 厂商从 4 家扩到 14 家，国产排前面、海外放后面 ✅
+
+- **背景：** 用户要求「多增加几个国内的，国外的放后面」，并明确 Logo「原版有的就不要自己生成」。
+- **接入范围（全部 OpenAI 兼容，复用 `OpenAiCompatibleProvider`）：**
+  商汤日日新、DeepSeek、通义千问、智谱 GLM、Kimi、豆包（火山方舟）、文心一言（千帆）、
+  腾讯混元、讯飞星火、MiniMax、硅基流动；海外仍是 OpenAI / Claude / Gemini（排在最后）。
+  百川保留枚举但 `isImplemented=false`（不提供入口）。
+- **排序设计：** `AiProviderType` 枚举顺序即 UI 顺序与多 Key 优先级，国产在前。
+  设置页按 `region` 分「国内厂商 / 海外厂商」两段渲染；问答页与配置弹窗的下拉同序。
+- **架构收口：** 新增 `data/ai/AiProviderRegistry` + `di/AiProviderModule`（`@Binds @IntoSet`）。
+  此前 `AiAnalysisUseCase` 有四个各写一遍的 when 分支，接一家要改四处；现在只读注册表。
+  同时修掉一个潜在 bug：用户同时存 OpenAI 与商汤 Key 时，设置页选商汤、实际发去 OpenAI——
+  现在优先 `getCurrentProvider()` 且校验其 Key 仍存在。
+- **Agent：** `AgentQaUseCase` 改读 `AiProviderType.isOpenAiCompatible`，新接的国产厂商
+  自动获得工具调用（Claude / Gemini 仍退回单轮问答）。
+- **Logo：** `res/drawable/ic_provider_*.xml`，路径取自 LobeHub Icons（MIT）的品牌 SVG，
+  脚本原样转 VectorDrawable、未重绘；`ProviderLogo` 统一用 `LocalContentColor` 着色。
+- **默认模型（按 2026-12 官方文档核对）：** `deepseek-chat` / `qwen-plus` / `glm-4.6` /
+  `kimi-k3`（K2 系列年底下线）/ `doubao-seed-2.1-pro` / `ernie-4.5-turbo-128k` /
+  `hunyuan-turbos-latest` / `4.0Ultra` / `MiniMax-M2.7` / `Qwen/Qwen3-8B`。
+  用户可在设置页覆盖模型名与 Base URL。
+- **测试：** 新增 `AiProviderTypeTest`（6 例：国产在前、默认值非空且 HTTPS、显示名唯一、
+  国产数量下限、仅 Claude/Gemini 非兼容、分组不重不漏）；重写 `AiAnalysisUseCaseTest`
+  改用接口 mock 组成注册表，新增「当前厂商优先」「当前厂商没 Key 时回退」两例。
+  `./gradlew test` **129 例全绿**。
+- **没做：** 各厂商的真实连通性未逐一验证（需要 11 套 Key）；先由用户在设置页用
+  「测试连接」按需验证。OpenAI / Claude / Gemini 的默认模型仍是旧值，未随海外版本更新。

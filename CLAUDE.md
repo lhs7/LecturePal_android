@@ -107,13 +107,67 @@ Gallery export: corrected images → `Pictures/讲忆` (`CorrectedImageGallerySa
 
 ## AI providers
 
-`AiProvider` interface with four implementations: `OpenAiProvider`, `ClaudeAiProvider`, `GeminiAiProvider`, `SenseNovaProvider` (`data/ai/`). Selected via `AiProviderType` enum. API keys are stored encrypted via `EncryptedPrefsManager` — **Android Keystore AES/GCM for the values, plain `SharedPreferences` for persistence** (migrated off the EOL `androidx.security.crypto`; that AAR stays on the classpath only for the one-shot legacy migration) — not in Room. The `INTERNET` permission is required and present (its absence once caused every provider request to throw `UnknownHostException`).
+`AiProvider` interface with **14 implementations** (2026-12-22 批量接入，`data/ai/`）：国产 11 家
+`SenseNovaProvider` / `DeepSeekProvider` / `QwenProvider` / `ZhipuProvider` / `MoonshotProvider`（Kimi）/
+`DoubaoProvider` / `ErnieProvider`（千帆）/ `HunyuanProvider` / `SparkProvider` / `MiniMaxProvider` /
+`SiliconFlowProvider`，海外 3 家 `OpenAiProvider` / `ClaudeAiProvider` / `GeminiAiProvider`。
+Selected via `AiProviderType` enum（**枚举顺序＝UI 顺序＝多 Key 同时存在时的优先级：国产在前、海外在后**）。
+API keys are stored encrypted via `EncryptedPrefsManager` — **Android Keystore AES/GCM for the values, plain `SharedPreferences` for persistence** (migrated off the EOL `androidx.security.crypto`; that AAR stays on the classpath only for the one-shot legacy migration) — not in Room. The `INTERNET` permission is required and present (its absence once caused every provider request to throw `UnknownHostException`).
 
-**`OpenAiCompatibleProvider` 是 OpenAI 兼容协议的基类（2026-12-19 抽出）：** `OpenAiProvider` 与 `SenseNovaProvider` 都只继承它，各自给出 `type` 与 `defaultEndpoint`。基类会优先用设置页保存的 Base URL（`EncryptedPrefsManager.getBaseUrl`，用户填 `https://xxx/v1` 或完整 endpoint 都行），再拼接 `/chat/completions`。接国内厂商（DeepSeek/通义/智谱/Moonshot/百川）基本都是这套协议，照抄 `SenseNovaProvider` 即可。
+**厂商选择只有一个入口：`data/ai/AiProviderRegistry`（2026-12-22 加）。** 每个 Provider 通过
+`di/AiProviderModule` 的 `@Binds @IntoSet` 汇进 `Set<AiProvider>`，Registry 按枚举顺序排列、
+按设置页保存的 `getCurrentProvider()` 优先选当前厂商（**此前只按固定顺序找，用户同时存了 OpenAI 与
+商汤 Key 时会「设置页选商汤、实际发去 OpenAI」**），全未配置才回退 `OPEN_AI`。
+`AiAnalysisUseCase` 与 `OpenAiAgentLlmClient` 都只读 Registry，**不要再在任何 UseCase 里写
+provider 的 when 分支或优先级列表**——旧代码接一家要改四处，漏改就是「已配置却提示未配置」。
 
-**Provider 装配方式（曾踩坑，勿回退）：** 四个 Provider 都是 `@Inject constructor(EncryptedPrefsManager)`，`apiKey` 与 `model` 都是实时从 `EncryptedPrefsManager` 读取的 getter，**没有内存 `configure()` 方法、没有可变 `var`**。这是修复两个旧 Bug 的结果——(1) 此前 `configure(key)` 只设内存变量，杀进程后 `isConfigured` 立即变 false（设置页明明显示已配好却提示"请先配置"）；(2) 设置页保存的 model 从不被 Provider 读取，用户改模型名根本不生效。现在 key/model 只存在 `EncryptedPrefsManager` 一处，保存即生效、冷启动自动恢复，**不要再在 `LectureApplication.onCreate()` 加恢复逻辑**（getter 实时读盘，无需预热）。
+**新增一家厂商的完整步骤（缺一不可）：** ① `AiProviderType` 加枚举（`region` / `defaultModel` /
+`defaultBaseUrl` / `isOpenAiCompatible`，标 `isImplemented=true`）；② 写一个继承
+`OpenAiCompatibleProvider` 的类，只给出 `type` 与 `defaultEndpoint`；③ 在 `di/AiProviderModule`
+加一行 `@Binds @IntoSet`；④ 在 `feature/ui/components/ProviderLogo.kt` 补 Logo 映射（可选，
+缺了会退回通用图标）。**单测 `AiProviderTypeTest` 会检查默认模型/HTTPS 地址/国产在前，漏填直接红。**
 
-`AiProviderType` 枚举有 9 个值，`OPEN_AI`/`CLAUDE`/`GEMINI`/`SENSENOVA`（商汤日日新）标了 `isImplemented=true`。其余 5 个（DeepSeek/Qwen/智谱/Moonshot/百川）只保留枚举，**未实现**——`AiAnalysisUseCase.providerFor()` 对它们返回 `null`，UI 下拉用 `AiProviderType.implemented` 只列已实现的四家。此前它们会被误映射到 `openAiProvider`（用户选"DeepSeek"实际存的是 OpenAI 的 key、发的是 OpenAI 的地址），现已杜绝。新增一家需同时：继承 `OpenAiCompatibleProvider`（非 OpenAI 协议就实现 `AiProvider` 子类）+ 在 `providerFor()` / `getActiveProvider()` / `getActiveProviderType()` / `isAnyProviderConfigured()` 四处加分支 + 把枚举的 `isImplemented` 改 true。漏掉 `isAnyProviderConfigured()` 会让「已配置商汤」被当成「没配 AI」，单测 `AiAnalysisUseCaseTest` 锁着这条。
+**Logo 用官方图形，不要自己画（2026-12-22 用户要求）**：`res/drawable/ic_provider_*.xml` 是
+`VectorDrawable`，路径取自 **LobeHub Icons（MIT）** 的品牌 SVG，用脚本原样转格式、未重绘；
+统一用 `LocalContentColor` 着色，不引入品牌色（保持学院笔记本色板）。OpenAI / Claude / Gemini /
+DeepSeek / 通义 / 智谱 / Kimi / 豆包 / 文心 / 混元 / 星火 / MiniMax / 硅基流动 / 商汤 都有资源。
+
+**`OpenAiCompatibleProvider` 是 OpenAI 兼容协议的基类（2026-12-19 抽出）：** `OpenAiProvider`、`SenseNovaProvider`
+以及全部国产厂商都只继承它，各自给出 `type` 与 `defaultEndpoint`。基类会优先用设置页保存的 Base URL
+（`EncryptedPrefsManager.getBaseUrl`，用户填 `https://xxx/v1` 或完整 endpoint 都行），再拼接 `/chat/completions`。
+接国内厂商基本都是这套协议，照抄 `SenseNovaProvider` 即可。
+
+**Provider 装配方式（曾踩坑，勿回退）：** 所有 Provider 都是 `@Inject constructor(EncryptedPrefsManager)`，
+`apiKey` 与 `model` 都是实时从 `EncryptedPrefsManager` 读取的 getter，**没有内存 `configure()` 方法、没有可变 `var`**。
+这是修复两个旧 Bug 的结果——(1) 此前 `configure(key)` 只设内存变量，杀进程后 `isConfigured` 立即变 false
+（设置页明明显示已配好却提示"请先配置"）；(2) 设置页保存的 model 从不被 Provider 读取，用户改模型名根本不生效。
+现在 key/model 只存在 `EncryptedPrefsManager` 一处，保存即生效、冷启动自动恢复，**不要再在
+`LectureApplication.onCreate()` 加恢复逻辑**（getter 实时读盘，无需预热）。
+
+**国产厂商默认值（2026-12-22 按官方文档核对，用户可在设置页覆盖）：**
+
+| 厂商 | Base URL | 默认模型 | 备注 |
+|---|---|---|---|
+| 商汤日日新 | `token.sensenova.cn/v1` | `sensenova-6.8-flash-lite` | 公测免费；另一套 `api.sensenova.cn` 需改 Base URL |
+| DeepSeek | `api.deepseek.com/v1` | `deepseek-chat` | `deepseek-reasoner` 是思考模式，更慢更贵 |
+| 通义千问 | `dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` | 国内站/新加坡站 Key 不通用 |
+| 智谱 GLM | `open.bigmodel.cn/api/paas/v4` | `glm-4.6` | `glm-4-flash` 有免费额度 |
+| Kimi | `api.moonshot.cn/v1` | `kimi-k3` | K2 系列 2026 年底下线，别再用 `moonshot-v1-*` |
+| 豆包 | `ark.cn-beijing.volces.com/api/v3` | `doubao-seed-2.1-pro` | 模型名可填接入点 `ep-…` |
+| 文心一言 | `qianfan.baidubce.com/v2` | `ernie-4.5-turbo-128k` | v2 才是 OpenAI 兼容入口 |
+| 腾讯混元 | `api.hunyuan.cloud.tencent.com/v1` | `hunyuan-turbos-latest` | |
+| 讯飞星火 | `spark-api-open.xf-yun.com/v1` | `4.0Ultra` | Key 填 APIPassword，不是 APPID |
+| MiniMax | `api.minimaxi.com/v1` | `MiniMax-M2.7` | 国际站是 `api.minimax.io` |
+| 硅基流动 | `api.siliconflow.cn/v1` | `Qwen/Qwen3-8B` | 模型名必须带厂商前缀，否则 404 |
+| 百川 | — | — | `isImplemented=false`，只保留枚举避免老配置读不出来 |
+
+`AiProviderType` 枚举现在 15 个值（14 已实现 + 百川未实现）。**UI 下拉一律用
+`AiProviderType.implemented`，按 `region` 分「国内厂商 / 海外厂商」两段**（2026-12-22）；
+未实现的百川只保留枚举，`AiProviderRegistry.provider()` 对它返回 `null`，配置入口会提示「暂未实现」。
+此前未实现的厂商会被误映射到 `openAiProvider`（用户选"DeepSeek"实际存的是 OpenAI 的 key、
+发的是 OpenAI 的地址），现已杜绝，单测 `AiAnalysisUseCaseTest` 锁着这条。
+`isOpenAiCompatible=false` 的只有 Claude / Gemini：它们走原生协议，「问这节课」退回单轮问答
+（`AgentQaUseCase` 读这个标志，别再写死枚举值）；其余厂商自动获得工具调用能力。
 
 ## Agent 问答（2026-12-19 新增，P0 单讲座问答）
 
