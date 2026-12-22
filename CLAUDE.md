@@ -264,5 +264,11 @@ DeepSeek / 通义 / 智谱 / Kimi / 豆包 / 文心 / 混元 / 星火 / MiniMax 
 
 ## Code conventions
 
-- Inline comments are dense and often document *why a previous approach failed* (look for 🔴 / ⚠️ markers and "此前…" / "原先…" phrasing). These encode real bug history — preserve them when editing the surrounding code, and match the style for new hard-won decisions.
+- **注释按企业级规范书写（2026-12-22 全量清理，勿回退）**，依据 Google Android Kotlin Style Guide 与《阿里巴巴 Java 开发手册》注释规约：
+  - 类、接口、公开方法与公开属性用 `/** */` KDoc；方法体内用 `//` 单独成行写在被注释语句上方，不写行尾注释。
+  - KDoc 首行是一句话摘要（名词/动词短语），不以「这是一个…」「本方法返回…」开头；`@param` / `@return` 仅在描述较长、塞不进正文时使用。
+  - 注释解释**约束与原因**，不复述代码做了什么。约束用陈述句（「必须…，否则…」），不用第二人称祈使句（「别…」「记得…」），不写反问式小标题（「为什么…：」）。
+  - **不使用 emoji 标记**（🔴 / ⚠️ / ✅）、**不使用加粗 `**…**`**、**不在注释里写变更日期**（`（2026-12-22 加）`）。缺陷历史归 commit message；注释里最多保留一句「旧实现 X，导致 Y」，必要时附 issue 号（`#52`）或回归用例名（`MathTextTest`）。
+  - 中文注释，专有名词与 API 名保持英文原文；单行 ≤ 100 字符。
+  - 已用脚本对 `app/src/main` 与测试源码做过一轮清理（emoji、加粗、日期、反问式标题、第二人称），新增注释照此办理。
 - ProGuard (`app/proguard-rules.pro`) keeps OpenCV/Sherpa-ONNX/MediaCodec classes intact due to JNI reflection — release minify uses `proguard-android.txt` (not `-optimize`) deliberately to avoid breaking JNI. Don't switch to aggressive optimization without testing native calls.
