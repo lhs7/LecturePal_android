@@ -8,6 +8,7 @@ import com.lecturepal.app.domain.model.Subtitle
 import com.lecturepal.app.domain.repository.IAiResultRepo
 import com.lecturepal.app.domain.repository.ILectureRepo
 import com.lecturepal.app.domain.repository.ISubtitleRepo
+import com.lecturepal.app.domain.text.MathText
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -90,14 +91,16 @@ object LectureNotesFormatter {
             if (analysis.summary.isNotBlank()) {
                 appendLine("## 摘要")
                 appendLine()
-                appendLine(analysis.summary.trim())
+                // 公式转 Unicode：导出的 .md 会进 Typora / 微信，
+                // 那边不认 LaTeX，`\(x\)` 就是一串反斜杠。
+                appendLine(MathText.normalizeDocument(analysis.summary.trim()))
                 appendLine()
             }
             if (analysis.keyPoints.isNotEmpty()) {
                 appendLine("## 重点")
                 appendLine()
                 analysis.keyPoints.filter { it.isNotBlank() }.forEachIndexed { index, point ->
-                    appendLine("${index + 1}. ${point.trim()}")
+                    appendLine("${index + 1}. ${MathText.normalizeInline(point.trim())}")
                 }
                 appendLine()
             }

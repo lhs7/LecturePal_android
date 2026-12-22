@@ -2,6 +2,7 @@ package com.lecturepal.app.data.ai
 
 import com.lecturepal.app.core.EncryptedPrefsManager
 import com.lecturepal.app.domain.ai.AiAnalysisResult
+import com.lecturepal.app.domain.ai.AiOutputFormat
 import com.lecturepal.app.domain.ai.AiProvider
 import com.lecturepal.app.domain.ai.AiProviderType
 import com.lecturepal.app.domain.ai.AiQA
@@ -38,14 +39,19 @@ class ClaudeAiProvider @Inject constructor(
 
     override suspend fun generateSummary(content: String, maxLength: Int): String = withContext(Dispatchers.IO) {
         android.util.Log.d(TAG, "AI_SUMMARY_STARTED")
-        val prompt = "请对以下讲座内容进行摘要总结，不超过${maxLength}字：\n\n$content"
+        val prompt = "请对以下讲座内容做一份复习用的摘要，不超过${maxLength}字，" +
+            "按「这节课讲了什么 → 分几部分 → 每部分的核心结论」组织，可以分点。\n\n" +
+            AiOutputFormat.AI_OUTPUT_FORMAT_RULE +
+            "\n\n讲座内容：\n$content"
         callApi(prompt)
     }
 
     override suspend fun extractKeyPoints(content: String, maxCount: Int): List<String> = withContext(Dispatchers.IO) {
-        val prompt = "请从以下讲座内容中提取${maxCount}个重点：\n\n$content"
-        val result = callApi(prompt)
-        result.lines().filter { it.isNotBlank() }.take(maxCount)
+        val prompt = "请从以下讲座内容中提炼最多${maxCount}个复习重点，每个一行，以「- 」开头，" +
+            "一行只讲一个结论，不加序号、不加粗、不写标题。\n\n" +
+            AiOutputFormat.AI_OUTPUT_FORMAT_RULE +
+            "\n\n讲座内容：\n$content"
+        AiOutputFormat.cleanKeyPoints(callApi(prompt), maxCount)
     }
 
     override suspend fun generateKnowledgeGraph(content: String): KnowledgeGraph = withContext(Dispatchers.IO) {
@@ -54,13 +60,16 @@ class ClaudeAiProvider @Inject constructor(
     }
 
     override suspend fun extractKeywords(content: String, maxCount: Int): List<String> = withContext(Dispatchers.IO) {
-        val prompt = "请从以下讲座内容中提取${maxCount}个关键词，用逗号分隔：\n\n$content"
-        val result = callApi(prompt)
-        result.split(",").map { it.trim() }.filter { it.isNotBlank() }.take(maxCount)
+        val prompt = "请从以下讲座内容中提取${maxCount}个关键词（术语、概念、公式名），" +
+            "用中文顿号「、」分隔，只输出关键词本身，不要编号、不要解释、不要加粗。\n\n" +
+            "讲座内容：\n$content"
+        AiOutputFormat.cleanKeywords(callApi(prompt), maxCount)
     }
 
     override suspend fun askQuestion(context: String, question: String): AiQA = withContext(Dispatchers.IO) {
-        val prompt = "以下是一段讲座内容，请回答用户的问题。\n\n讲座内容：$context\n\n用户问题：$question"
+        val prompt = "以下是一节课堂录像的转写内容，请回答用户的问题。\n\n" +
+            AiOutputFormat.AI_OUTPUT_FORMAT_RULE +
+            "\n\n讲座内容：$context\n\n用户问题：$question"
         val answer = callApi(prompt)
         AiQA(question = question, answer = answer, confidence = 0.8f)
     }
@@ -118,6 +127,10 @@ class ClaudeAiProvider @Inject constructor(
             val response = connection.inputStream.bufferedReader().readText()
             val json = JSONObject(response)
             json.getJSONArray("content").getJSONObject(0).getString("text")
+        } catch (e: java.io.IOException) {
+            // 网络层错误翻成中文：实机上原本显示 `Unable to resolve host ...`，
+            // 用户会以为是 App 坏了。
+            throw IllegalStateException(networkErrorMessage(e) ?: (e.message ?: "网络请求失败"), e)
         } finally {
             connection.disconnect()
         }

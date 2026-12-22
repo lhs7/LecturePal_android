@@ -107,13 +107,13 @@ import com.lecturepal.app.feature.ui.components.SurfaceCard
 /**
  * AI 分析页。
  *
- * 2026-12-17 视觉精修（软著说明书截图用）：
+ * 视觉精修（软著说明书截图用）：
  * - TabRow 换成分段胶囊；四个 Tab 的排版各自做了信息设计：
  *   总结用大行高正文卡、重点用编号徽标列表、关键词用流式标签云、问答用聊天气泡。
  * - 「AI 服务」配置条从一张塞满下拉框和两个按钮的灰卡，改成
  *   「厂商胶囊（点开菜单）+ 测试连接 + 重新分析」一行，视觉权重更低。
  * - 所有空 / 加载 / 未配置 / 失败状态统一走 EmptyState，配色走语义色
- *   （此前测试结果成功色是硬编码的 0xFF4CAF50）。
+ *   （旧实现测试结果成功色是硬编码的 0xFF4CAF50）。
  * 业务逻辑（加载、分析、重跑、测试连接、问答、API Key 配置）保持原样。
  */
 
@@ -464,7 +464,7 @@ private fun ProviderReAnalyzeBar(
                 }
             }
 
-            // 说明「测试连接」测的是什么、花多少（2026-12-20 用户问「为什么有个测试按钮」）
+            // 说明「测试连接」测的是什么、花多少
             if (testResult == null) {
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -513,10 +513,12 @@ private fun SummaryTab(summary: String, onStartAnalysis: () -> Unit) {
                 Column(modifier = Modifier.padding(20.dp)) {
                     SectionLabel("课堂总结")
                     Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = summary,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
+                    // 这里旧实现是裸 Text，数学课的摘要里
+                    // `\(A-B)\cup(B-A)\)`、`**` 原样显示成一堆反斜杠和星号。
+                    // 模型产出的一律走 MarkdownText（与问答回答卡同一口径）。
+                    MarkdownText(
+                        markdown = summary,
+                        baseStyle = MaterialTheme.typography.bodyLarge,
                         lineHeight = 27.sp
                     )
                 }
@@ -561,10 +563,11 @@ private fun KeyPointsTab(keyPoints: List<String>) {
                             )
                         }
                         Spacer(Modifier.width(12.dp))
-                        Text(
-                            text = point,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
+                        // 重点条目同样可能带公式（概率课的「A∪B」），
+                        // 与摘要走同一个渲染器，不要退回裸 Text。
+                        MarkdownText(
+                            markdown = point,
+                            baseStyle = MaterialTheme.typography.bodyLarge,
                             lineHeight = 24.sp,
                             modifier = Modifier.weight(1f)
                         )
@@ -635,8 +638,8 @@ private fun QATab(
     val listState = rememberLazyListState()
     val canSend = question.isNotBlank() && !isLoadingQA
 
-    // 自动滚动（2026-12-19 真机修）：
-    // 🔴 原先用 layoutInfo.totalItemsCount-1 当目标，可回答落地那一刻列表还没重组完，
+    // 自动滚动：
+    // 原实现用 layoutInfo.totalItemsCount-1 当目标，可回答落地那一刻列表还没重组完，
     // 计数里仍留着「思考气泡」，于是滚到了不存在的下标 → 被夹到内容末尾，
     // 用户一抬头看到的是长回答的后半截。现在目标由状态算，不依赖布局：
     // 回答中滚到思考气泡，回答落地滚到「问题」那一项的顶部，从头读。
@@ -715,7 +718,7 @@ private fun QATab(
                             value = question,
                             onValueChange = { question = it },
                             placeholder = {
-                                // 已经问过一轮就明说「可以接着问」：多轮上下文在 2026-12-21 上线，
+                                // 已经问过一轮就明说「可以接着问」：多轮上下文已上线，
                                 // 但用户不会自己发现「第三点呢」这种追问能接上。
                                 Text(
                                     if (qaHistory.any { !it.isError }) "接着追问，比如「第三点呢」"
@@ -764,7 +767,7 @@ private data class ExamplePrompt(val icon: ImageVector, val text: String, val hi
 
 /**
  * 空状态的三个示例问题。每个都写明"问了能得到什么"，
- * 比一排光秃秃的 chip 更像一个能用的入口（真机截图里旧版 chip 几乎看不出可点）。
+ * 比一排光秃秃的 chip 更像一个能用的入口（实机截图里旧版 chip 几乎看不出可点）。
  */
 private val EXAMPLE_PROMPTS = listOf(
     ExamplePrompt(Icons.Default.MenuBook, "这节课讲了什么？", "用一分钟理清整节课的脉络"),
@@ -919,7 +922,7 @@ private fun QuestionBubble(text: String) {
 /**
  * AI 回答卡：一整张"纸"卡片，而不是聊天气泡。
  *
- * 2026-12-19 第二次重做（用户："界面美感没有优化啊"）：旧版是左侧装订脊 + 小字标题 +
+ * 第二次重做：旧版是左侧装订脊 + 小字标题 +
  * 常驻轨迹行，信息挤在一起、正文只有 14sp，长回答读起来累。现在——
  * - 头部用渐变徽章 + 两行身份（讲忆助手 / 查了 N 处资料），回答正文升到 16sp / 26sp 行高；
  * - 工具轨迹默认收起（回答才是主角），点开才展开；
@@ -994,7 +997,7 @@ private fun AnswerCard(
 
             Spacer(Modifier.height(14.dp))
             // 模型回答几乎总是 Markdown：标题、编号列表、加粗。
-            // 真机截图里 `**五、计算题方法**` 原样显示成一堆星号，
+            // 实机截图里 `五、计算题方法` 原样显示成一堆星号，
             // 这里交给 MarkdownText 按块排版（标题放大、列表带圆点/编号、加粗加黑）。
             MarkdownText(
                 markdown = qa.answer,
@@ -1342,7 +1345,7 @@ private fun ApiKeyDialog(
  * 用图标 + 文字而不是进度条，是因为工具调用是离散事件（0.3~3 秒一次），
  * 用户需要的是「它查了什么」，不是「完成百分之几」。
  *
- * 不再给每行套小纸条底色（2026-12-19）：回答卡里已经有一层卡面，
+ * 不再给每行套小纸条底色：回答卡里已经有一层卡面，
  * 每行再加一块 surfaceContainerHigh 会显得碎；这里用裸行 + 状态图标，
  * 整组由外面的折叠区承担层次。
  */

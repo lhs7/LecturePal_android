@@ -19,6 +19,14 @@ interface ILectureRepo {
      */
     suspend fun updateTitle(id: String, title: String): Result<LectureSession>
     suspend fun deleteSession(id: String): Result<Unit>
+
+    /**
+     * 状态自愈：把「AI 分析失败但 aiState 已 SUCCESS」的会话改回 COMPLETED。
+     *
+     * 背景见 `LectureSessionDao.healProcessingStatus`。启动期跑一次，幂等，
+     * 返回受影响行数。
+     */
+    suspend fun healPartialAiStatus(): Result<Int>
     suspend fun deleteSessionWithFiles(id: String): Result<Unit>
     suspend fun updateVideoPath(id: String, videoPath: String): Result<Unit>
     suspend fun updateSummary(id: String, summaryText: String): Result<Unit>

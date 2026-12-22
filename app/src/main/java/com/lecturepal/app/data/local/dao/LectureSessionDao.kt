@@ -49,7 +49,7 @@ interface LectureSessionDao {
     /**
      * 定向改名 —— 只动 title 一列。
      *
-     * 🔴 此前改名走「getSessionById → copy(title) → upsertSession」的整行写回：
+     * 旧实现改名走「getSessionById → copy(title) → upsertSession」的整行写回：
      * 若此时合成服务正在回写 videoPath / 进度字段，改名会用读到的旧值把对方刚写入的
      * 结果冲掉（last-writer-wins），用户看到「合成完成了却没有视频」。
      * 返回受影响行数，0 表示会话不存在。
@@ -58,13 +58,28 @@ interface LectureSessionDao {
     suspend fun updateTitle(id: String, title: String): Int
 
     /**
-     * 只更新字幕产物路径，**不动** subtitleCueCount。
+     * 只更新字幕产物路径，不动 subtitleCueCount。
      *
      * 用于 [com.lecturepal.app.data.local.LegacySubtitleDirMigration] 搬迁老字幕文件：
      * 那种场景下字幕条数没变，重写 cueCount 反而要先把整行读出来。
      */
     @Query("UPDATE lecture_sessions SET subtitleSrtPath = :srtPath, subtitleVttPath = :vttPath WHERE lectureId = :id")
     suspend fun updateSubtitlePaths(id: String, srtPath: String?, vttPath: String?)
+
+    /**
+     * 状态自愈：AI 后来分析成功了，但整场状态还停在「AI 分析失败」。
+     *
+     * Worker 那一步 AI 失败会写 `PROCESSING_PARTIAL_AI_FAILED`；用户在分析页点
+     * 「重新分析」成功后只改了 `aiState`，整场状态没人回写，于是首页写「部分完成」、
+     * 详情页状态卡写「AI 分析 已完成」，两句话互相打脸（实机 40e1f5a6）。
+     * 只动「状态是 AI 失败 且 aiState 是 SUCCESS」的行，幂等，启动时跑一次即可。
+     */
+    @Query(
+        "UPDATE lecture_sessions SET processingStatus = :newStatus, processingProgress = 100, " +
+            "processingStage = 'COMPLETED', processingStageDetail = '处理完成' " +
+            "WHERE processingStatus = :fromStatus AND aiState = :aiState"
+    )
+    suspend fun healProcessingStatus(fromStatus: String, newStatus: String, aiState: String): Int
 
     /**
      * 字幕文件仍指向旧共享目录（`files/subtitles/`）的会话。
@@ -130,8 +145,8 @@ interface LectureSessionDao {
         cueCount: Int
     )
 
-    // ⚠️ 这些 SQL 字面量必须与 LectureSession.ProcessingStatus 常量保持一致。
-    // 原先只查 'PROCESSING_IN_PROGRESS'，但代码里从未写入过该值（实际写入的是
+    // 这些 SQL 字面量必须与 LectureSession.ProcessingStatus 常量保持一致。
+    // 原实现只查 'PROCESSING_IN_PROGRESS'，但代码里从未写入过该值（实际写入的是
     // 'PROCESSING_PENDING'），导致这两个查询恒为空、中断恢复流程失效。
 
     /** 尚未处理完成的会话（等待 Worker 或正在处理） */
@@ -145,7 +160,7 @@ interface LectureSessionDao {
      * 被中断、需要重试的会话（崩溃时留在非终态，或上次处理失败）。
      * 对应 [LectureSession.ProcessingStatus.RECOVERABLE]。
      *
-     * 🔴 移除了原先的 `AND isCompleted = 0`：stopRecording() 在写入 PROCESSING_PENDING
+     * 移除了原实现的 `AND isCompleted = 0`：stopRecording() 在写入 PROCESSING_PENDING
      * 的同时就置 isCompleted = 1（isCompleted 表示"录制已结束"，不是"处理已完成"），
      * 于是这个查询永远返回空集，中断恢复路径完全失效 —— 会话中途被杀后永不重试。
      */

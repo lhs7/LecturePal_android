@@ -64,7 +64,7 @@ class LectureRepoImpl @Inject constructor(
     /**
      * 删除讲座（含磁盘产物）。
      *
-     * 🔴 必须连文件一起删。此前这里只调 `deleteSessionById`，而真正删目录的
+     * 必须连文件一起删。旧实现这里只调 `deleteSessionById`，而真正删目录的
      * [deleteSessionWithFiles] 全仓零调用方 —— 每删一场讲座，`files/lecture/{id}/`
      * 下的原片 + 成片 + 矫正图（实测数百 MB）原样留在磁盘上，存储只增不减，
      * 用户只能「清除 App 数据」才能回收。
@@ -89,11 +89,30 @@ class LectureRepoImpl @Inject constructor(
 
     override suspend fun deleteSession(id: String): Result<Unit> = deleteSessionWithFiles(id)
 
+    override suspend fun healPartialAiStatus(): Result<Int> {
+        return try {
+            withContext(dispatcherProvider.io) {
+                val affected = database.lectureSessionDao().healProcessingStatus(
+                    fromStatus = LectureSession.ProcessingStatus.PARTIAL_AI_FAILED,
+                    newStatus = LectureSession.ProcessingStatus.COMPLETED,
+                    aiState = LectureSession.ProcessingSubState.SUCCESS
+                )
+                if (affected > 0) {
+                    LogTrack.i("healPartialAiStatus: $affected 条会话从「AI 分析失败」改回「已完成」")
+                }
+                Result.success(affected)
+            }
+        } catch (e: Exception) {
+            LogTrack.e("healPartialAiStatus error: ${e.message}", e)
+            Result.failure(500, "状态自愈失败: ${e.message}")
+        }
+    }
+
     override suspend fun deleteSessionWithFiles(id: String): Result<Unit> {
         return try {
             withContext(dispatcherProvider.io) {
                 val sessionDir = File(context.filesDir, "lecture/$id")
-                // 🔴 老会话的字幕文件可能仍指向共享目录 files/subtitles/（新版已固定落
+                // 老会话的字幕文件可能仍指向共享目录 files/subtitles/（新版已固定落
                 // 会话目录，历史数据由 LegacySubtitleDirMigration 搬迁）。删目录清不到
                 // 它们 —— 这里按 DB 里记的绝对路径补删一次，搬迁没跑成也不会漏文件。
                 deleteSubtitleFilesOutsideSessionDir(id, sessionDir)
@@ -114,7 +133,7 @@ class LectureRepoImpl @Inject constructor(
     }
 
     /**
-     * 删掉落在会话目录**之外**的字幕文件（历史 `files/subtitles/` 布局）。
+     * 删掉落在会话目录之外的字幕文件（历史 `files/subtitles/` 布局）。
      *
      * 会话目录内的文件随 `deleteRecursively()` 一起走，重复删只会是空操作，
      * 所以这里只补刀外部的；顺手把清空了的旧共享目录一起删掉。

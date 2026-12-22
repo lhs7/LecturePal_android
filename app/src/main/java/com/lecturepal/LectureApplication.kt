@@ -61,7 +61,7 @@ class LectureApplication : Application(), Configuration.Provider {
 
     private val applicationScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
-    // 🔴 WorkManager 2.12 起 Configuration.Provider 由方法改为属性
+    // WorkManager 2.12 起 Configuration.Provider 由方法改为属性
     // （getWorkManagerConfiguration() 已移除，override 旧签名会编译失败）。
     // 保持 getter 内实时 build：onCreate() 中调用时 Hilt 已注入 workerFactory。
     override val workManagerConfiguration: Configuration
@@ -71,7 +71,7 @@ class LectureApplication : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
-        // 🔴 CrashHandler 一直「写好了、DI 也提供了，但没人 register()」——
+        // CrashHandler 一直「写好了、DI 也提供了，但没人 register()」——
         // 等于这个 App 根本没有崩溃处理器：闪退后设备上没有任何 crash_*.log 可查
         // （这台 vivo 还只保留 E 级日志，事后基本无法定位）。
         crashHandler.register()
@@ -85,7 +85,7 @@ class LectureApplication : Application(), Configuration.Provider {
     /**
      * 启动时恢复被中断的后台处理。
      *
-     * 🔴 此前这个恢复路径完全不存在：getInterruptedSessions() 从 DAO 一路透出到
+     * 旧实现这个恢复路径完全不存在：getInterruptedSessions() 从 DAO 一路透出到
      * ILectureRepo，但全仓没有任何调用方。后果是 Worker 中途被杀（进程回收、OOM、
      * 设备重启）后，会话停在 PROCESSING_IN_PROGRESS 永不重试、永不恢复、也不显示进度。
      *
@@ -95,7 +95,7 @@ class LectureApplication : Application(), Configuration.Provider {
      */
     private fun recoverInterruptedSessions() {
         applicationScope.launch {
-            // 🔴 必须先搬矫正图再恢复 Worker：合成与播放页都直接读 DB 里的
+            // 必须先搬矫正图再恢复 Worker：合成与播放页都直接读 DB 里的
             // correctedImagePath 绝对路径，若 DB 已指向新位置而文件还在旧目录，
             // 那一刻读到的就是死链。详见 LegacyCorrectedDirMigration 的注释。
             legacyCorrectedMigration.migrateIfNeeded()
@@ -105,9 +105,13 @@ class LectureApplication : Application(), Configuration.Provider {
             // 没有 DB 行的会话目录是纯垃圾（#28 修复前的历史遗留），顺手回收。
             // 放在迁移之后：旧共享目录搬空后这里才好判断。
             orphanSessionDirCleanup.cleanUpIfNeeded()
-            // 老讲座的占位标题「未命名讲座」改成带时间的默认标题（2026-12-19）：
+            // 老讲座的占位标题「未命名讲座」改成带时间的默认标题：
             // 只动标题正好等于占位串的行，用户改过的一律不碰，幂等。
             legacyTitleRename.renameIfNeeded()
+            // 状态自愈：Worker 里 AI 失败留下 PARTIAL_AI_FAILED，
+            // 后来重新分析成功只改了 aiState —— 首页于是写「部分完成」、状态卡却写
+            // 「AI 分析 已完成」。只修「AI 失败 + aiState SUCCESS」这一种组合，幂等。
+            lectureRepo.healPartialAiStatus()
             // 让 WorkManager 先处理磁盘上已持久化的任务，再补漏
             delay(1000)
             val result = lectureRepo.getInterruptedSessions()

@@ -26,7 +26,7 @@ class AiAnalysisUseCase @Inject constructor(
     private val aiResultRepo: IAiResultRepo,
     private val encryptedPrefs: EncryptedPrefsManager,
     /**
-     * 厂商选择统一收口在这里（2026-12-22）。此前本类持有四个 Provider 并各写一遍
+     * 厂商选择统一收口在这里。旧实现本类持有四个 Provider 并各写一遍
      * when 分支，接一家新厂商要改四处；漏改就是「设置页显示已配好、分析却说未配置」。
      */
     private val providers: AiProviderRegistry
@@ -125,7 +125,7 @@ class AiAnalysisUseCase @Inject constructor(
         // 调用 AI 分析
         LogTrack.lectureI(lectureId, "AI_ANALYSIS_START",
             "provider=${provider.type.displayName} transcriptChars=${content.length}")
-        // 🔴 长讲座不能一次塞进去：两小时的课字幕三四万字，超上下文、
+        // 长讲座不能一次塞进去：两小时的课字幕三四万字，超上下文、
         // 又贵又慢，而且中段内容会被稀释。先分块逐段浓缩，再用浓缩结果做
         // 最终分析（map-reduce）。短内容仍然只发一次请求，行为不变。
         val chunks = TranscriptChunker.chunk(content)
@@ -151,12 +151,21 @@ class AiAnalysisUseCase @Inject constructor(
             lectureRepo.updateSummary(lectureId, result.summary)
         }
 
-        // 🔴 必须把 aiState 回写成 SUCCESS（2026-12-19 修）。
-        // 此前这里只写 summaryText，`aiState` 永远停在录制收尾时的
+        // 必须把 aiState 回写成 SUCCESS。
+        // 旧实现这里只写 summaryText，`aiState` 永远停在录制收尾时的
         // SKIPPED_NOT_CONFIGURED——于是详情页「处理状态」显示「AI 分析 未配置」，
-        // 而正下方就是完整的 AI 摘要，用户一眼看出自相矛盾（真机截图）。
+        // 而正下方就是完整的 AI 摘要，用户一眼看出自相矛盾（实机截图）。
+        //
+        // 整体状态也要一起修。Worker 里 AI 失败会把整场标成
+        // PARTIAL_AI_FAILED，用户在分析页点「重新分析」成功后 aiState 变 SUCCESS、
+        // 摘要也有了，processingStatus 却还停在「AI 分析失败」（实机 40e1f5a6 那场）。
+        // 只在原状态确实是 PARTIAL_AI_FAILED 时才升级，避免盖掉「字幕缺失」这类更严重的标记。
+        val healedStatus = lectureRepo.getSessionById(lectureId).data
+            ?.takeIf { it.processingStatus == LectureSession.ProcessingStatus.PARTIAL_AI_FAILED }
+            ?.let { LectureSession.ProcessingStatus.COMPLETED }
         lectureRepo.updateProcessingState(
             lectureId,
+            status = healedStatus,
             aiState = LectureSession.ProcessingSubState.SUCCESS
         )
 
@@ -172,7 +181,7 @@ class AiAnalysisUseCase @Inject constructor(
      *
      * @param history 此前已完成的问答，用于接住追问。这几家走原生协议、没有消息数组，
      *   所以历史以纯文本前缀并进 context。裁剪规则与 Agent 路径同一套
-     *   （[AgentHistory.trim]），**不要在这里另写一份**。
+     *   （[AgentHistory.trim]），不要在这里另写一份。
      */
     suspend fun askQuestion(
         lectureId: String,
@@ -236,9 +245,9 @@ class AiAnalysisUseCase @Inject constructor(
             provider.generateSummary("Hello", 10)
             Result.success("连接成功")
         } catch (e: Exception) {
-            // 🔴 这里只给「原因」，不加「连接失败」前缀：两个调用方（设置页 /
-            // 分析页）各自负责前缀。此前两边都加，分析页于是显示成
-            // 「连接失败: 连接失败: HTTP 401 ...」（2026-12-21 修）。
+            // 这里只给「原因」，不加「连接失败」前缀：两个调用方（设置页 /
+            // 分析页）各自负责前缀。旧实现两边都加，分析页于是显示成
+            // 「连接失败: 连接失败: HTTP 401 ...」。
             Result.failure(500, e.message ?: "未知错误")
         }
     }
@@ -246,7 +255,7 @@ class AiAnalysisUseCase @Inject constructor(
     /**
      * 持久化 Provider 的 API Key 到加密存储。
      *
-     * 🔴 此前调用 provider.configure(apiKey) 只设内存变量：
+     * 旧实现调用 provider.configure(apiKey) 只设内存变量：
      *   - 杀进程即丢，下次启动 isConfigured=false（设置页明明显示已配好）
      *   - 分析页的“API Key 弹窗”入口只存内存，根本没落盘
      * 现在统一存进 EncryptedPrefsManager，三个 Provider 已改为请求时实时读取，
@@ -255,8 +264,8 @@ class AiAnalysisUseCase @Inject constructor(
     suspend fun configureProvider(providerType: AiProviderType, apiKey: String): Result<Unit> {
         return withContext(Dispatchers.IO) {
             try {
-                // 🔴 必须检查返回值：Keystore 运行期失效时 encrypt 会失败并丢弃写入，
-                // 此前 saveApiKey 返回 Unit，UI 依旧显示"已保存" → 用户陷入
+                // 必须检查返回值：Keystore 运行期失效时 encrypt 会失败并丢弃写入，
+                // 旧实现 saveApiKey 返回 Unit，UI 依旧显示"已保存" → 用户陷入
                 // 「设置页保存成功但每次提示请先配置」。
                 if (!encryptedPrefs.saveApiKey(providerType.name, apiKey)) {
                     return@withContext Result.failure(

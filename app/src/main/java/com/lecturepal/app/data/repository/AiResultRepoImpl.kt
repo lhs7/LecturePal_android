@@ -5,6 +5,7 @@ import com.lecturepal.app.data.local.dao.AiResultDao
 import com.lecturepal.app.data.local.entity.AiResultEntity
 import com.lecturepal.app.data.local.escapeLike
 import com.lecturepal.app.domain.ai.AiAnalysisResult
+import com.lecturepal.app.domain.ai.AiOutputFormat
 import com.lecturepal.app.domain.ai.AiQA
 import com.lecturepal.app.domain.ai.KnowledgeEdge
 import com.lecturepal.app.domain.ai.KnowledgeGraph
@@ -94,16 +95,21 @@ class AiResultRepoImpl @Inject constructor(
     private fun AiResultEntity.toDomain(): AiAnalysisResult {
         return AiAnalysisResult(
             summary = summaryText,
+            // 读的时候也洗一遍：旧数据里已经存着
+            // `事件AB恰好发生一个的表示方法**` 这种残尾星号，用户不会为了格式重新分析一次。
+            // 清洗是纯函数、幂等，读侧兜一次比要求数据重跑便宜得多。
             keyPoints = try {
                 val arr = JSONArray(keyPointsJson)
-                (0 until arr.length()).map { arr.getString(it) }
+                (0 until arr.length()).map { AiOutputFormat.stripDecorations(arr.getString(it)) }
+                    .filter { it.isNotBlank() }
             } catch (_: Exception) { emptyList() },
             knowledgeGraph = try {
                 knowledgeGraphFromJson(knowledgeGraphJson)
             } catch (_: Exception) { KnowledgeGraph() },
             keywords = try {
                 val arr = JSONArray(keywordsJson)
-                (0 until arr.length()).map { arr.getString(it) }
+                (0 until arr.length()).map { AiOutputFormat.stripDecorations(arr.getString(it)) }
+                    .filter { it.isNotBlank() }
             } catch (_: Exception) { emptyList() },
             rawContent = ""
         )

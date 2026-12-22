@@ -20,19 +20,19 @@ import javax.inject.Singleton
 /**
  * Agent 的 LLM 客户端：OpenAI 兼容的 function calling。
  *
- * 为什么不直接复用 [OpenAiCompatibleProvider]：那个类实现的是 `AiProvider`
- * 的六个「一次性分析」方法，协议是**无工具**的 chat/completions。Agent 需要
+ * 不复用 [OpenAiCompatibleProvider]：该类实现的是 `AiProvider`
+ * 的六个「一次性分析」方法，协议是无工具的 chat/completions。Agent 需要
  * 的是 `tools` + `tool_calls` 的多轮协议，消息结构也不一样（assistant.tool_calls
  * 与 role=tool 的配对）。两者共用的只有 endpoint 解析与鉴权头，抽出来反而更绕。
  *
  * 覆盖范围：所有 OpenAI 兼容厂商（OpenAI、商汤日日新、DeepSeek、通义、智谱、Kimi、
  * 豆包、文心、混元、星火、MiniMax、硅基流动）。Claude 与 Gemini 的协议不同，
- * [AgentQaUseCase] 对它们退化成原来的单轮问答——**能用，只是没有工具**。
+ * [AgentQaUseCase] 对它们退化成原来的单轮问答——能用，只是没有工具。
  */
 @Singleton
 class OpenAiAgentLlmClient @Inject constructor(
     private val encryptedPrefs: EncryptedPrefsManager,
-    /** 厂商优先级与「当前厂商」口径统一走注册表，别再在客户端里另写一份顺序表。 */
+    /** 厂商优先级与「当前厂商」口径统一走注册表，客户端不得另写顺序表。 */
     private val providers: AiProviderRegistry
 ) : AgentLlmClient {
 
@@ -79,7 +79,7 @@ class OpenAiAgentLlmClient @Inject constructor(
                     }
                 })
                 put("tool_choice", toolChoice)
-                // 🔴 关掉并行工具调用：商汤真机实测一轮返回 3 个 tool_calls，
+                // 关掉并行工具调用：商汤实机实测一轮返回 3 个 tool_calls，
                 // 两轮就把 8 次预算吃光。串行执行还有个附带好处——UI 的轨迹行
                 // 是逐条配对 ToolStarted/ToolFinished 的，并行会打乱顺序。
                 put("parallel_tool_calls", false)
@@ -117,6 +117,9 @@ class OpenAiAgentLlmClient @Inject constructor(
 
             val response = connection.inputStream.bufferedReader().readText()
             parseTurn(JSONObject(response))
+        } catch (e: java.io.IOException) {
+            // 网络层错误翻成中文：否则问答页会原样显示 `Unable to resolve host ...`
+            throw IllegalStateException(networkErrorMessage(e) ?: (e.message ?: "网络请求失败"), e)
         } finally {
             connection.disconnect()
         }
@@ -145,7 +148,7 @@ class OpenAiAgentLlmClient @Inject constructor(
         return AgentTurn(content = content, toolCalls = calls)
     }
 
-    /** `arguments` 是 JSON **字符串**（OpenAI 规范），偶有厂商直接给对象。 */
+    /** `arguments` 是 JSON 字符串（OpenAI 规范），偶有厂商直接给对象。 */
     private fun parseArguments(raw: String): Map<String, Any?> {
         if (raw.isBlank()) return emptyMap()
         return try {
@@ -167,7 +170,7 @@ class OpenAiAgentLlmClient @Inject constructor(
 
     /**
      * 与 `AiAnalysisUseCase.getActiveProviderType()` 同一个口径（都来自 [AiProviderRegistry]）。
-     * 此前这里自己排了 OPEN_AI → CLAUDE → GEMINI → SENSENOVA，接入国产厂商后
+     * 旧实现这里自己排了 OPEN_AI → CLAUDE → GEMINI → SENSENOVA，接入国产厂商后
      * 两处顺序必然漂移，出现「分析用 DeepSeek、问答用 OpenAI」。
      */
     private fun activeProviderType(): AiProviderType = providers.activeType()

@@ -1,6 +1,8 @@
 package com.lecturepal.app.data.ai
 
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -58,5 +60,29 @@ class ApiErrorMessageTest {
         val longBody = "x".repeat(200)
         val message = apiErrorMessage("OpenAI", 400, longBody)
         assertTrue(message.contains("服务端返回：${"x".repeat(80)}"))
+    }
+
+    // ---- 网络层异常（2026-12-22 加） ----
+
+    @Test
+    fun `解析不到域名要提示检查网络而不是报英文原文`() {
+        val message = networkErrorMessage(java.net.UnknownHostException("token.sensenova.cn"))
+        assertNotNull(message)
+        assertTrue(message!!.contains("网络不可用"))
+        assertTrue(message.contains("token.sensenova.cn"))
+        assertTrue(message.contains("Wi-Fi"))
+    }
+
+    @Test
+    fun `超时与连接失败各有中文提示`() {
+        assertTrue(networkErrorMessage(java.net.SocketTimeoutException())!!.contains("请求超时"))
+        assertTrue(
+            networkErrorMessage(java.net.ConnectException("Connection refused"))!!.contains("连不上服务器")
+        )
+    }
+
+    @Test
+    fun `认不出的异常返回 null 交给上层保留原文`() {
+        assertNull(networkErrorMessage(IllegalStateException("别的错误")))
     }
 }
