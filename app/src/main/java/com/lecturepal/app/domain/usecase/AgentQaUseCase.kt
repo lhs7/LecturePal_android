@@ -10,7 +10,6 @@ import com.lecturepal.app.domain.agent.AgentRuntime
 import com.lecturepal.app.domain.agent.AgentToolSpec
 import com.lecturepal.app.domain.agent.AgentTurn
 import com.lecturepal.app.domain.agent.LectureAgentTools
-import com.lecturepal.app.domain.ai.AiProviderType
 import com.lecturepal.app.domain.repository.ILectureRepo
 import com.lecturepal.app.domain.repository.ISubtitleRepo
 import kotlinx.coroutines.flow.Flow
@@ -59,7 +58,10 @@ class AgentQaUseCase @Inject constructor(
         }
 
         val type = aiAnalysisUseCase.getActiveProviderType()
-        if (type != AiProviderType.OPEN_AI && type != AiProviderType.SENSENOVA) {
+        // 只有 OpenAI 兼容协议才走工具调用；Claude / Gemini 的原生协议适配器还没写。
+        // 用枚举上的 isOpenAiCompatible 判断，新接的国产厂商自动获得 Agent 能力，
+        // 不必回来改这里（此前写死 OPEN_AI / SENSENOVA 两个值）。
+        if (!type.isOpenAiCompatible) {
             emitAll(fallbackSingleShot(lectureId, question, history))
             return@flow
         }

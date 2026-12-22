@@ -100,6 +100,7 @@ import com.lecturepal.app.feature.ui.components.IconBadge
 import com.lecturepal.app.feature.ui.components.LectureTopBar
 import com.lecturepal.app.feature.ui.components.MarkdownText
 import com.lecturepal.app.feature.ui.components.PillTabRow
+import com.lecturepal.app.feature.ui.components.ProviderLogo
 import com.lecturepal.app.feature.ui.components.SectionLabel
 import com.lecturepal.app.feature.ui.components.SurfaceCard
 
@@ -394,6 +395,8 @@ private fun ProviderReAnalyzeBar(
                                     .padding(horizontal = 12.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                ProviderLogo(selectedProvider, Modifier.size(14.dp))
+                                Spacer(Modifier.width(6.dp))
                                 Text(
                                     selectedProvider.displayName,
                                     style = MaterialTheme.typography.labelMedium,
@@ -411,6 +414,9 @@ private fun ProviderReAnalyzeBar(
                         ) {
                             AiProviderType.implemented.forEach { provider ->
                                 DropdownMenuItem(
+                                    leadingIcon = {
+                                        ProviderLogo(provider, Modifier.size(18.dp))
+                                    },
                                     text = {
                                         Column {
                                             Text(provider.displayName, style = MaterialTheme.typography.titleSmall)
@@ -1236,6 +1242,9 @@ private fun ApiKeyDialog(
                     ) {
                         AiProviderType.implemented.forEach { provider ->
                             DropdownMenuItem(
+                                leadingIcon = {
+                                    ProviderLogo(provider, Modifier.size(18.dp))
+                                },
                                 text = {
                                     Column {
                                         Text(provider.displayName, style = MaterialTheme.typography.titleSmall)

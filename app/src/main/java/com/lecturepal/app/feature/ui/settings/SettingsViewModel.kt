@@ -18,10 +18,11 @@ import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 data class SettingsUiState(
-    // 只列出已实现的 provider；未实现的（DeepSeek/Qwen/智谱/Moonshot/百川）
-    // 此前会被误映射到 OpenAI，现在直接不提供选择
+    // 只列出已实现的 provider；未实现的（百川）此前会被误映射到 OpenAI，现在直接不提供选择
     val providers: List<AiProviderType> = AiProviderType.implemented,
-    val selectedProvider: AiProviderType = AiProviderType.OPEN_AI,
+    // 默认选国产第一家（商汤）：列表本身按「国产在前」排列，默认值也要跟得上，
+    // 否则新用户一进设置页看到的是排在最后的 OpenAI。
+    val selectedProvider: AiProviderType = AiProviderType.implemented.first(),
     val apiKey: String = "",
     val model: String = "",
     val baseUrl: String = "",
@@ -67,7 +68,7 @@ class SettingsViewModel @Inject constructor(
 
         _uiState.value = _uiState.value.copy(
             configuredProvider = currentProvider,
-            selectedProvider = currentProvider ?: AiProviderType.OPEN_AI,
+            selectedProvider = currentProvider ?: AiProviderType.implemented.first(),
             maskedApiKey = maskedKey,
             model = savedModel ?: (currentProvider?.defaultModel ?: ""),
             baseUrl = savedBaseUrl ?: (currentProvider?.defaultBaseUrl ?: ""),

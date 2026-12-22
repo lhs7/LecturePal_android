@@ -2,6 +2,7 @@ package com.lecturepal.app.domain.usecase
 
 import com.lecturepal.app.core.LogTrack
 import com.lecturepal.app.core.Result
+import com.lecturepal.app.data.ai.AiProviderRegistry
 import com.lecturepal.app.domain.ai.AiAnalysisResult
 import com.lecturepal.app.core.EncryptedPrefsManager
 import com.lecturepal.app.domain.ai.AiProvider
@@ -24,42 +25,22 @@ class AiAnalysisUseCase @Inject constructor(
     private val lectureRepo: ILectureRepo,
     private val aiResultRepo: IAiResultRepo,
     private val encryptedPrefs: EncryptedPrefsManager,
-    private val openAiProvider: com.lecturepal.app.data.ai.OpenAiProvider,
-    private val claudeAiProvider: com.lecturepal.app.data.ai.ClaudeAiProvider,
-    private val geminiAiProvider: com.lecturepal.app.data.ai.GeminiAiProvider,
-    private val senseNovaProvider: com.lecturepal.app.data.ai.SenseNovaProvider
+    /**
+     * 厂商选择统一收口在这里（2026-12-22）。此前本类持有四个 Provider 并各写一遍
+     * when 分支，接一家新厂商要改四处；漏改就是「设置页显示已配好、分析却说未配置」。
+     */
+    private val providers: AiProviderRegistry
 ) {
 
     private val TAG = "LecturePal_AI"
 
-    private fun getActiveProvider(): AiProvider {
-        return when {
-            openAiProvider.isConfigured -> openAiProvider
-            claudeAiProvider.isConfigured -> claudeAiProvider
-            geminiAiProvider.isConfigured -> geminiAiProvider
-            senseNovaProvider.isConfigured -> senseNovaProvider
-            else -> openAiProvider
-        }
-    }
+    private fun getActiveProvider(): AiProvider = providers.active()
 
-    fun getActiveProviderType(): AiProviderType {
-        return when {
-            openAiProvider.isConfigured -> AiProviderType.OPEN_AI
-            claudeAiProvider.isConfigured -> AiProviderType.CLAUDE
-            geminiAiProvider.isConfigured -> AiProviderType.GEMINI
-            senseNovaProvider.isConfigured -> AiProviderType.SENSENOVA
-            else -> AiProviderType.OPEN_AI
-        }
-    }
+    fun getActiveProviderType(): AiProviderType = providers.activeType()
 
     fun getProviderType(): AiProviderType = getActiveProvider().type
 
-    fun isAnyProviderConfigured(): Boolean {
-        return openAiProvider.isConfigured ||
-                claudeAiProvider.isConfigured ||
-                geminiAiProvider.isConfigured ||
-                senseNovaProvider.isConfigured
-    }
+    fun isAnyProviderConfigured(): Boolean = providers.isAnyConfigured()
 
     /**
      * 对讲座进行完整 AI 分析
@@ -293,11 +274,5 @@ class AiAnalysisUseCase @Inject constructor(
     }
 
     /** 把枚举映射到已实现的 Provider；未实现的返回 null（不再误映射到 OpenAI） */
-    private fun providerFor(providerType: AiProviderType): AiProvider? = when (providerType) {
-        AiProviderType.OPEN_AI -> openAiProvider
-        AiProviderType.CLAUDE -> claudeAiProvider
-        AiProviderType.GEMINI -> geminiAiProvider
-        AiProviderType.SENSENOVA -> senseNovaProvider
-        else -> null
-    }
+    private fun providerFor(providerType: AiProviderType): AiProvider? = providers.provider(providerType)
 }

@@ -55,7 +55,7 @@ class AiAnalysisViewModel @Inject constructor(
     private val _showApiKeyDialog = MutableStateFlow(false)
     val showApiKeyDialog: StateFlow<Boolean> = _showApiKeyDialog.asStateFlow()
 
-    private val _providerType = MutableStateFlow(AiProviderType.OPEN_AI)
+    private val _providerType = MutableStateFlow(AiProviderType.implemented.first())
     val providerType: StateFlow<AiProviderType> = _providerType.asStateFlow()
 
     private val _testResult = MutableStateFlow<String?>(null)

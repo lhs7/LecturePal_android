@@ -1,6 +1,7 @@
 package com.lecturepal.app.feature.ui.settings
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,14 +24,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.RecordVoiceOver
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -49,17 +47,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.lecturepal.R
+import com.lecturepal.app.domain.ai.AiProviderRegion
 import com.lecturepal.app.domain.ai.AiProviderType
 import com.lecturepal.app.feature.ui.components.ChipTone
 import com.lecturepal.app.feature.ui.components.IconBadge
 import com.lecturepal.app.feature.ui.components.LectureTopBar
+import com.lecturepal.app.feature.ui.components.ProviderLogo
 import com.lecturepal.app.feature.ui.components.SectionLabel
 import com.lecturepal.app.feature.ui.components.StatusChip
 import com.lecturepal.app.feature.ui.components.SurfaceCard
@@ -423,12 +426,14 @@ fun SettingsScreen(
             SurfaceCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(18.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconBadge(
-                            icon = Icons.Default.AutoAwesome,
-                            size = 44.dp,
-                            container = MaterialTheme.colorScheme.primaryContainer,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            iconSize = 22.dp
+                        // 2026-12-22：关于区改用 App 自己的图标（原先是一个通用星星，
+                        // 和「讲忆」没有关系）。直接取启动图标的前景图，圆角裁切。
+                        Image(
+                            painter = painterResource(R.drawable.ic_launcher_foreground),
+                            contentDescription = null,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
                         )
                         Spacer(Modifier.width(14.dp))
                         Column {
@@ -519,10 +524,12 @@ private fun StatusHero(configuredProvider: AiProviderType?) {
 }
 
 /**
- * 厂商选择：一排胶囊（图标 + 名称），选中填主色容器，已配置的加一个小圆点。
+ * 厂商选择：按「国内 / 海外」分组的胶囊（Logo + 名称），选中填主色容器，
+ * 已配置的加一个小圆点。
  *
- * 🔴 原先四张整宽卡片竖着排，一屏放不下，且「已配置」胶囊 + 单选圆点的视觉权重
- * 比厂商标名还高。改成胶囊后四家一行可容纳，选中厂商的说明放在下方一行。
+ * 🔴 2026-12-22 扩到 11 家国产 + 3 家海外：平铺会变成一大片没有层次的胶囊，
+ * 所以按归属分两段，国产在前（用户在国内，Key 与网络都更顺）。
+ * 顺序由 `AiProviderType.implemented`（枚举顺序）决定，这里不另排序。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -532,61 +539,62 @@ private fun ProviderSelector(
     configuredProvider: AiProviderType?,
     onSelect: (AiProviderType) -> Unit
 ) {
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        providers.forEach { provider ->
-            val selected = provider == selectedProvider
-            Surface(
-                shape = CircleShape,
-                color = if (selected) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surfaceContainerLow,
-                contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-                border = BorderStroke(
-                    1.dp,
-                    if (selected) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                ),
-                modifier = Modifier
-                    .height(40.dp)
-                    .clickable { onSelect(provider) }
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
+    AiProviderRegion.entries.forEach { region ->
+        val group = providers.filter { it.region == region }
+        if (group.isEmpty()) return@forEach
+        // 小一号的分组标题：外层「LLM 厂商」是 SectionLabel，这里再同级重复会没有层次
+        Text(
+            text = region.label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
+            letterSpacing = 1.sp
+        )
+        Spacer(Modifier.height(8.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            group.forEach { provider ->
+                val selected = provider == selectedProvider
+                Surface(
+                    shape = CircleShape,
+                    color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainerLow,
+                    contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    border = BorderStroke(
+                        1.dp,
+                        if (selected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                    ),
+                    modifier = Modifier
+                        .height(40.dp)
+                        .clickable { onSelect(provider) }
                 ) {
-                    Icon(
-                        providerIcon(provider),
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(provider.displayName, style = MaterialTheme.typography.labelMedium)
-                    if (configuredProvider == provider) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ProviderLogo(provider, Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Box(
-                            Modifier
-                                .size(6.dp)
-                                .background(MaterialTheme.colorScheme.tertiary, CircleShape)
-                        )
+                        Text(provider.displayName, style = MaterialTheme.typography.labelMedium)
+                        if (configuredProvider == provider) {
+                            Spacer(Modifier.width(6.dp))
+                            Box(
+                                Modifier
+                                    .size(6.dp)
+                                    .background(MaterialTheme.colorScheme.tertiary, CircleShape)
+                            )
+                        }
                     }
                 }
             }
         }
+        Spacer(Modifier.height(12.dp))
     }
-    Spacer(Modifier.height(8.dp))
     Text(
         text = selectedProvider.description,
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
-}
-
-private fun providerIcon(provider: AiProviderType) = when (provider) {
-    AiProviderType.OPEN_AI -> Icons.Default.Cloud
-    AiProviderType.CLAUDE -> Icons.Default.AutoAwesome
-    AiProviderType.GEMINI -> Icons.Default.Star
-    else -> Icons.Default.Cloud
 }

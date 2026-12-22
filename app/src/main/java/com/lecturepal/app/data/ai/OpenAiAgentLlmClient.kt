@@ -25,13 +25,15 @@ import javax.inject.Singleton
  * 的是 `tools` + `tool_calls` 的多轮协议，消息结构也不一样（assistant.tool_calls
  * 与 role=tool 的配对）。两者共用的只有 endpoint 解析与鉴权头，抽出来反而更绕。
  *
- * 覆盖范围：OpenAI / 商汤日日新 / 以及将来任何 OpenAI 兼容厂商（DeepSeek、通义、
- * 智谱、Moonshot、百川）。Claude 与 Gemini 的协议不同，[AgentQaUseCase] 对它们
- * 退化成原来的单轮问答——**能用，只是没有工具**。
+ * 覆盖范围：所有 OpenAI 兼容厂商（OpenAI、商汤日日新、DeepSeek、通义、智谱、Kimi、
+ * 豆包、文心、混元、星火、MiniMax、硅基流动）。Claude 与 Gemini 的协议不同，
+ * [AgentQaUseCase] 对它们退化成原来的单轮问答——**能用，只是没有工具**。
  */
 @Singleton
 class OpenAiAgentLlmClient @Inject constructor(
-    private val encryptedPrefs: EncryptedPrefsManager
+    private val encryptedPrefs: EncryptedPrefsManager,
+    /** 厂商优先级与「当前厂商」口径统一走注册表，别再在客户端里另写一份顺序表。 */
+    private val providers: AiProviderRegistry
 ) : AgentLlmClient {
 
     private val TAG = "LecturePal_AI"
@@ -164,19 +166,11 @@ class OpenAiAgentLlmClient @Inject constructor(
     }
 
     /**
-     * 与 `AiAnalysisUseCase.getActiveProviderType()` 相同的优先级。
-     * 保持同步：两处口径不一致会出现「分析用商汤、问答用 OpenAI」的诡异现象。
+     * 与 `AiAnalysisUseCase.getActiveProviderType()` 同一个口径（都来自 [AiProviderRegistry]）。
+     * 此前这里自己排了 OPEN_AI → CLAUDE → GEMINI → SENSENOVA，接入国产厂商后
+     * 两处顺序必然漂移，出现「分析用 DeepSeek、问答用 OpenAI」。
      */
-    private fun activeProviderType(): AiProviderType {
-        val order = listOf(
-            AiProviderType.OPEN_AI,
-            AiProviderType.CLAUDE,
-            AiProviderType.GEMINI,
-            AiProviderType.SENSENOVA
-        )
-        return order.firstOrNull { !encryptedPrefs.getApiKey(it.name).isNullOrBlank() }
-            ?: AiProviderType.OPEN_AI
-    }
+    private fun activeProviderType(): AiProviderType = providers.activeType()
 }
 
 private fun AgentMessage.toJson(): JSONObject = when (this) {
