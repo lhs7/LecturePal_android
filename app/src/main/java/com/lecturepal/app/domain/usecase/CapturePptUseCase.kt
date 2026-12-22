@@ -81,7 +81,7 @@ class CapturePptUseCase @Inject constructor(
                 var correctedCount = 0
 
                 images.forEach { image ->
-                    // 🔴 此前只检查 correctedImagePath == null 才矫正，但旧的低分结果
+                    // 旧实现只检查 correctedImagePath == null 才矫正，但旧的低分结果
                     // （MODE_FALLBACK_LOW_CONFIDENCE / 检测失败）已经有 correctedImagePath
                     // 指向原图或扭曲图，会被跳过永远不重试。改为：只有 MODE_CORRECTED
                     // （成功矫正）才跳过，其余一律重新矫正。

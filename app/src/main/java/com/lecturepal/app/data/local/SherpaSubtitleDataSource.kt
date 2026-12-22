@@ -29,7 +29,7 @@ import javax.inject.Inject
  *     因此 PCM 解码后需先 /32768 转浮点。
  *  2. Sherpa 自带端点检测（enableEndpoint + isEndpoint + reset），能可靠地按停顿
  *     切句。旧 Vosk 的端点检测对连续中文几乎不触发，只能靠 PARTIAL_STABLE_MS /
- *     MAX_CUE_MS 兜底 hack（那是真机上"整段只出 1 条字幕"的根源）。本实现用
+ *     MAX_CUE_MS 兜底 hack（那是实机上"整段只出 1 条字幕"的根源）。本实现用
  *     isEndpoint 落一条完整 cue 并 reset，彻底去掉该 hack，切句更自然。
  *  3. 结果直接来自 result.tokens + result.timestamps（每 token 起始时间，秒），
  *     不需要解析 Vosk 的 JSON。
@@ -63,7 +63,7 @@ class SherpaSubtitleDataSource @Inject constructor(
     /**
      * 取识别器（常驻缓存，不需要归还）。
      *
-     * 🔴 这里**不能**自己缓存 recognizer 引用：本类是 @Singleton，缓存下来就绕过
+     * 这里不能自己缓存 recognizer 引用：本类是 @Singleton，缓存下来就绕过
      * SherpaModelManager 的生命周期管理（release 后再用 = JNI 悬空指针）。
      */
     private suspend fun obtainRecognizer(): OnlineRecognizer {
@@ -151,9 +151,9 @@ class SherpaSubtitleDataSource @Inject constructor(
                 var totalPcmBytes = 0L
                 var cumulativeTimeMs = 0L
                 var lastProgressLog = 0L
-                // 🔴 result.timestamps 是**相对当前 stream** 的时间（每次 reset 归零），
-                // 不是相对整段音频。此前直接拿它当绝对时间写进 SRT，于是每段都从
-                // 0.1~0.4s 开始、彼此重叠 —— 真机字幕全挤在开头，和音频完全对不上。
+                // result.timestamps 是相对当前 stream 的时间（每次 reset 归零），
+                // 不是相对整段音频。旧实现直接拿它当绝对时间写进 SRT，于是每段都从
+                // 0.1~0.4s 开始、彼此重叠 —— 实机字幕全挤在开头，和音频完全对不上。
                 // sherpa 官方示例也只做 segment 编号、不管绝对时间（见
                 // k2-fsa/sherpa-onnx c-api-examples/streaming-zipformer-c-api.c）。
                 // 这里自己累计：每 reset 一次，就把「当前已解码的音频时长」记为下一段起点。
@@ -266,7 +266,7 @@ class SherpaSubtitleDataSource @Inject constructor(
         if (cleaned.isEmpty()) return
 
         // timestamps 相对本段起点 → 加上 segmentStartMs 得到整段音频里的绝对时间。
-        // 少了这一步，每段字幕都会落在音频开头并互相重叠（真机已复现）。
+        // 少了这一步，每段字幕都会落在音频开头并互相重叠（实机已复现）。
         val startMs = if (timestamps.isNotEmpty()) {
             (segmentStartMs + (timestamps.first() * 1000).toLong()).coerceAtLeast(0L)
         } else {
@@ -353,7 +353,7 @@ class SherpaSubtitleDataSource @Inject constructor(
     /**
      * 重采样到 16kHz（线性插值，升降采样都支持）。
      *
-     * 🔴 此前源采样率 <16kHz 时（ratio ≥ 1.0）原样返回 → 按错误采样率喂模型，
+     * 旧实现源采样率 <16kHz 时（ratio ≥ 1.0）原样返回 → 按错误采样率喂模型，
      * 识别必乱码（#26）。录制管线固定 44.1kHz，上采样路径是外部音频的兜底。
      */
     private fun resampleTo16kHz(pcmData: ByteArray, sourceSampleRate: Int): ByteArray {
@@ -431,8 +431,8 @@ class SherpaSubtitleDataSource @Inject constructor(
         c in '一'..'鿿' || c in '㐀'..'䶿' ||
             c in '　'..'〿' || c in '＀'..'￯'
 
-    // 🔴 不提供 release()：recognizer 是 SherpaModelManager 持有的单例（有意常驻
-    // 缓存，省去每次转写重载 ~95MB 模型）。此前这里的 release() 会释放那个单例，
+    // 不提供 release()：recognizer 是 SherpaModelManager 持有的单例（有意常驻
+    // 缓存，省去每次转写重载 ~95MB 模型）。旧实现这里的 release() 会释放那个单例，
     // 是双重所有权地雷（#26），已删除。生命周期由 SherpaModelManager 统一管理。
 
     fun isModelAvailable(): Boolean {

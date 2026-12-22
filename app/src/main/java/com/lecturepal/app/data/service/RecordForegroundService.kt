@@ -35,9 +35,8 @@ class RecordForegroundService : BaseForegroundService() {
     private var currentLectureId = ""
     private var recordingDurationMs = 0L
 
-    // 时长刷新循环（1Hz）。🔴 此前 updateRecordingDuration() 每次 onStartCommand
-    // 都 new Handler + 匿名 Runnable 起一条自链循环，重复启动会叠加多条，每条
-    // 每秒重建整个 Notification。提成字段 + 重入守卫，保证全局只有一条。
+    // 时长刷新循环（1Hz）。必须保证全局只有一条：每次 onStartCommand 都新建
+    // Handler + 匿名 Runnable 的自链循环会叠加，且每秒重建整个 Notification。
     private val durationHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var durationUpdaterRunning = false
     private val durationUpdater = object : Runnable {
@@ -57,7 +56,7 @@ class RecordForegroundService : BaseForegroundService() {
         const val ACTION_STOP_RECORDING = "stop_recording"
         const val ACTION_CAPTURE_IMAGE = "capture_image"
 
-        // WakeLock 超时兜底（3 小时）：此前 acquire() 无 timeout，异常路径
+        // WakeLock 超时兜底（3 小时）：旧实现 acquire() 无 timeout，异常路径
         // onDestroy 未执行时 PARTIAL_WAKE_LOCK 只能等进程死才释放，一直耗电。
         private const val WAKELOCK_TIMEOUT_MS = 3 * 60 * 60 * 1000L
     }

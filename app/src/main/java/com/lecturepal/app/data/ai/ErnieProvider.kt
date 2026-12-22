@@ -10,7 +10,7 @@ import javax.inject.Singleton
  *
  * - Base URL：`https://qianfan.baidubce.com/v2`（v2 才是 OpenAI 兼容入口，
  *   老版 `/wenxinworkshop/...` 是另一套原生协议，不要填错）。
- * - Key：新版 Bearer API Key 形如 `bce-v3/ALTAK-…/…`，要**整串**粘贴。
+ * - Key：新版 Bearer API Key 形如 `bce-v3/ALTAK-…/…`，要整串粘贴。
  */
 @Singleton
 class ErnieProvider @Inject constructor(

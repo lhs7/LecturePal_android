@@ -72,7 +72,7 @@ class PlaybackViewModel @Inject constructor(
         _message.value = null
     }
 
-    /** 用户拒绝了「读相册视频」权限：说清楚为什么找不回，别只留一个没反应的按钮。 */
+    /** 用户拒绝了「读相册视频」权限：明确告知无法找回的原因，不能留下无响应的按钮。 */
     fun onAlbumPermissionDenied() {
         _message.value = "没有相册权限，无法从《讲忆》相册里找回这段视频"
     }
@@ -102,12 +102,12 @@ class PlaybackViewModel @Inject constructor(
              * 原始摄像头录像路径（`video_*.mp4`）。
              *
              * 合成成功后 [LectureSession.videoPath] 会被改写成 `final_*.mp4`，
-             * 原片路径就不再出现在库表里；用户要求「合成版为主、原片也保留可看」，
+             * 原片路径就不再出现在库表里；合成版为主、原片仍可回看，
              * 所以由 ViewModel 单独反查并随状态一起下发。
              */
             val rawVideoPath: String? = null,
             /**
-             * 真正能播的地址（#52，2026-12-19）：DB 里 [LectureSession.videoPath]
+             * 真正能播的地址（#52）：DB 里 [LectureSession.videoPath]
              * 指向的文件还在就用它，不在就去相册反查 `Movies/讲忆` 里的成片。
              *
              * 可能是文件绝对路径，也可能是 `content://media/...`——播放器两种都认。
@@ -124,7 +124,7 @@ class PlaybackViewModel @Inject constructor(
             /**
              * 库表记了 [LectureSession.audioPath]，但磁盘上找不到这个文件。
              *
-             * 🔴 「字段非空」不等于「文件还在」（2026-12-21 真机，会话 c7952653）：
+             * 「字段非空」不等于「文件还在」（实机，会话 c7952653）：
              * 那场 24 分钟的讲座恢复后只剩字幕和抓拍图，音频 / 录像都没回来，而
              * DB 里两列路径都在。状态卡只判字段非空，于是写着「音频 已生成」，
              * 旁边视频写「待合成」——用户看到的是一个根本不存在的音频和一个
@@ -168,7 +168,7 @@ class PlaybackViewModel @Inject constructor(
     private var sessionWatchJob: Job? = null
 
     /**
-     * 决定播放页用哪个视频源（#52，2026-12-19）。
+     * 决定播放页用哪个视频源（#52）。
      *
      * 顺序：DB 里记的路径文件存在且非空 → 直接用；否则去相册找这场讲座的成片。
      * 第二条是给「卸载重装 / `connectedAndroidTest` 清空私有目录」兜底的：
@@ -228,7 +228,7 @@ class PlaybackViewModel @Inject constructor(
     /**
      * 处理还没到终态时，持续订阅这场讲座的 DB 行。
      *
-     * 🔴 `getSessionById` 是一次性查询，页面打开后 DB 再变化不会反映到 UI：
+     * `getSessionById` 是一次性查询，页面打开后 DB 再变化不会反映到 UI：
      * 录完立刻点进详情页 →「字幕 暂无 / AI 待处理」；几分钟后 ASR 跑完，
      * 首页胶囊已经变成「待合成」，而这个页面依旧显示「暂无」，只能返回再进。
      * 此时点「合成视频」还会合成出一个没有烧录字幕的视频。
@@ -246,7 +246,7 @@ class PlaybackViewModel @Inject constructor(
                 .collect { session ->
                     if (session == null) return@collect
                     val current = _uiState.value
-                    // 只在「已加载」时刷新，别把 Composing / Rebuilding 等瞬时态覆盖掉
+                    // 只在「已加载」时刷新，不要覆盖 Composing / Rebuilding 等瞬时态
                     if (current is UiState.Loaded) {
                         // 视频源要跟着重算：处理完成 / 合成回写都会改 videoPath，
                         // 只更新 session 会让播放按钮仍指向旧路径（或空）。
@@ -299,9 +299,8 @@ class PlaybackViewModel @Inject constructor(
     /**
      * 重新生成字幕与摘要（从已有音频重跑 ASR）。
      *
-     * 🔴 此前这个方法叫 composeVideo、UI 按钮叫「合成视频」，但实际做的是重跑
-     * 字幕+摘要——用户点「合成视频」永远不会生成视频，且 isVideoGenerated 恒为
-     * false，导致反复重试。现在改名为真实行为。
+     * 方法名必须反映真实行为：旧版本叫 composeVideo，执行的却是重跑字幕与摘要，
+     * 点「合成视频」永远不会生成视频，且 isVideoGenerated 恒为 false。
      *
      * 真正的视频合成由 [composeVideo] 启动 [ComposeForegroundService] 完成
      * （Media3 Transformer：幻灯片+音频→MP4，再烧录字幕），结果回写
@@ -317,7 +316,7 @@ class PlaybackViewModel @Inject constructor(
                 val result = localAiSummaryUseCase.generateSubtitles(lectureId, "")
                 if (result.isSuccess) {
                     _rebuildProgress.value = 70
-                    // 🔴 摘要必须真的走 Provider。此前调的是
+                    // 摘要必须真的走 Provider。旧实现调的是
                     // LocalAiSummaryUseCase.generateSummary()，它只做
                     // `subtitles.joinToString(" ")`，不读 key、不调任何 Provider，
                     // 等于把整段字幕拼成一行当"摘要"。
@@ -385,7 +384,7 @@ class PlaybackViewModel @Inject constructor(
      * 后台启动前台服务，Worker 里那一次可能被系统拒绝；用户打开这一页时应用在
      * 前台，一定能启动。
      *
-     * 🔴 刻意不复用 [composeVideo]：那个方法会把 uiState 置成 Composing 并阻塞
+     * 刻意不复用 [composeVideo]：那个方法会把 uiState 置成 Composing 并阻塞
      * 轮询最长 15 分钟，用户一进页面就看不到内容。这里只启动服务 + 安静轮询，
      * 完成后再刷新数据。
      */
@@ -394,7 +393,7 @@ class PlaybackViewModel @Inject constructor(
     @androidx.annotation.OptIn(UnstableApi::class)
     private fun autoComposeIfNeeded(session: LectureSession) {
         if (session.isComposedVideo || session.imageCount <= 0) return
-        // 音频文件没了就别自动合成：校验输入必然失败，只会把会话推进 Failed
+        // 音频文件缺失时不自动合成：校验输入必然失败，只会把会话推进 Failed
         // 并弹一条看不懂的报错（会话 c7952653 恢复后即如此）
         if (isRecordedFileMissing(session.audioPath)) return
         if (session.processingStatus !in composableStates) return
@@ -436,7 +435,7 @@ class PlaybackViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.Main) {
             _uiState.value = UiState.Composing
 
-            // 🔴 记住合成前的 videoPath。此前轮询用 isVideoGenerated 判断完成，
+            // 记住合成前的 videoPath。旧实现轮询用 isVideoGenerated 判断完成，
             // 但录制成功后 isVideoGenerated 已经是 true（LectureSessionManager:379），
             // 导致轮询第一次就通过——合成服务还没跑完就认为完成了，videoPath 还是原始录像。
             // 改为等 videoPath 变化：ComposeForegroundService 完成后会 updateVideoPath
@@ -454,8 +453,8 @@ class PlaybackViewModel @Inject constructor(
                 return@launch
             }
 
-            // 🔴 完成监测改为 Room Flow 订阅：DB 回写 videoPath 的瞬间即触发，
-            // 不再每秒查一次 DB（此前 1s×最多 900 次轮询，#27）。
+            // 完成监测改为 Room Flow 订阅：DB 回写 videoPath 的瞬间即触发，
+            // 不再每秒查一次 DB（旧实现 1s×最多 900 次轮询，#27）。
             // 失败检测仍靠 isComposing 1s 轮询（轻量、够用）。
             val finished = withTimeoutOrNull(900_000L) {
                 awaitComposeFinished(lectureId, originalVideoPath)
@@ -478,7 +477,7 @@ class PlaybackViewModel @Inject constructor(
      * 等合成完成。true = videoPath 已回写（成功）；false = 服务结束但未回写（失败/未启动）。
      *
      * 两路竞速：Room Flow 监听完成（即时）+ 1s 轮询 isComposing 检测失败。
-     * 失败语义与此前一致：观察到「合成中→结束」但 videoPath 没变，或服务
+     * 失败语义与旧实现一致：观察到「合成中→结束」但 videoPath 没变，或服务
      * 30 秒内都没进入合成状态（启动失败/被系统拒绝），判失败。
      */
     private suspend fun awaitComposeFinished(lectureId: String, originalVideoPath: String): Boolean =
@@ -495,11 +494,11 @@ class PlaybackViewModel @Inject constructor(
             val failureWatch = launch(Dispatchers.Default) {
                 var sawComposing = false
                 var attempts = 0
-                // 🔴 合成结束到 DB 回写之间有「保存相册 + updateVideoPath」两段工作
+                // 合成结束到 DB 回写之间有「保存相册 + updateVideoPath」两段工作
                 // （ComposeForegroundService 的 Step 6/7），isComposing 在
                 // composeVideo() 返回时就已经变 false，此时 DB 还没写。
-                // 此前一看到 isComposing=false 立即判失败 → 合成成功却提示
-                // 「视频合成失败」（真机复现）。改为合成结束后给 20 秒宽限期，
+                // 旧实现一看到 isComposing=false 立即判失败 → 合成成功却提示
+                // 「视频合成失败」（实机复现）。改为合成结束后给 20 秒宽限期，
                 // 期间只等不判；真正的成功信号由上面的 Room Flow 立刻送达。
                 var endedAtMs = 0L
                 while (true) {

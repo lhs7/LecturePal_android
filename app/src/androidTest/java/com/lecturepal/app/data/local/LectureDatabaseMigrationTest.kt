@@ -14,9 +14,9 @@ import java.util.LinkedHashSet
  *
  * 🔴 背景：这些测试是为一次真实事故补的。capture_images 在 v5 新增 correctionStatus、
  * v6 新增 correctionMode + sessionRelativeMs、v7 新增 galleryUri，但对应的
- * MIGRATION_5_6 / MIGRATION_6_7 里**完全没有**这几条 ALTER TABLE。
+ * MIGRATION_5_6 / MIGRATION_6_7 里完全没有这几条 ALTER TABLE。
  * 结果 Room 期望 11 列、升级用户的库只有 8 列 → onOpen schema 校验失败 →
- * 当时又挂着 fallbackToDestructiveMigration()，于是**整库被静默清空**，
+ * 当时又挂着 fallbackToDestructiveMigration()，于是整库被静默清空，
  * 用户的全部录制记录 / 字幕 / 图片 / AI 结果直接丢失。
  *
  * 只能从 v4 起测：schemas/ 目录下没有 1/2/3 的 schema JSON。

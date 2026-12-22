@@ -9,7 +9,7 @@ import javax.inject.Singleton
  * 讯飞星火。OpenAI 兼容协议，实现见 [OpenAiCompatibleProvider]。
  *
  * - Base URL：`https://spark-api-open.xf-yun.com/v1`（通用 HTTP 版）。
- * - 鉴权：Bearer 里放的是控制台的 **APIPassword**，不是 APPID / APIKey。
+ * - 鉴权：Bearer 里放的是控制台的 APIPassword，不是 APPID / APIKey。
  * - 模型：`4.0Ultra` / `generalv3.5`(Max) / `generalv3`(Pro) / `lite`(免费)。
  */
 @Singleton

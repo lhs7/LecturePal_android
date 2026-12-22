@@ -112,7 +112,7 @@ import java.time.ZoneId
 /**
  * 讲座详情页。
  *
- * 2026-12-17 视觉精修（软著说明书截图用）：
+ * 视觉精修（软著说明书截图用）：
  * - 顶部大标题 + 日期/时长/张数/状态一行元信息，重命名收进铅笔图标。
  * - 四个 Tab 从「四个 56dp 大色块按钮」改为一条分段胶囊轨道。
  * - 会话 Tab：处理状态改成 2×2 + 1 的瓦片网格（图标 + 标签 + 状态色），
@@ -151,7 +151,7 @@ fun PlaybackScreen(
     // 从搜索结果点进来：字幕加载完后切到「字幕」Tab 并滚到命中的那条。
     // +1 是列表顶部的「点按任意一行可修正识别文本」提示项。
     //
-    // 🔴 只做一次。此前每次 `subtitles` 变化（编辑后重载、处理完成后重拉）都会重跑：
+    // 只做一次。旧实现每次 `subtitles` 变化（编辑后重载、处理完成后重拉）都会重跑：
     // 用户切到「会话」Tab 再改一条字幕，就被硬拉回「字幕」Tab 并滚到搜索命中项。
     var didScrollToHit by rememberSaveable(lectureId) { mutableStateOf(false) }
     LaunchedEffect(initialSubtitleId, subtitles) {
@@ -211,7 +211,7 @@ fun PlaybackScreen(
                     Spacer(Modifier.height(12.dp))
 
                     // 用 weight(1f) 吃掉 Tab 栏之外的剩余高度。
-                    // 🔴 原来直接放 fillMaxSize() 的子组件：Column 给子项的是完整高度
+                    // 原来直接放 fillMaxSize() 的子组件：Column 给子项的是完整高度
                     // 而非剩余高度，总高会超出一个 TabBar（~56dp），外层又没有
                     // verticalScroll，导致 SessionTab 底部的操作按钮被推出屏幕。
                     Box(modifier = Modifier.weight(1f)) {
@@ -313,7 +313,7 @@ private fun SessionHeader(
     videoFileMissing: Boolean = false,
     videoFromAlbum: Boolean = false
 ) {
-    // 🔴 胶囊与状态卡必须同一口径（2026-12-21）：本机成片丢了、相册副本还在时，
+    // 胶囊与状态卡必须同一口径：本机成片丢了、相册副本还在时，
     // 标题下面写「待合成」、状态卡写「在相册」、合成按钮写「缺少音频，无法合成」，
     // 三处各说各的。胶囊也认「文件在不在」：能播的就是「已合成」，只是副本在相册。
     val status = when {
@@ -419,7 +419,7 @@ fun SessionTab(
     val uiState by viewModel.uiState.collectAsState()
     val isComposing = uiState is PlaybackViewModel.UiState.Composing
     val exportingNotes by viewModel.exportingNotes.collectAsState()
-    // 🔴 判据必须是「解析出来的地址」而不是 session.videoPath：私有目录被清空后
+    // 判据必须是「解析出来的地址」而不是 session.videoPath：私有目录被清空后
     // DB 里仍留着路径字符串（非空），用它判断会给出一个点了必然报错的播放按钮。
     val canPlay = !videoSource.isNullOrEmpty()
 
@@ -469,7 +469,7 @@ fun SessionTab(
             Spacer(Modifier.height(8.dp))
             SectionLabel("操作", modifier = Modifier.padding(bottom = 8.dp))
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                // 🔴 这里原来是 5 个 fillMaxWidth 的实心 Button 竖排——全是最高权重，
+                // 这里原来是 5 个 fillMaxWidth 的实心 Button 竖排——全是最高权重，
                 // 没有主次，也看不出哪项做过没有，整屏像个 demo。按 Material 3 的
                 // 权重分级重做（一个界面只允许一个 filled）：
                 //   filled   → 播放（唯一主操作）
@@ -538,7 +538,7 @@ fun SessionTab(
                 FilledTonalButton(
                     onClick = { viewModel.composeVideo(lectureId) },
                     modifier = Modifier.fillMaxWidth().height(50.dp),
-                    // 🔴 音频文件已经不在磁盘上时不让点：合成必然挂在校验输入那一步，
+                    // 音频文件已经不在磁盘上时不让点：合成必然挂在校验输入那一步，
                     // 用户只会收到一条看不懂的报错（会话 c7952653 恢复后就是这样）。
                     enabled = !isComposing && !audioFileMissing,
                     shape = RoundedCornerShape(18.dp)
@@ -673,7 +673,7 @@ fun SessionTab(
 /**
  * 处理状态：一行四格 + 一行 AI。
  *
- * 🔴 原实现是「卡片里再套 2×2 瓦片」，5 个圆角块把首屏吃掉近四成，
+ * 原实现是「卡片里再套 2×2 瓦片」，5 个圆角块把首屏吃掉近四成，
  * 而内容不过是「已合成 / 已生成 / 329 条 / 296 张」这几个词——和顶部
  * 胶囊（已合成 · 24:40 · 296 张）几乎重复。现在压成一行统计格：
  * 同样的信息量，高度从约 110dp 降到约 56dp，首屏能露出操作区。
@@ -685,12 +685,12 @@ private fun StatusGrid(
     videoFromAlbum: Boolean,
     audioFileMissing: Boolean
 ) {
-    // 🔴 「视频」这一列判的是**合成产物在不在**，不是「录制时有没有摄像头录像」。
-    // isComposedVideo 同时认 final_（有字幕）和 slideshow_（无字幕成品）——此前只认
+    // 「视频」这一列判的是合成产物在不在，不是「录制时有没有摄像头录像」。
+    // isComposedVideo 同时认 final_（有字幕）和 slideshow_（无字幕成品）——旧实现只认
     // final_，无字幕讲座合成完这里仍写「待合成」，右边却是「音频 已生成」，
-    // 上面还挂着「合成视频」按钮，用户看到的状态自相矛盾（2026-12-21）。
+    // 上面还挂着「合成视频」按钮，用户看到的状态自相矛盾。
     //
-    // 🔴 而且「库表里有路径」不等于「文件还在」（同一天的真机反例，会话 c7952653）：
+    // 而且「库表里有路径」不等于「文件还在」（同一天的实机反例，会话 c7952653）：
     // 那场 24 分钟的讲座恢复后只剩字幕和抓拍图，音频 / 录像都没回来，DB 两列路径
     // 却都在。只判字段非空就会写出一个根本不存在的音频。所以先问磁盘、再问状态。
     val videoText = when {
@@ -727,7 +727,7 @@ private fun StatusGrid(
         session.transcriptionState == LectureSession.ProcessingSubState.FAILED -> TileState.Error
         else -> TileState.Neutral
     }
-    // 🔴 AI 状态不能只看 session.aiState（2026-12-19 用户发现的显示矛盾）：
+    // AI 状态不能只看 session.aiState（用户发现的显示矛盾）：
     // 手动在「AI 分析」页跑过分析后，库里 aiState 仍是录制收尾时写的
     // SKIPPED_NOT_CONFIGURED，于是这里显示「未配置」，而正下方就是完整摘要。
     // 判据改成「有没有产出」优先：有 summaryText 就是已完成。
@@ -792,7 +792,7 @@ private fun StatusGrid(
 /**
  * 统计格里的一列：状态点 + 值 + 小标题。
  *
- * 2026-12-19 调：原来把「值」整串染成状态色，四列全绿时像一排警报灯，
+ * 原实现把「值」整串染成状态色，四列全绿时像一排警报灯，
  * 反而看不出哪个真有问题。现在状态只用一个小圆点表达，值本身用墨色，
  * 只有失败/缺失才染成 error——一块状态卡里最多出现一个「红点」。
  */
@@ -871,9 +871,8 @@ private fun SummaryCard(session: LectureSession) {
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         ) {
             Column(modifier = Modifier.padding(18.dp)) {
-                // 🔴 AI 摘要本身是 Markdown（模型输出 `**重点**`、`- 条目`、`## 标题`）。
-                // 此前这里用 Text(summary) 直接渲染，星号和井号原样显示——2026-12-20
-                // 用户在「总结」里看到 `**` 才发现。LLM 产出的文本一律走 MarkdownText。
+                // AI 摘要本身是 Markdown（模型输出 `重点`、`- 条目`、`## 标题`）。
+                // 旧实现用 Text(summary) 直接渲染，星号和井号原样显示。LLM 产出的文本一律走 MarkdownText。
                 MarkdownText(
                     markdown = summary,
                     baseStyle = MaterialTheme.typography.bodyLarge,
@@ -966,7 +965,7 @@ fun SubtitlesTab(
                         )
                         // 置信度是识别质量的辅助信息，不是阅读主体：正常识别（≥0.8）
                         // 不打扰阅读，只有偏低的才提示——否则每一行都挂一句「置信度 0.9」，
-                        // 整页像调试面板（真机截图观感）。
+                        // 整页像调试面板（实机截图观感）。
                         if (subtitle.confidence < 0.8f) {
                             Text(
                                 text = "识别置信度较低（${(subtitle.confidence * 100).toInt()}%）",
@@ -1119,7 +1118,7 @@ fun ImagesTab(
             modifier = Modifier.fillMaxSize()
         )
     } else {
-        // 🔴 2026-12-19 真机事故：DB 里可能残留「记录还在、文件没了」的行
+        // 实机事故：DB 里可能残留「记录还在、文件没了」的行
         // （实测一场 296 条只剩 30 个文件）。缺失的格子不再逐个渲染，改成
         // 顶部一条汇总提示——否则 266 个「文件已丢失」占位会把还能看的图淹没。
         val existing = remember(images) {
@@ -1197,15 +1196,15 @@ private fun ImageTile(
     // 卡片整体可点：进全屏查看器（原图 / 缩放）。网格里是 Crop 过的
     // 16:9 缩略图，看不清 PPT 小字，必须给一条「看大图」的路。
     SurfaceCard(modifier = Modifier.fillMaxWidth(), onClick = onClick, contentPadding = 0.dp) {
-        // 🔴 必须传 File 而非裸路径字符串：imagePath 是 /data/.../foo.jpg
+        // 必须传 File 而非裸路径字符串：imagePath 是 /data/.../foo.jpg
         // 这种无 scheme 的绝对路径，Coil 2.x 的 String→Uri 映射对无 scheme
         // 的 Uri 不匹配任何 fetcher（FileUriFetcher 只认 file://），会静默
         // 加载失败、图片空白——表现为“图片看不了”。传 File 则走 FileUriMapper
         // 映射成 file:// Uri，正常加载。
         //
-        // 2026-12-19：真机出现 DB 有记录、磁盘没文件的会话（296 条记录只剩
+        // 实机出现 DB 有记录、磁盘没文件的会话（296 条记录只剩
         // 30 个文件），这类格子原来是一片空白。现在显式标「文件已丢失」，
-        // 别再让用户以为是加载慢。
+        // 避免让用户误以为加载慢。
         val fileExists = remember(imagePath) { File(imagePath).exists() }
         if (!fileExists) {
             Box(

@@ -81,7 +81,7 @@ import kotlinx.coroutines.launch
  * - 双击放大到 2.5x（以点击点为锚点）/ 再双击还原
  * - 点按空白处隐藏 / 显示顶部信息条
  *
- * 🔴 为什么不直接 `AsyncImage` + `clickable` 就完事：详情页的缩略图网格是
+ * 不直接使用 `AsyncImage` + `clickable`：详情页的缩略图网格是
  * `ContentScale.Crop` 的 16:9 卡片，PPT 截图被裁掉左右或上下；缩放要看
  * 小字必须拿原图。这里 Coil 请求 [Size.ORIGINAL]（不降采样），配合
  * `ContentScale.Fit` 完整显示整张图。
@@ -120,7 +120,7 @@ fun ImageViewerScreen(
         return
     }
 
-    // 🔴 2026-12-19 真机事故：DB 里有 296 条抓拍记录，磁盘上只剩 30 个文件
+    // 实机事故：DB 里有 296 条抓拍记录，磁盘上只剩 30 个文件
     // （files/lecture/{id}/image_*.jpg 被丢了一大批，原因未查明）。
     // 查看器原来直接按 DB 列表建页，缺失文件走 Coil 的 onError → 没有任何
     // 兜底 UI → 整页纯黑，用户以为「放大后黑屏」。现在两件事：
@@ -142,7 +142,7 @@ fun ImageViewerScreen(
         initialPage = startPage.coerceIn(0, shown.lastIndex)
     ) { shown.size }
 
-    // 是否看原图。矫正不可靠（真机实测大量误检），给用户一个显式对照入口。
+    // 是否看原图。矫正不可靠（实机实测大量误检），给用户一个显式对照入口。
     var showOriginal by rememberSaveable { mutableStateOf(false) }
     var chromeVisible by remember { mutableStateOf(true) }
 
@@ -237,7 +237,7 @@ fun ImageViewerScreen(
 
 /** 卡片上展示的图与查看器保持同一口径：只有真正矫正成功的才用矫正图。
  *
- *  2026-12-19：矫正图也可能单独丢失（迁移/清理），这时必须退回原图，
+ *  矫正图也可能单独丢失（迁移/清理），这时必须退回原图，
  *  否则明明有原图却显示「图片解码失败」。 */
 private fun viewerImagePath(image: CaptureImage, showOriginal: Boolean): String {
     val corrected = image.correctedImagePath
@@ -264,7 +264,7 @@ private fun correctionLabel(image: CaptureImage, showOriginal: Boolean): String 
  * 单页可缩放图片。
  *
  * 手势分两个 `pointerInput`：
- * - 变换（缩放 / 拖动）用 [awaitEachGesture] 手写循环，而**不是**
+ * - 变换（缩放 / 拖动）用 [awaitEachGesture] 手写循环，而不是
  *   `detectTransformGestures`：后者会吞掉所有事件，[HorizontalPager]
  *   再也收不到横向拖动，导致「放大后只能停在当前张」。
  *   这里只在「两指」或「已放大」时消费事件；缩放到边缘时放行给 Pager。
@@ -408,8 +408,8 @@ fun ZoomableImagePage(
                     // 原图解码（2256x4000 约 36MB/张）。Pager 同时只留当前页 +
                     // 相邻页，配合 Coil 内存缓存不会同时解码十几张。
                     .size(CoilSize.ORIGINAL)
-                    // 🔴 allowHardware(false)：Coil 默认解 HARDWARE 位图，而
-                    // hardware bitmap 在软件画布上会**静默不画**（coil #1560），
+                    // allowHardware(false)：Coil 默认解 HARDWARE 位图，而
+                    // hardware bitmap 在软件画布上会静默不画（coil #1560），
                     // 表现就是纯黑。查看器是全项目唯一请求 ORIGINAL 大图的地方，
                     // 这里显式退回软件位图，宁可多占一点 Java 堆也不留这条黑屏路径。
                     .allowHardware(false)
@@ -422,7 +422,7 @@ fun ZoomableImagePage(
                 modifier = Modifier
                     .fillMaxSize()
                     // 缩放比例进无障碍描述：读屏用户能知道当前放大到多少；
-                    // 同时给仪器测试一个确定的断言点（像素比对在真机抓帧不稳）。
+                    // 同时给仪器测试一个确定的断言点（像素比对在实机抓帧不稳）。
                     .semantics { stateDescription = "缩放 ${(scale * 100).toInt()}%" }
                     .graphicsLayer {
                         scaleX = scale
@@ -447,7 +447,7 @@ fun ZoomableImagePage(
 /**
  * 缺文件 / 解码失败时的占位。
  *
- * 为什么值得单独写：真机出现过 DB 有 296 条记录、磁盘只剩 30 个文件的情况，
+ * 必要性：实机出现过 DB 有 296 条记录、磁盘只剩 30 个文件的情况，
  * 缺文件原来走 Coil onError 后什么都不画，整页纯黑，用户以为是缩放坏了。
  */
 @Composable

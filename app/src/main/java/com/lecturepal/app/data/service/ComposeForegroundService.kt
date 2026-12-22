@@ -28,9 +28,10 @@ import kotlinx.coroutines.launch
 /**
  * 视频合成前台服务
  *
- * 🔴 此前这里的 startCompose() 是假桩：`val result = Result.success<Uri>()` 硬编码成功，
- * 通知瞬间显示"合成完成"却没产出任何视频。
- * 现在改为真正执行：
+ * startCompose() 必须真正执行合成并回写结果，不能直接返回成功——否则通知会显示
+ * 「合成完成」，实际没有任何视频产出。
+ *
+ * 执行步骤：
  *   1. 读取讲座音频（lecture_sessions.audioPath）
  *   2. 读取矫正后的 PPT 抓拍图（capture_images，用 sessionRelativeMs 作为时间轴）
  *   3. 读取字幕（subtitles 表，按 startTimeMs/endTimeMs 作时间轴）
@@ -229,7 +230,7 @@ class ComposeForegroundService : BaseForegroundService() {
             var prev = 0L
             for (i in 0 until n) {
                 val raw = sorted[i].sessionRelativeMs
-                // 🔴 第一张图必须从 0 开始，不能用 sessionRelativeMs（比如 3s）。
+                // 第一张图必须从 0 开始，不能用 sessionRelativeMs（比如 3s）。
                 // 否则首尾图时长之和不等于音频总长：视频轨短了"首次抓拍间隔"那么多，
                 // 画面整体左移、与音频/字幕错位，结尾还会黑屏。
                 // 语义上也合理：抓拍前的时刻，屏幕上本就是这张 PPT。
@@ -250,7 +251,7 @@ class ComposeForegroundService : BaseForegroundService() {
                 maxOf(totalMs, start + MIN_IMAGE_DURATION_MS)
             }
             val durationUs = (end - start) * 1000L
-            // 🔴 只在"成功矫正"（MODE_CORRECTED）时才用矫正图。旧的低分回退结果
+            // 只在"成功矫正"（MODE_CORRECTED）时才用矫正图。旧的低分回退结果
             // 虽然也有 correctedImagePath，但内容是扭曲废片或原图副本；直接用它
             // 会让合成视频里出现变形幻灯片。回退原图更安全。
             val useCorrected = img.correctionMode == com.lecturepal.app.data.local.PerspectiveCorrector.MODE_CORRECTED &&
@@ -284,7 +285,7 @@ class ComposeForegroundService : BaseForegroundService() {
     private fun startProgressPolling(): Job {
         return coroutineScope.launch {
             try {
-                // 🔴 Media3 1.4.1 的 transformer.getProgress() 在部分视频上会提前停在 ~60%
+                // Media3 1.4.1 的 transformer.getProgress() 在部分视频上会提前停在 ~60%
                 // （issue #1804，1.1.1/1.2.1 正常），直到 onCompleted 才跳 100%。表现是进度条
                 // 卡住"像死了"几分钟，最后突然完成。这里加平滑回退：真实进度停滞超过
                 // STALL_THRESHOLD_MS 后，按停滞时长把显示值缓慢推向 SMOOTHED_PROGRESS_CAP
@@ -328,7 +329,7 @@ class ComposeForegroundService : BaseForegroundService() {
     private fun cancelCompose() {
         LogTrack.d("Canceling video composition", currentLectureId, "COMPOSE_CANCEL")
         coroutineScope.launch {
-            // 🔴 先完成取消再 stopSelf：此前 launch 后立刻 stopSelf，onDestroy 的
+            // 先完成取消再 stopSelf：旧实现 launch 后立刻 stopSelf，onDestroy 的
             // cancelChildren 会把这条取消协程一并杀掉，transformer.cancel() 可能
             // 从未执行，导出成孤儿（半成品残留、进度停更）。
             media3ComposeDataSource.cancelCompose()
@@ -377,7 +378,7 @@ class ComposeForegroundService : BaseForegroundService() {
     }
 
     override fun onDestroy() {
-        // 🔴 兜底取消正在跑的 Transformer，防止服务被系统销毁/异常停止后导出成孤儿。
+        // 兜底取消正在跑的 Transformer，防止服务被系统销毁/异常停止后导出成孤儿。
         // 必须走主线程同步入口（onDestroy 就在主线程，满足 Transformer 线程约束）；
         // 仅靠下面 cancelChildren → suspendCancellableCoroutine 的 invokeOnCancellation
         // 会在任意线程调 transformer.cancel()，不可靠。两道兜底都保留。

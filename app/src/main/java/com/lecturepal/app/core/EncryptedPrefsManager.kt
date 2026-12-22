@@ -23,26 +23,26 @@ import javax.inject.Singleton
 /**
  * 加密 API Key 存储（#10：已从 security-crypto 迁出）
  *
- * 存储方案：**Android Keystore AES/GCM（值加密）+ 普通 SharedPreferences（持久化）**
+ * 存储方案：Android Keystore AES/GCM（值加密）+ 普通 SharedPreferences（持久化）
  *   - key 本体是 AndroidKeyStore 里的不可导出 256 位 AES key，不落盘
  *   - 每个值 = Base64(12 字节 IV ‖ GCM 密文)，key 名（api_key_xxx 等）不敏感保持明文
  *   - UI 只显示掩码：••••••••abcd
  *
- * 为什么持久化层不用 DataStore（TODO #10 原文建议 DataStore，此处有意偏离）：
- * 本类的调用契约是**同步 getter 实时读盘**（三个 AI Provider 的 apiKey/model 都是
- * 非 suspend 属性 getter，见 CLAUDE.md「Provider 装配方式」——勿回退）。DataStore
+ * 持久化层不使用 DataStore（有意偏离 TODO #10 的建议）：
+ * 本类的调用契约是同步 getter 实时读盘（三个 AI Provider 的 apiKey/model 都是
+ * 非 suspend 属性 getter，见 CLAUDE.md「Provider 装配方式」）。DataStore
  * 的读取是 Flow/suspend，要兼容同步 getter 只能 runBlocking 或加内存缓存，
  * 两者都会破坏现有契约或重新引入"杀进程后状态不一致"的旧 bug。SharedPreferences
  * 做持久化 + Keystore 做加密，安全性等价且保持同步 API 不变。
  *
- * 🔴 容错处理（沿用 #1 的哲学，勿回退）：
+ * 容错处理：
  * Keystore key 可能因系统升级 / 锁屏凭据变更而永久失效（KeyPermanentlyInvalidatedException），
  * 或密文校验失败（AEADBadTagException）。策略：初始化失败 → 删 keystore alias +
  * 清存储文件重建（代价仅是用户重填 key）；单值解密失败 → 该值按"未配置"返回 null。
  * 宁可丢 key，不让 app 崩或静默失效。
  *
  * 旧数据迁移：security-crypto 已 EOL（1.1.0 稳定版即宣布终止支持），但其 AAR 暂时
- * 保留在依赖里，**仅供** 首次启动时把旧 `lecturepal_secure_prefs` 里的 key 迁移到新
+ * 保留在依赖里，仅供 首次启动时把旧 `lecturepal_secure_prefs` 里的 key 迁移到新
  * 存储，迁移完成后旧文件删除。确认线上无旧版残留后可移除该依赖（见 OPTIMIZATION_TODO #10）。
  */
 @Singleton
@@ -55,7 +55,7 @@ class EncryptedPrefsManager @Inject constructor(
         return try {
             openAndMigrate()
         } catch (e: Exception) {
-            // 🔴 Keystore 损坏 / key 永久失效：删 alias + 清文件后重建一次。
+            // Keystore 损坏 / key 永久失效：删 alias + 清文件后重建一次。
             // 丢掉已存的 key，但比整 app 崩溃或静默失效好——用户重填一次即可恢复。
             Log.e(TAG, "加密存储初始化失败，尝试清空重建", e)
             try {
@@ -98,7 +98,7 @@ class EncryptedPrefsManager @Inject constructor(
                 )
                 var migrated = 0
                 legacy.all.forEach { (key, value) ->
-                    // 🔴 必须用参数传入的 store：此时还在 `prefs` 属性初始化器里，
+                    // 必须用参数传入的 store：此时还在 `prefs` 属性初始化器里，
                     // this.prefs 尚未赋值（为 null），走 encrypt(key, value) 会被静默丢弃。
                     if (value is String && encrypt(store, key, value)) migrated++
                 }
@@ -148,8 +148,8 @@ class EncryptedPrefsManager @Inject constructor(
     /**
      * 判断是否为「key 已不可用」类异常。
      *
-     * 🔴 `KeyPermanentlyInvalidatedException` 实际由 `Cipher.init` 抛出，**不是**
-     * `KeyGenerator.generateKey` —— 此前把它 catch 在 generateSecretKey 外层，
+     * `KeyPermanentlyInvalidatedException` 实际由 `Cipher.init` 抛出，不是
+     * `KeyGenerator.generateKey` —— 旧实现把它 catch 在 generateSecretKey 外层，
      * 基本是条死路径：进程启动后 Keystore 条目失效时，每次 encrypt 都直接返回
      * false 被丢弃，而设置页仍显示「已保存」，Provider 的 getApiKey 恒为 null。
      */

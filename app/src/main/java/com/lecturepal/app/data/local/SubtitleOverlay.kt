@@ -19,17 +19,17 @@ import com.lecturepal.app.domain.model.Subtitle
 /**
  * 把整场讲座的字幕烧录进视频画面的叠加层。
  *
- * 时间轴前提：本叠加层只能挂在**单个** [androidx.media3.transformer.EditedMediaItem]
+ * 时间轴前提：本叠加层只能挂在单个 [androidx.media3.transformer.EditedMediaItem]
  * 上使用（即对一个已经合成好的整段视频做二次烧录）。原因是 Media3 的
- * `EditedMediaItemSequence` 会把序列里每个 item 的效果时间戳按**该 item 本地
- * 从 0 起算**传给叠加层（见 SequenceAssetLoader.queueInputTexture 的实现），
+ * `EditedMediaItemSequence` 会把序列里每个 item 的效果时间戳按该 item 本地
+ * 从 0 起算传给叠加层（见 SequenceAssetLoader.queueInputTexture 的实现），
  * 而不是整段视频的全局时间——挂在多图序列上会让字幕时间错位。因此合成流程是：
  *   Pass 1：图片+音频 → slideshow.mp4（无字幕）
  *   Pass 2：slideshow.mp4 + 本叠加层 → final.mp4（单 item，时间轴即全局）
  *
- * 🔴 为什么继承 [BitmapOverlay] 而不是 Media3 自带的 [androidx.media3.effect.TextOverlay]：
- * TextOverlay 内部硬编码 `new TextPaint()`（默认**黑色**画笔，字号固定 100px），
- * 且布局宽度 = 文本实测宽度，**不会自动换行**。真机后果（已抽帧确认）：
+ * 继承 [BitmapOverlay] 而不用 Media3 自带的 [androidx.media3.effect.TextOverlay]：
+ * TextOverlay 内部硬编码 `new TextPaint()`（默认黑色画笔，字号固定 100px），
+ * 且布局宽度 = 文本实测宽度，不会自动换行。实机后果（已抽帧确认）：
  *   1. 黑字落在画面底部的黑色信箱边里 → 完全看不见；
  *   2. 一行 17 个汉字 × 100px ≈ 1700px > 1280 画布 → 右半句被裁掉。
  * 自绘后颜色、字号（按画布宽度比例）、换行宽度、半透明底条全部可控。
@@ -72,7 +72,7 @@ class SubtitleOverlay private constructor(
         // 画布变了，缓存失效
         cachedText = null
         cachedBitmap = null
-        // 关键诊断：这里打出来的是叠加层**实际看到的画布**。画布朝向现在跟随
+        // 关键诊断：这里打出来的是叠加层实际看到的画布。画布朝向现在跟随
         // 素材（横屏素材 → 1280x720，竖屏 → 720x1280，见 Media3ComposeDataSource
         // .chooseCanvasSize），所以这里可能是横也可能是竖，不再写死预期值。
         android.util.Log.i("LecturePal_Subtitle",
@@ -121,8 +121,8 @@ class SubtitleOverlay private constructor(
      * 在竖屏画面上会像一条黑色横杠，观感很差。
      */
     private fun render(text: String): Bitmap {
-        // 字号取画布**短边**的 4.5%（720 短边 → 32px）。
-        // 🔴 原来按宽度算：竖屏画布 720 宽时没问题，但画布改成横屏 1280x720 后
+        // 字号取画布短边的 4.5%（720 短边 → 32px）。
+        // 原来按宽度算：竖屏画布 720 宽时没问题，但画布改成横屏 1280x720 后
         // 会变成 57px，占画面高度 8%，字大得像标题。按短边算两种朝向一致。
         val textSizePx = (minOf(frameWidth, frameHeight) * 0.045f).coerceAtLeast(18f)
         val paint = TextPaint().apply {
@@ -133,7 +133,7 @@ class SubtitleOverlay private constructor(
         }
 
         // 单行最宽不超过画布 88%，超出自动折行（TextOverlay 的致命缺陷之一）。
-        // ⚠️ StaticLayout.width 恒等于传给 Builder 的约束宽度，不是文字实际宽度；
+        // StaticLayout.width 恒等于传给 Builder 的约束宽度，不是文字实际宽度；
         // 若直接用 layout.width 算底条宽度，底条会永远撑满 88% 画布、变成一条
         // 黑横杠。所以先用 measureText 量出实际宽度，再以它为约束建布局。
         val maxTextWidth = (frameWidth * 0.88f).toInt().coerceAtLeast(1)
@@ -176,7 +176,7 @@ class SubtitleOverlay private constructor(
     }
 
     override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
-        // ⚠️ Media3 1.9 起：OverlaySettings 变成 androidx.media3.common 里的**接口**，
+        // Media3 1.9 起：OverlaySettings 变成 androidx.media3.common 里的接口，
         // 原来的 effect.OverlaySettings.Builder 已删除；逐帧设置改由实现类
         // StaticOverlaySettings.Builder 构造（TextureOverlay.getOverlaySettings
         // 每帧仍会被回调）。

@@ -9,8 +9,8 @@ import kotlinx.coroutines.sync.withLock
 /**
  * 中文二元组召回：给每行字幕打分，取命中最多的若干行。
  *
- * 为什么不上向量检索：讲座字幕的术语高度重复（"矩阵""秩""行列式"），
- * 二元组命中的召回在这个规模（几千行）上足够，而且**纯函数可单测**。
+ * 不使用向量检索：讲座字幕的术语高度重复（"矩阵""秩""行列式"），
+ * 二元组命中的召回在这个规模（几千行）上足够，而且纯函数可单测。
  * 见 docs/AGENT-ARCHITECTURE.md 3.2。
  *
  * 全部零分时返回前 [limit] 行而不是空——让模型至少能看到开场内容，
@@ -62,7 +62,7 @@ class LectureAgentTools(
         cachedSubtitles ?: subtitleRepo.getSubtitlesByLectureId(lectureId).also { cachedSubtitles = it }
     }
 
-    // 🔴 `all` 必须声明在三个工具属性**之后**：Kotlin 的属性按源码顺序初始化，
+    // `all` 必须声明在三个工具属性之后：Kotlin 的属性按源码顺序初始化，
     // 提前引用会拿到尚未赋值的 null（类型非空，编译器不报错，运行时才炸）。
     val all: List<AgentTool> by lazy { listOf(searchSubtitles, getTranscript, getLectureMeta) }
 

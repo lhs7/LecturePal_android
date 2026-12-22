@@ -44,10 +44,8 @@ import com.lecturepal.app.domain.model.LectureSession
 /**
  * 全应用共用的视觉组件。
  *
- * 2026-12-17 新增：此前每个页面各写各的 Surface / Card / 胶囊，圆角 8/16/18/50
- * 混用、状态色到处硬编码，同一个“已合成”在首页和详情页长得不一样。
- * 现在统一收口到这里，改一处全站生效——这也是软著说明书截图能看起来
- * “像一个产品而不是几页 demo”的前提。
+ * 卡片、胶囊与状态色的定义统一收口到这里：同一状态（如「已合成」）在首页与详情页
+ * 必须长得一样。页面内不得另写 Surface / Card 或硬编码状态色。
  */
 
 /** 分区小标题：全大写感的小字 + 宽字距，用来分隔列表区块。 */
@@ -122,19 +120,19 @@ fun StatusChip(
 /**
  * 讲座状态的统一口径（首页卡片 / 详情页头 / 状态区共用）。
  *
- * 🔴 状态必须综合 processingStatus，不能只看 isVideoGenerated/isComposedVideo。
- * 此前只有三分支：非合成产物一律显示「处理中」——处理已 COMPLETED 但没合成
+ * 状态必须综合 processingStatus，不能只看 isVideoGenerated/isComposedVideo。
+ * 旧实现只有三分支：非合成产物一律显示「处理中」——处理已 COMPLETED 但没合成
  * （比如只有字幕+摘要、或合成失败）的会话，在首页永远显示「处理中」，
- * 用户以为卡死（真机会话 646c1c39 即如此）。顺序即优先级。
+ * 用户以为卡死（实机会话 646c1c39 即如此）。顺序即优先级。
  */
 data class SessionStatus(val label: String, val tone: ChipTone)
 
 /**
  * @param videoMissing 库里记了视频路径、磁盘上却找不到文件（判据 `isMediaFileMissing`）。
  *   首页列表会传它——否则恢复丢失文件之后，详情页写「视频丢失」、首页还写「已合成」，
- *   同一场讲座两个页面各说各的（2026-12-21）。
+ *   同一场讲座两个页面各说各的。
  *
- * 🔴 处理状态（失败 / 处理中 / 部分完成）排在 `videoMissing` 前面：
+ * 处理状态（失败 / 处理中 / 部分完成）排在 `videoMissing` 前面：
  * 处理失败但录像还在的会话，用户要做的是重试处理；写「视频丢失」会盖掉真正的原因。
  */
 fun sessionStatus(session: LectureSession, videoMissing: Boolean = false): SessionStatus {
@@ -157,7 +155,7 @@ fun sessionStatus(session: LectureSession, videoMissing: Boolean = false): Sessi
 }
 
 /**
- * 基础卡片：暖白纸面 + 1dp 细描边 + 20dp 圆角，**不加投影**。
+ * 基础卡片：暖白纸面 + 1dp 细描边 + 20dp 圆角，不加投影。
  * 大厂 App 的列表基本都用“描边 + 明度差”分层，投影只留给浮层（对话框/菜单），
  * 否则卡片一多整屏发脏。
  */

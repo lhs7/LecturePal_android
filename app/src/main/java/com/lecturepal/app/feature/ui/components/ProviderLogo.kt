@@ -12,9 +12,9 @@ import com.lecturepal.R
 import com.lecturepal.app.domain.ai.AiProviderType
 
 /**
- * 厂商 Logo（2026-12-22 加）。
+ * 厂商 Logo。
  *
- * 路径直接取自 LobeHub Icons 的品牌图形（MIT 许可），**没有自己重画**：
+ * 路径直接取自 LobeHub Icons 的品牌图形（MIT 许可），没有自己重画：
  * 用户明确要求「原版有的就不要自己生成」。这些是单色路径，统一用
  * `LocalContentColor` 着色，跟着选中的胶囊/菜单项走，不额外引入品牌色，
  * 以免破坏「学院笔记本」色板（CLAUDE.md 的硬编码 hex 约束）。

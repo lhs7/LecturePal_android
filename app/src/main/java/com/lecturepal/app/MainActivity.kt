@@ -25,9 +25,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private var onPermissionsResult: (Boolean) -> Unit = {}
-    // 🔴 null = 当前没有页面要用音量键拍照。此时必须把音量键**交还给系统**，
+    // null = 当前没有页面要用音量键拍照。此时必须把音量键交还给系统，
     // 否则 Activity 会全局吞掉音量键：播放页按音量键系统音量纹丝不动
-    // （真机症状：「播放视频没声音、还调不了」）。此前默认值是空 lambda `{}`，
+    // （实机症状：「播放视频没声音、还调不了」）。旧实现默认值是空 lambda `{}`，
     // onKeyDown 照样 return true 消费掉按键，是同一个坑。
     private var onVolumeKeyPressed: (() -> Unit)? = null
 
@@ -67,10 +67,10 @@ class MainActivity : ComponentActivity() {
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         val callback = onVolumeKeyPressed
         if (callback != null && isVolumeKey(keyCode)) {
-            // 🔴 只在非重复的 ACTION_DOWN 触发一次拍照。
-            // 此前 onKeyDown 与 onKeyUp 都触发回调：一次按压 = 两次回调，
+            // 只在非重复的 ACTION_DOWN 触发一次拍照。
+            // 旧实现 onKeyDown 与 onKeyUp 都触发回调：一次按压 = 两次回调，
             // 第一次拍照完成(~500ms)后 key-up/长按 repeat 再拍一张 →
-            // 按一次音量键 count +2（真机日志：44.7s 与 45.5s 连续两张）。
+            // 按一次音量键 count +2（实机日志：44.7s 与 45.5s 连续两张）。
             // key-up 与 repeat 事件一律消费掉、不再回调。
             if (event?.repeatCount == 0) {
                 callback()

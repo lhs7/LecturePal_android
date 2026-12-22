@@ -10,7 +10,7 @@ import org.junit.Test
  * Agent 运行时的行为测试（2026-12-19 加）。
  *
  * 用 FakeLlmClient 驱动，不碰网络与 API Key：Agent 的价值一半在 Prompt，
- * 另一半在**运行时约束**（步数、预算、错误回灌），后者必须锁死在单测里——
+ * 另一半在运行时约束（步数、预算、错误回灌），后者必须锁死在单测里——
  * 这些路径用真模型很难稳定复现，一旦退化就是线上无限循环或账单爆炸。
  */
 class AgentRuntimeTest {

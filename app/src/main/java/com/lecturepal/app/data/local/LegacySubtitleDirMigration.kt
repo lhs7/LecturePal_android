@@ -10,26 +10,26 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * 把旧版本写在**共享目录** `files/subtitles/` 里的 SRT/VTT 搬回各自会话的目录。
+ * 把旧版本写在共享目录 `files/subtitles/` 里的 SRT/VTT 搬回各自会话的目录。
  *
  * 背景（见 [ScopedStorageDataSource.createSubtitleFile] 的注释）：旧 Worker 把字幕
  * 写进共享的 `files/subtitles/lecture_<id 前 8 位>.{srt,vtt}`。新写入早已固定落
- * `files/lecture/{lectureId}/subtitles.{srt,vtt}`，但**历史文件没人搬**——
+ * `files/lecture/{lectureId}/subtitles.{srt,vtt}`，但历史文件没人搬——
  * `deleteSessionWithFiles()` 只删会话目录，这些文件既清不掉也找不到主人，
  * 属于「删了课存储不降」的另一条尾巴。
  *
  * 搬迁规则与 [LegacyCorrectedDirMigration] 一致：
  *  1. 逐行查 `subtitleSrtPath` / `subtitleVttPath` 仍指向旧目录的 `lecture_sessions`；
  *  2. 文件搬到 `files/lecture/{lectureId}/subtitles.{srt,vtt}`（DB 存的是绝对路径，
- *     不更新 DB 就是死链），**只更新路径两列**，不动 subtitleCueCount；
+ *     不更新 DB 就是死链），只更新路径两列，不动 subtitleCueCount；
  *  3. 旧目录里没被任何 DB 行引用的残留（会话已删）直接清掉；
  *  4. 旧目录空了就删，之后再进来第一行提前返回 —— 天然幂等。
  *
- * ⚠️ 顺序是「先复制 → 再写 DB → 最后删旧文件」，而不是直接 rename：
+ * 顺序是「先复制 → 再写 DB → 最后删旧文件」，而不是直接 rename：
  * 万一 DB 写入失败，复制出来的新文件会被撤掉、旧文件原样留着，下次冷启动重试。
  * 反过来（先 rename 再写 DB）一旦写库失败就是永久死链，字幕再也播不出来。
  *
- * ⚠️ 必须在 Worker 恢复与播放之前跑完（当前在 [com.lecturepal.LectureApplication]
+ * 必须在 Worker 恢复与播放之前跑完（当前在 [com.lecturepal.LectureApplication]
  * 里，与矫正图搬迁同批）。
  */
 @Singleton

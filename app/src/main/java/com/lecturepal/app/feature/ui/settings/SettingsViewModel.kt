@@ -18,7 +18,7 @@ import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 data class SettingsUiState(
-    // 只列出已实现的 provider；未实现的（百川）此前会被误映射到 OpenAI，现在直接不提供选择
+    // 只列出已实现的 provider；未实现的（百川）旧实现会被误映射到 OpenAI，现在直接不提供选择
     val providers: List<AiProviderType> = AiProviderType.implemented,
     // 默认选国产第一家（商汤）：列表本身按「国产在前」排列，默认值也要跟得上，
     // 否则新用户一进设置页看到的是排在最后的 OpenAI。
@@ -31,11 +31,11 @@ data class SettingsUiState(
     val isSaving: Boolean = false,
     val saveResult: String? = null,
     val isSaveSuccess: Boolean = false,
-    // 测试连接（2026-12-20）：用已保存的配置发一句极短的请求，
+    // 测试连接：用已保存的配置发一句极短的请求，
     // 把 401 / 404 这类错误当场翻成可操作的说明，省得用户去翻日志。
     val isTesting: Boolean = false,
     val testResult: String? = null,
-    // 识别热词（2026-12-19）：原始输入 + 解析后的条数，条数实时回显让用户知道有没有生效
+    // 识别热词：原始输入 + 解析后的条数，条数实时回显让用户知道有没有生效
     val hotwords: String = "",
     val hotwordsCount: Int = 0,
     val hotwordsSaveResult: String? = null,
@@ -119,7 +119,7 @@ class SettingsViewModel @Inject constructor(
     }
 
     /**
-     * 测试连接：用**已保存**的配置发一句极短的请求（约几十个 token）。
+     * 测试连接：用已保存的配置发一句极短的请求（约几十个 token）。
      *
      * 它存在的意义是「保存完当场知道能不能用」：401 可能是 Key 填错、Key 与平台不匹配、
      * 或首尾多了空格，真实调用的错误提示由 `ApiErrors` 翻译，这里只负责触发与展示。
@@ -165,8 +165,8 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val provider = state.selectedProvider
-                // 🔴 三个 setter 现在都返回 Boolean：Keystore 运行期失效时加密会失败并
-                // 丢弃写入，此前无条件显示「已保存」，用户陷入「保存成功但一直提示请先配置」。
+                // 三个 setter 现在都返回 Boolean：Keystore 运行期失效时加密会失败并
+                // 丢弃写入，旧实现无条件显示「已保存」，用户陷入「保存成功但一直提示请先配置」。
                 var saved = true
                 // 保存 API Key（如果有新输入）
                 if (state.apiKey.isNotBlank()) {

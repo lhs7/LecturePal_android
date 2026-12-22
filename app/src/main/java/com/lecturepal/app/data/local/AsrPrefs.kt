@@ -7,24 +7,24 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * 课堂热词的存储与格式（2026-12-19 加，配合 ASR 的 modified_beam_search）。
+ * 课堂热词的存储与格式，供 ASR 的 modified_beam_search 使用。
  *
- * 为什么单独一个 SharedPreferences，而不是塞进 [com.lecturepal.app.core.EncryptedPrefsManager]：
+ * 独立使用 SharedPreferences（不塞进 [com.lecturepal.app.core.EncryptedPrefsManager]）的原因：
  * 那里存的是 API Key 密文，每个值都要过 Keystore AES/GCM；热词是明文、要频繁改写，
  * 走加密通道只会多一层「Keystore 失效就丢配置」的风险。
  *
  * 热词文本格式（sherpa-onnx 规定）：
- *   一行一个词组，词组内**每个汉字用空格分开**，例如「解析 几何」要写成 `解 析 几 何`。
+ *   一行一个词组，词组内每个汉字用空格分开，例如「解析 几何」要写成 `解 析 几 何`。
  *   cjkchar 建模单元下 sherpa 按字查 tokens.txt，空格是唯一的分隔符。
  *
- * 🔴 不落文件：模型是用 `newFromAsset` 从 AssetManager 加载的，sherpa v2.0.4 校验
- * `hotwords_file` 时用 `FileExists(AAssetManager*, path)` —— **只查 APK 资产，不回落
- * 文件系统**（sherpa-onnx/csrc/file-utils.cc）。此前把热词写到 filesDir 再传路径，
+ * 不落文件：模型是用 `newFromAsset` 从 AssetManager 加载的，sherpa v2.0.4 校验
+ * `hotwords_file` 时用 `FileExists(AAssetManager*, path)` —— 只查 APK 资产，不回落
+ * 文件系统（sherpa-onnx/csrc/file-utils.cc）。旧实现把热词写到 filesDir 再传路径，
  * 原生侧判定「文件不存在」，识别器直接构造失败，整场转写降级成「模型不可用」。
  * 现在热词随每条 stream 传入（`OnlineRecognizer.createStream(hotwords)`），
- * 顺带的好处是改热词**不需要重建识别器**。
+ * 顺带的好处是改热词不需要重建识别器。
  *
- * 🔴 英文术语暂不支持：本模型的英文是 BPE 子词（`▁AS` / `▁COMP` 这种），
+ * 英文术语暂不支持：本模型的英文是 BPE 子词（`▁AS` / `▁COMP` 这种），
  * 要拆成子词得带 `bpe.vocab`（assets 里没有，约 200KB 起），且 cjkchar 单元下
  * 拉丁字符本来就不会被编码进热词。所以这里只输出中文词组，设置页文案也如实写明。
  */

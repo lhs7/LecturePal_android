@@ -72,7 +72,7 @@ import kotlinx.coroutines.delay
 /**
  * 视频播放页。
  *
- * 视觉取向：**沉浸式播放器**，不是「上半屏画面 + 下半屏控制面板」的调试工具。
+ * 视觉取向：沉浸式播放器，不是「上半屏画面 + 下半屏控制面板」的调试工具。
  * 画面铺满全屏，控制层浮在画面上（上下渐变蒙层 + 白色图标），播放中 3 秒无操作
  * 自动淡出，点击画面唤回。倍速 / 字幕 / 全屏收敛到同一行，右侧是常用项。
  *
@@ -99,9 +99,9 @@ fun VideoPlayerScreen(
     val activity = LocalContext.current as? Activity
     var isFullscreen by remember { mutableStateOf(false) }
 
-    // 🔴 必须有两处恢复：一是切换全屏时（DisposableEffect 的 else 分支），
-    // 二是**离开页面时**。只写前者的话，用户在全屏状态按返回键离开，
-    // 系统栏会一直隐藏，回到首页连状态栏都没有——真机上是明显的“页面坏了”。
+    // 必须有两处恢复：一是切换全屏时（DisposableEffect 的 else 分支），
+    // 二是离开页面时。只写前者的话，用户在全屏状态按返回键离开，
+    // 系统栏会一直隐藏，回到首页连状态栏都没有——实机上是明显的“页面坏了”。
     DisposableEffect(Unit) {
         onDispose {
             activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -347,7 +347,7 @@ private fun PlayerControls(
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
             // 拖动期间只更新本地预览，松手才 seek。
-            // 🔴 原来 onValueChange 里直接 seekTo，拖动时每移动一个像素
+            // 原来 onValueChange 里直接 seekTo，拖动时每移动一个像素
             // 就触发一次 ExoPlayer.seekTo，非常卡顿。
             var isScrubbing by remember { mutableStateOf(false) }
             var scrubPosition by remember { mutableStateOf(0f) }

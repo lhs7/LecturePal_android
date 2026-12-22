@@ -10,13 +10,12 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * 把旧版本落在**共享目录**里的矫正图搬回各自会话的目录。
+ * 把旧版本落在共享目录里的矫正图搬回各自会话的目录。
  *
- * 背景（bug 成因见 [ScopedStorageDataSource.createCorrectedImageFile] 的注释）：
- * 旧实现的落盘路径算错了一层，所有会话的 `*_corrected.jpg` 全挤在
+ * 成因（路径计算见 [ScopedStorageDataSource.createCorrectedImageFile] 的注释）：
+ * 旧版本的落盘路径多算了一层，所有会话的 `*_corrected.jpg` 都写在
  * `files/lecture/corrected/`。`deleteSessionWithFiles()` 只删
- * `files/lecture/{lectureId}/`，于是这些文件既不会被清理、也不会跟着会话一起删，
- * 只会越堆越多。
+ * `files/lecture/{lectureId}/`，这些文件既不随会话删除，也不会被清理。
  *
  * 这个类只做一次性的数据搬迁：
  *  1. 逐行查 `correctedImagePath` 仍指向旧目录的 `capture_images`；
@@ -25,11 +24,11 @@ import javax.inject.Singleton
  *  3. 清掉旧目录里没有任何 DB 行引用的残留文件（已被删除的会话留下的）；
  *  4. 旧目录空了就把它删掉 —— 之后再进来第一行就提前返回，等于天然幂等。
  *
- * ⚠️ 只搬「源文件确实存在」的行；源已丢失的行保持原样（本来就是死链，
+ * 只搬「源文件确实存在」的行；源已丢失的行保持原样（本来就是死链，
  * 改成空串反而会让 `isNullOrEmpty()` 判断之外的地方更难看）。搬不动的文件
  * 也保留在旧目录里，宁可留垃圾也不制造死链。
  *
- * ⚠️ 调用方必须在读取 `correctedImagePath` 的流程（合成、播放页缩略图）**之前**
+ * 调用方必须在读取 `correctedImagePath` 的流程（合成、播放页缩略图）之前
  * 跑完，否则可能出现「DB 已指向新路径、文件还没搬过去」的瞬间。目前只在
  * [com.lecturepal.LectureApplication.onCreate] 里、且早于 Worker 恢复调用。
  */

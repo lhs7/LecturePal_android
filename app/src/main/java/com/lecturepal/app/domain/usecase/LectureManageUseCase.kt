@@ -46,7 +46,7 @@ class LectureManageUseCase @Inject constructor(
     /**
      * 改名。
      *
-     * 🔴 走仓库的定向 UPDATE，不再「读整行 → copy(title) → 整行写回」：
+     * 走仓库的定向 UPDATE，不再「读整行 → copy(title) → 整行写回」：
      * 后者与合成服务回写 videoPath / Worker 回写进度是并发写，整行写回会用旧值
      * 冲掉对方刚写入的结果。
      */

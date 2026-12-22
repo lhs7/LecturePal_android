@@ -82,14 +82,14 @@ import kotlinx.coroutines.flow.map
 /**
  * 录制页。
  *
- * 2026-12-17 视觉精修（软著说明书截图用）：
+ * 视觉精修（软著说明书截图用）：
  * - 空闲态从「圆环 + 两行字 + 按钮」升级为功能预告卡：三个能力各一行图标 + 标题 + 说明，
  *   让第一次打开的用户在点录制前就知道这个 App 会做录音、抓拍和悬浮控制。
  * - 录制态把相机预览收进 28dp 圆角卡片，计时 / 抓拍计数 / 抓拍键 / 结束键重排为
  *   一条完整的相机式控制区；结束按钮在悬浮按钮可用时收起（保留原有 fallback 逻辑）。
  * - 完成态用成功徽标 + 两个统计块 + 处理进度卡，替代原来居中堆文字。
  *
- * ⚠️ 相机绑定、悬浮窗 fallback、音量键回调、BackHandler 停止录制这些行为逻辑
+ * 相机绑定、悬浮窗 fallback、音量键回调、BackHandler 停止录制这些行为逻辑
  * 一律保持原样，本次只动视觉层。
  */
 
@@ -102,7 +102,7 @@ fun RecordScreen(
 ) {
     val viewModel: RecordViewModel = hiltViewModel()
     val uiState = viewModel.uiState.collectAsState()
-    // 🔴 recordedDuration 不在 Screen 顶层 collect——它每 100ms 更新，顶层订阅会让
+    // recordedDuration 不在 Screen 顶层 collect——它每 100ms 更新，顶层订阅会让
     // 整棵树（Scaffold/TopAppBar/相机预览容器）10Hz 重组。订阅下沉到
     // RecordingControlPanel 内部并量化到 1s（见该函数注释）。
     val imageCount = viewModel.imageCount.collectAsState()
@@ -113,13 +113,13 @@ fun RecordScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     // 使用 remember 持有 PreviewView 实例，跨状态变化保持不重建。
-    // 🔴 用普通数组而非 mutableStateOf：在 AndroidView 的 factory（composition 期）
+    // 用普通数组而非 mutableStateOf：在 AndroidView 的 factory（composition 期）
     // 写入 Compose 可观察状态会触发"writing to state during composition"。
     val previewViewRef = remember { arrayOf<PreviewView?>(null) }
     val lastRebindAt = remember { arrayOf(0L) }
     val context = LocalContext.current
 
-    // 🔴 录制中按返回键必须先把会话收尾落库。此前全工程 BackHandler = 0 处：
+    // 录制中按返回键必须先把会话收尾落库。旧实现全工程 BackHandler = 0 处：
     // 手势/系统返回 → 路由弹出 → RecordViewModel.onCleared → manager.release()，
     // 而 release() 只回收硬件：不 finalize 视频、不写 audioPath/isCompleted/endTime、
     // 不调度 Worker → DB 里留下「未处理 00:00」的幽灵记录，录音文件成为磁盘孤儿，
@@ -129,7 +129,7 @@ fun RecordScreen(
     }
 
     // 音量键拍照。必须用 DisposableEffect 并在 onDispose 里复位回调——
-    // 🔴 原先用 LaunchedEffect 设置后从不重置，Activity 会一直持有指向已销毁
+    // 原实现用 LaunchedEffect 设置后从不重置，Activity 会一直持有指向已销毁
     // ViewModel 的闭包，且从录制页返回后音量键仍会调用旧回调。
     DisposableEffect(Unit) {
         val activity = context as? MainActivity
@@ -179,7 +179,7 @@ fun RecordScreen(
     var overlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
 
     // 悬浮「停止」小按钮是否【真的显示出来了】(服务 addView 成功后才置位)。
-    // 🔴 不能只看 overlayGranted:权限已授权但悬浮服务没起来时,悬浮窗并不存在。
+    // 不能只看 overlayGranted:权限已授权但悬浮服务没起来时,悬浮窗并不存在。
     // 之前就因此出现「既没有悬浮窗、Compose 停止按钮又被隐藏」的死局,
     // 录制中完全无法停止。只有确认悬浮按钮在屏上,才允许收起兜底按钮。
     val floatButtonShown by com.lecturepal.app.data.service.OverlayState.floatButtonShown.collectAsState()
@@ -232,11 +232,11 @@ fun RecordScreen(
                 RecordViewModel.UiState.Preparing,
                 RecordViewModel.UiState.Recording -> {
                     Column(modifier = Modifier.fillMaxSize()) {
-                        // 🔴 取景框必须和预览同尺寸，所以先把预览包进一层同样大小的
+                        // 取景框必须和预览同尺寸，所以先把预览包进一层同样大小的
                         // Box，引导框再盖在它上面。
-                        // 为什么要引导框：用户手持拍笔记本屏幕时最常见的失误是
-                        // 「屏幕左右出画」。真机第四轮 9 张抓拍里，**9 张的屏幕左边缘
-                        // 都在画面外**，而透视矫正的轮廓法要求四边形闭合，出画就永远
+                        // 需要引导框的原因：用户手持拍笔记本屏幕时最常见的失误是
+                        // 「屏幕左右出画」。实机第四轮 9 张抓拍里，9 张的屏幕左边缘
+                        // 都在画面外，而透视矫正的轮廓法要求四边形闭合，出画就永远
                         // 矫正不了（见 PerspectiveCorrector 里 PAD 的注释）。
                         // 与其在算法里猜出画的边，不如先把画面拍全。
                         Box(
@@ -261,7 +261,7 @@ fun RecordScreen(
                                         scaleType = PreviewView.ScaleType.FILL_CENTER
                                         previewViewRef[0] = this
                                     }
-                                    // 🔴 每次 factory 重走都要通知 ViewModel，不能只在「新建
+                                    // 每次 factory 重走都要通知 ViewModel，不能只在「新建
                                     // PreviewView」时调：从 Completed 点「新建录制」回到 Idle 后
                                     // AndroidView 重进组合，factory 命中缓存直接返回旧 PreviewView
                                     // → 跳过 initializeCamera，而相机已被 releaseCamera() 释放
@@ -273,12 +273,12 @@ fun RecordScreen(
                                 },
                                 update = { view ->
                                     // Compose 重建时重新绑定 SurfaceProvider。
-                                    // 🔴 原先每次重组都调用，而录制中 duration 每 100ms 更新一次
+                                    // 原实现每次重组都调用，而录制中 duration 每 100ms 更新一次
                                     // → 每秒向相机发 10 次 rebind。这里加节流，1 秒内最多一次。
                                     val now = android.os.SystemClock.uptimeMillis()
                                     if (lastRebindAt[0] == 0L || now - lastRebindAt[0] > 1000L) {
                                         lastRebindAt[0] = now
-                                        // 必须把**当前**这个 PreviewView 传下去：旋转/重建后
+                                        // 必须把当前这个 PreviewView 传下去：旋转/重建后
                                         // manager 里存的还是旧实例，绑过去就是黑屏。
                                         viewModel.rebindPreviewSurface(view)
                                     }
@@ -627,9 +627,9 @@ private fun RecordingControlPanel(
             }
         )
 
-        // 🔴 上下各留一个等权重的弹性空隙，让「抓拍键」落在剩余空间的正中。
-        // 此前只在抓拍键**上方**放了一个 weight(1f)：预览卡固定 300dp 后，
-        // 控制区剩余空间全堆在计时与快门之间，真机看是一大块空洞，
+        // 上下各留一个等权重的弹性空隙，让「抓拍键」落在剩余空间的正中。
+        // 旧实现只在抓拍键上方放了一个 weight(1f)：预览卡固定 300dp 后，
+        // 控制区剩余空间全堆在计时与快门之间，实机看是一大块空洞，
         // 而底部的停止提示被压到导航栏边缘。
         Spacer(Modifier.weight(1f))
 

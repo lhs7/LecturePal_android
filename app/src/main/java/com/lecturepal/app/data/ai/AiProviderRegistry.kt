@@ -7,17 +7,16 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * 所有已实现厂商的**唯一查询入口**（2026-12-22 加）。
+ * 所有已实现厂商的唯一查询入口。
  *
- * 🔴 此前 `AiAnalysisUseCase` 里有四个各写一遍的 when 分支
- * （getActiveProvider / getActiveProviderType / isAnyProviderConfigured / providerFor），
- * 接一家新厂商要改四处，漏一处就会出现「设置页显示已配好、分析却说未配置」。
- * 现在厂商由 Hilt 多绑定汇总成集合，顺序统一取 `AiProviderType.implemented`
- * （国产在前），新增一家只需：枚举 + Provider 类 + `AiProviderModule` 一行绑定。
+ * 厂商集合由 Hilt 多绑定汇总，顺序统一取 `AiProviderType.implemented`（国产在前）。
+ * 新增一家只需三处改动：枚举 + Provider 类 + `AiProviderModule` 一行绑定。
+ * 调用方不得各自维护 provider 分支或优先级列表，否则会出现「设置页显示已配置、
+ * 分析却提示未配置」。
  *
  * 「当前厂商」优先取设置页保存的那一家（[EncryptedPrefsManager.getCurrentProvider]），
- * 其次才按枚举顺序找第一个已配置的。此前只按固定顺序找，用户同时存了 OpenAI 与
- * 商汤两个 Key 时，设置页选商汤、实际却发去了 OpenAI。
+ * 未保存时才按枚举顺序取第一个已配置的厂商。仅按固定顺序查找会在用户同时保存多个
+ * Key 时选错厂商：设置页选商汤，请求却发往 OpenAI。
  */
 @Singleton
 class AiProviderRegistry @Inject constructor(

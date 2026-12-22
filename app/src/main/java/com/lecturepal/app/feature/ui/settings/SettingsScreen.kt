@@ -70,7 +70,7 @@ import com.lecturepal.app.feature.ui.components.SurfaceCard
 /**
  * 设置页。
  *
- * 2026-12-17 视觉精修（软著说明书截图用）：
+ * 视觉精修（软著说明书截图用）：
  * - 厂商选择从下拉框改成三张可选卡片（图标 + 名称 + 模型说明 + 单选圆点），
  *   一屏就能看清支持哪三家、当前选的是哪家、哪家已经配过 Key。
  * - 表单收进一张卡：Key / Model / Base URL 依次排列，保存结果用语义色横幅回显。
@@ -260,8 +260,8 @@ fun SettingsScreen(
                         }
                     }
 
-                    // 测试连接（2026-12-20）：保存完当场验证 Key/地址/模型是否可用。
-                    // 用户此前踩过「Key 多了个空格 → 401」，界面只回一句 HTTP 错误，
+                    // 测试连接：保存完当场验证 Key/地址/模型是否可用。
+                    // 用户曾遇到「Key 多了个空格 → 401」，界面只回一句 HTTP 错误，
                     // 所以这里把「测什么、花多少」写在按钮旁边。
                     Spacer(Modifier.height(10.dp))
                     Row(
@@ -352,7 +352,7 @@ fun SettingsScreen(
             SectionLabel("识别热词")
             Spacer(Modifier.height(10.dp))
 
-            // 2026-12-19：ASR 换成 modified_beam_search 后支持热词加权。
+            // ASR 换成 modified_beam_search 后支持热词加权。
             // 课程名 / 专业术语 / 人名这些模型最容易听错的词，填进来能显著提高召回。
             SurfaceCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -426,7 +426,7 @@ fun SettingsScreen(
             SurfaceCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(18.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        // 2026-12-22：关于区改用 App 自己的图标（原先是一个通用星星，
+                        // 关于区改用 App 自己的图标（原实现是一个通用星星，
                         // 和「讲忆」没有关系）。直接取启动图标的前景图，圆角裁切。
                         Image(
                             painter = painterResource(R.drawable.ic_launcher_foreground),
@@ -476,9 +476,9 @@ fun SettingsScreen(
 }
 
 /**
- * AI 服务状态：一行式状态条（2026-12-20 重做）。
+ * AI 服务状态：一行式状态条。
  *
- * 🔴 原先是一整块主色填充的大卡 + 44dp 图标，用户评价「界面很丑」。
+ * 原实现是一整块主色填充的大卡 + 44dp 图标，用户评价「界面很丑」。
  * 状态信息只需要「一行 + 一个圆点」：整块染色把真正要操作的厂商选择压成了配角。
  * 按 CLAUDE.md「状态卡用 6dp 圆点表达状态，不整串染色」的约定收成一行。
  */
@@ -527,7 +527,7 @@ private fun StatusHero(configuredProvider: AiProviderType?) {
  * 厂商选择：按「国内 / 海外」分组的胶囊（Logo + 名称），选中填主色容器，
  * 已配置的加一个小圆点。
  *
- * 🔴 2026-12-22 扩到 11 家国产 + 3 家海外：平铺会变成一大片没有层次的胶囊，
+ * 厂商扩到 11 家国产 + 3 家海外后，平铺会变成一大片没有层次的胶囊，
  * 所以按归属分两段，国产在前（用户在国内，Key 与网络都更顺）。
  * 顺序由 `AiProviderType.implemented`（枚举顺序）决定，这里不另排序。
  */

@@ -24,9 +24,9 @@ class HomeViewModel @Inject constructor(
 ) : ViewModel() {
 
     /**
-     * 讲座列表。**初始值是 null 而不是空列表**：冷启动时 Room 查询 + 迁移检查
+     * 讲座列表。初始值是 null 而不是空列表：冷启动时 Room 查询 + 迁移检查
      * 要几百毫秒，若先给 emptyList 再换成真实数据，首页会先闪一下「还没有讲座记录」
-     * 的空状态（真机 2026-12-17 截图时遇到），观感像丢数据。null = 还没查到。
+     * 的空状态（实机截图时遇到），观感像丢数据。null = 还没查到。
      */
     val sessions: StateFlow<List<LectureSession>?> =
         lectureManageUseCase.getAllSessions()
@@ -50,9 +50,9 @@ class HomeViewModel @Inject constructor(
     /**
      * 库里记了视频路径、磁盘上却没有文件的会话。
      *
-     * 首页卡片此前只按库表字段显示状态（2026-12-21）：详情页已经改成「先问磁盘」，
+     * 首页卡片旧实现只按库表字段显示状态：详情页已经改成「先问磁盘」，
      * 首页仍写「已合成」，同一场讲座两个页面两种说法。判据与详情页共用
-     * `isMediaFileMissing`，别再在这里另写 `File(path).exists()`。
+     * `isMediaFileMissing`，不得在此另写 `File(path).exists()`。
      * 每场一次 stat，几十场的列表在 IO 线程上也是毫秒级，且只在列表变化时重算。
      */
     val videoMissingIds: StateFlow<Set<String>> =

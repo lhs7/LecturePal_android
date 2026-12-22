@@ -262,7 +262,7 @@ class PptCorrectionWorker @AssistedInject constructor(
                         return true
                     }
                 }
-                // 🔴 只有 correctedPath 指向**独立矫正图**时才删。未检测到四边形的
+                // 只有 correctedPath 指向独立矫正图时才删。未检测到四边形的
                 // FALLBACK 分支会把 correctedImagePath 写成原图路径（见下方
                 // `updateCorrectedPath(captureId, imagePath, mode)`），此时
                 // `file.delete()` 删掉的就是用户的原图——一次「旧结果损坏」的

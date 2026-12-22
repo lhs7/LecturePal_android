@@ -116,11 +116,11 @@ class CameraXDataSource @Inject constructor(
     suspend fun initializeCamera(lifecycleOwner: LifecycleOwner, previewView: PreviewView) {
         if (_cameraState.value == CameraState.READY || _cameraState.value == CameraState.RECORDING) {
             // 幂等：相机已经起来了，不再重复初始化。
-            // 🔴 但**必须**顺手把预览重新指向传进来的 PreviewView。
-            // 此前这里直接 return，后果是真机「手机一横屏摄像头画面就黑」：
+            // 但必须顺手把预览重新指向传进来的 PreviewView。
+            // 旧实现这里直接 return，后果是实机「手机一横屏摄像头画面就黑」：
             // 旋转会重建 Activity → Compose 重新创建 AndroidView → 新的 PreviewView
-            // 实例 → 本方法被再调一次 → 直接 return，CameraX 仍往**已销毁的旧
-            // TextureView** 上画，于是整块预览全黑（录制本身还在跑，只是看不见）。
+            // 实例 → 本方法被再调一次 → 直接 return，CameraX 仍往已销毁的旧
+            // TextureView 上画，于是整块预览全黑（录制本身还在跑，只是看不见）。
             rebindPreviewSurface(previewView)
             return
         }
@@ -141,7 +141,7 @@ class CameraXDataSource @Inject constructor(
             }
             cameraProvider = provider
 
-            // 🔴 原写法 `.setTargetRotation(context.resources.configuration.orientation)`
+            // 原写法 `.setTargetRotation(context.resources.configuration.orientation)`
             // 是错的：`configuration.orientation` 只有 PORTRAIT=1 / LANDSCAPE=2 两个值，
             // 而 setTargetRotation 要的是 `Surface.ROTATION_0/90/180/270` = 0/1/2/3。
             // 竖屏时 1 恰好等于 ROTATION_90（蒙对了），横屏时 2 = ROTATION_180
@@ -153,11 +153,11 @@ class CameraXDataSource @Inject constructor(
             preview = Preview.Builder().build()
             imageCapture = ImageCapture.Builder()
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                // 🔴 不要用 setTargetResolution(Size(1280,720)) 选抓拍分辨率。
+                // 不要用 setTargetResolution(Size(1280,720)) 选抓拍分辨率。
                 // CameraX 选流前会先把目标尺寸按 targetRotation 旋进 sensor 坐标系：
                 // 竖屏（targetRotation=ROTATION_0）时 1280x720 被旋成 720x1280 的
-                // 竖幅请求，而设备没有 4.7MP 的竖幅 JPEG，于是退回**正方形**
-                // 2176x2176（真机日志：`ImageCapture: primaryStreamSpec =
+                // 竖幅请求，而设备没有 4.7MP 的竖幅 JPEG，于是退回正方形
+                // 2176x2176（实机日志：`ImageCapture: primaryStreamSpec =
                 // StreamSpec{resolution=2176x2176}`），画面左右被裁掉一截。
                 // 改用宽高比策略后，选流与屏幕方向无关，稳定拿到 16:9 的 2176x1224。
                 .setResolutionSelector(
@@ -200,7 +200,7 @@ class CameraXDataSource @Inject constructor(
      * 把预览重新绑到 PreviewView 的 SurfaceProvider 上。
      *
      * @param previewView 传了就用它（并更新内部的 [currentPreviewView]）；
-     *   不传则沿用上次初始化时的那个。**重建后一定要传** —— 旧实例的
+     *   不传则沿用上次初始化时的那个。重建后一定要传 —— 旧实例的
      *   TextureView 已经被销毁，往它上面画就是黑屏。
      */
     suspend fun rebindPreviewSurface(previewView: PreviewView? = null) {
@@ -226,9 +226,9 @@ class CameraXDataSource @Inject constructor(
     /**
      * 取「此刻」屏幕的旋转角（`Surface.ROTATION_0/90/180/270`）。
      *
-     * 🔴 不要在初始化时把旋转角存成常量：本页 Activity 声明了 `configChanges`，
-     * 旋转时 **不会重建**，`initializeCamera` 也就不会再跑一次，存下来的旧角度
-     * 会一直用到录制结束。真机复现（vivo V2057A）：竖屏开始录、中途横过来，
+     * 不要在初始化时把旋转角存成常量：本页 Activity 声明了 `configChanges`，
+     * 旋转时 不会重建，`initializeCamera` 也就不会再跑一次，存下来的旧角度
+     * 会一直用到录制结束。实机复现（vivo V2057A）：竖屏开始录、中途横过来，
      * 之后拍到的 PPT 全部方向错乱。每次拍照/开录前现取一次才准。
      *
      * 优先 `context.display`（API 30+，跟随当前窗口），否则退回
@@ -289,7 +289,7 @@ class CameraXDataSource @Inject constructor(
                     val imageFile = scopedStorageDataSource.createImageFile(lectureId)
                     val gen = cameraGeneration
 
-                    // 🔴 每次拍照前刷新 targetRotation（旋转不重建 Activity，见 currentDisplayRotation）。
+                    // 每次拍照前刷新 targetRotation（旋转不重建 Activity，见 currentDisplayRotation）。
                     val displayRotation = currentDisplayRotation()
                     imageCapture?.targetRotation = displayRotation
 
@@ -302,7 +302,7 @@ class CameraXDataSource @Inject constructor(
                             LogTrack.lectureCapture(lectureId, "CAPTURE_STATE", "camera",
                                 "old=$captureSubState new=IDLE reason=coroutine_cancelled")
                         }
-                        // 🔴 executor 为 null（相机未初始化）时直接失败，不要
+                        // executor 为 null（相机未初始化）时直接失败，不要
                         // 用 ?: 临时 newSingleThreadExecutor()——那个实例无人持有、
                         // 永不 shutdown，泄漏线程（#25）。
                         val executor = cameraExecutor
@@ -315,7 +315,7 @@ class CameraXDataSource @Inject constructor(
                             continuation.resumeWith(Result.failure(IllegalStateException("相机未初始化，无法抓拍")))
                             return@suspendCancellableCoroutine
                         }
-                        // 🔴 改用 OnImageCapturedCallback 自己落盘，而不是让
+                        // 改用 OnImageCapturedCallback 自己落盘，而不是让
                         // OutputFileOptions 直写文件。原因：vivo V2057A 的相机 HAL
                         // 会往 JPEG 里写 `Orientation=0`（EXIF 规范里 0 是非法值），
                         // CameraX 的补丁也没纠正过来，下游 ExifInterface 读到 0 就
@@ -347,7 +347,7 @@ class CameraXDataSource @Inject constructor(
                                         val rotationDegrees = image.imageInfo.rotationDegrees
                                         val buffer = image.planes[0].buffer
                                         val bytes = ByteArray(buffer.remaining()).also { buffer.get(it) }
-                                        // CameraX 给的 rotationDegrees 是**残差**
+                                        // CameraX 给的 rotationDegrees 是残差
                                         // （requestRotation - HAL 已经写进 JPEG 的 EXIF 旋转，
                                         // 见 ProcessingInput2Packet.createPacketWithHalRotation），
                                         // 所以必须把原始 EXIF 一起记下来，才能判断方向对不对。
@@ -505,11 +505,11 @@ class CameraXDataSource @Inject constructor(
     }
 
     suspend fun stopVideoRecording(): String {
-        // 🔴 三条提前返回都曾经直接 `return ""`，上层（LectureSessionManager）把它
-        // 解读为 VIDEO_STOP_FAILED —— 即使磁盘上的 mp4 完好无损。真机复现：
+        // 三条提前返回都曾经直接 `return ""`，上层（LectureSessionManager）把它
+        // 解读为 VIDEO_STOP_FAILED —— 即使磁盘上的 mp4 完好无损。实机复现：
         // 会话 aae7817d 报 VIDEO_STOP_FAILED，但 video_*.mp4 有 152MB、ffprobe
         // 能正常解析出 h264+aac。根因是「文件已落盘，但本函数的收尾状态已丢失」，
-        // 于是把一个**成功的录制**判成了失败，进而（修复前）连 Worker 都被跳过。
+        // 于是把一个成功的录制判成了失败，进而（修复前）连 Worker 都被跳过。
         // 现在统一走 recoverExistingVideo()：只要能找到可信的落盘文件就返回它，
         // 完整性交给上层 checkMp4Integrity() 复核，不再在这里一票否决。
         if (activeRecording == null) {

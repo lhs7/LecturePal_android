@@ -16,7 +16,7 @@ import javax.inject.Singleton
  * OnlineRecognizer 的构造是重量级操作（加载 ~95MB 模型、构建解码图），
  * 由 @Singleton 常驻缓存，首次 ASR 用时加载，之后复用（与旧 Vosk 一致）。
  *
- * 2026-12-20：热词改成**随每条 stream 传入**（`createStream(hotwords)`），
+ * 热词改成随每条 stream 传入（`createStream(hotwords)`），
  * 识别器本身不再携带热词，所以这里没有任何「热词变了要重建」的逻辑——
  * 用户改热词后下一场转写直接生效，也不需要 release 正在被别的转写使用的实例。
  * （旧实现传 `hotwordsFile`，但 AssetManager 加载路径下 sherpa 只认 APK 资产，
@@ -24,7 +24,7 @@ import javax.inject.Singleton
  */
 @Singleton
 class SherpaModelManager @Inject constructor(
-    // 🔴 必须 @ApplicationContext：Hilt 对裸 Context 无绑定。原 VoskModelManager 因是
+    // 必须 @ApplicationContext：Hilt 对裸 Context 无绑定。原 VoskModelManager 因是
     // 死代码（从未被注入）没暴露此问题；现在真实被注入，裸 Context 会让 Hilt 编译失败。
     @ApplicationContext private val context: Context
 ) {

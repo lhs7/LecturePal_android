@@ -13,14 +13,14 @@ import javax.inject.Singleton
  * 清掉「没有主人的会话目录」：`files/lecture/{id}/` 存在，但 `lecture_sessions`
  * 里已经没有这一行。
  *
- * 为什么会有这种目录：
+ * 成因：
  *  - #28 之前 `deleteSession()` 只删 DB 行、不删目录，用户每删一场课就在磁盘上
- *    留下几百 MB（原片 + 成片 + 矫正图）。修复只保证**今后**删除会连文件一起删，
+ *    留下几百 MB（原片 + 成片 + 矫正图）。修复只保证今后删除会连文件一起删，
  *    历史遗留的孤儿目录没人回收，而用户唯一的手段还是「清除 App 数据」。
  *  - 录制开始即建目录（`createAudioFile`），若进程在建行之前被杀，也会留下空壳。
  *
  * 安全约束：
- *  1. **先查 DB 再动手**。DB 查询失败直接放弃，宁可留垃圾也不误删活会话。
+ *  1. 先查 DB 再动手。DB 查询失败直接放弃，宁可留垃圾也不误删活会话。
  *  2. 跳过 `corrected/`（旧共享矫正图目录，属于 [LegacyCorrectedDirMigration]
  *     的地盘，它搬完会自己删）。
  *  3. 只删「最近 1 小时内没有改动」的目录。录制中目录会持续写文件，
@@ -86,7 +86,7 @@ class OrphanSessionDirCleanup @Inject constructor(
             knownIds: Set<String>,
             cutoff: Long
         ): Boolean {
-            // 旧共享矫正图目录归 LegacyCorrectedDirMigration 管，别抢
+            // 旧共享矫正图目录归 LegacyCorrectedDirMigration 管，不在此处理
             if (dirName == ScopedStorageDataSource.CORRECTED_DIR_NAME) return false
             if (dirName in knownIds) return false
             return lastModified <= cutoff

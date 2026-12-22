@@ -50,7 +50,7 @@ class SubtitleRepoImpl @Inject constructor(
             confidence = confidence,
             orderIndex = orderIndex,
             createTime = createTime,
-            // 🔴 两个方向都必须带 speakerLabel：此前映射漏了它，DB 里 diarization
+            // 两个方向都必须带 speakerLabel：旧实现映射漏了它，DB 里 diarization
             // 写进去的说话人标签读出来永远是空串，再保存一次就被空串覆盖掉。
             speakerLabel = speakerLabel
         )
@@ -66,7 +66,7 @@ class SubtitleRepoImpl @Inject constructor(
             confidence = confidence,
             orderIndex = orderIndex,
             createTime = createTime,
-            // 🔴 两个方向都必须带 speakerLabel：此前映射漏了它，DB 里 diarization
+            // 两个方向都必须带 speakerLabel：旧实现映射漏了它，DB 里 diarization
             // 写进去的说话人标签读出来永远是空串，再保存一次就被空串覆盖掉。
             speakerLabel = speakerLabel
         )

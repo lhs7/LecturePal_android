@@ -38,9 +38,9 @@ data class VideoPlayerState(
     val subtitlePath: String? = null,
     val subtitleEnabled: Boolean = true,
     /**
-     * 当前视频**是否真的挂了可切换的 VTT 字幕轨**。
+     * 当前视频是否真的挂了可切换的 VTT 字幕轨。
      *
-     * 🔴 不能拿 `subtitlePath != null` 当条件：合成产物 `final_*.mp4` 的字幕已经
+     * 不能拿 `subtitlePath != null` 当条件：合成产物 `final_*.mp4` 的字幕已经
      * 烧进画面，`preparePlayer()` 会主动跳过 VTT（否则双重字幕），此时
      * `subtitlePath` 仍非空，UI 上却显示一个点了没反应的 CC 按钮。
      * 只有原始录像（`video_*.mp4` + 有内容的 .vtt）才是 true。
@@ -103,7 +103,7 @@ class VideoPlayerViewModel @Inject constructor(
 
             // 验证字幕文件
             val vttFile = subtitlePath?.let { File(it) }
-            // 🔴 合成视频（final_*.mp4）的字幕已经烧进画面，再挂 VTT 字幕轨会产生
+            // 合成视频（final_*.mp4）的字幕已经烧进画面，再挂 VTT 字幕轨会产生
             // 双重字幕叠加（画面里一份 + 播放器渲染一份）。检测到合成产物时不挂 VTT。
             // 原始录像（video_*.mp4）没有烧录字幕，仍需挂 VTT，故不能无条件关闭。
             // 相册兜底的副本（content:// 且文件名是 MediaStore 的数字 id）同样是
@@ -138,7 +138,7 @@ class VideoPlayerViewModel @Inject constructor(
                 ExoPlayer.Builder(context)
                     .build()
                     .apply {
-                        // 🔴 必须同时支持两种来源：会话目录里的文件路径，以及相册兜底
+                        // 必须同时支持两种来源：会话目录里的文件路径，以及相册兜底
                         // 拿到的 content:// URI（#52）。用 File() 包 content URI 会拼成
                         // 一个不存在的路径，播放器直接报 400/404。
                         val uri = if (videoPath.startsWith("content://")) {
@@ -172,7 +172,7 @@ class VideoPlayerViewModel @Inject constructor(
                         prepare()
 
                         // 从字幕行 / 搜索结果跳进来时带一个起始时刻。
-                        // 🔴 不能在 prepare() 之后立刻 seekTo：此时媒体还没解析出
+                        // 不能在 prepare() 之后立刻 seekTo：此时媒体还没解析出
                         // 时长，seek 会被随后的 prepare 重置回 0。必须等 STATE_READY，
                         // 且只执行一次——seek 本身会再次触发 READY，不设标志位
                         // 会把用户之后的拖动位置反复拽回起点。
@@ -266,7 +266,7 @@ class VideoPlayerViewModel @Inject constructor(
 
     fun togglePlayPause() {
         val player = exoPlayer ?: return
-        // 🔴 播到结尾时 isPlaying=false 但 ExoPlayer 停在尾帧，直接 play() 不会重播
+        // 播到结尾时 isPlaying=false 但 ExoPlayer 停在尾帧，直接 play() 不会重播
         // （必须 seek 回到开头），用户点播放键毫无反应、画面还是最后一帧，
         // 以为播放器卡死。这里显式回到 0 再播。
         if (player.playbackState == Player.STATE_ENDED) {
@@ -308,8 +308,8 @@ class VideoPlayerViewModel @Inject constructor(
     private var positionTickerJob: Job? = null
 
     /**
-     * 🔴 播放位置轮询。ExoPlayer 不会持续回调当前位置（只有 onPositionDiscontinuity
-     * 在 seek 时回调），此前这里没有任何赋值点，导致：
+     * 播放位置轮询。ExoPlayer 不会持续回调当前位置（只有 onPositionDiscontinuity
+     * 在 seek 时回调），旧实现这里没有任何赋值点，导致：
      *   - 进度条 Slider 全程钉死在 0
      *   - 当前时间戳永远显示 00:00
      *   - 后退10s / 前进30s 的相对定位全部失效
@@ -317,10 +317,10 @@ class VideoPlayerViewModel @Inject constructor(
      */
     private fun startPositionTicker() {
         positionTickerJob?.cancel()
-        // 🔴 必须用 Dispatchers.Main：ExoPlayer 的所有访问（isPlaying / currentPosition /
+        // 必须用 Dispatchers.Main：ExoPlayer 的所有访问（isPlaying / currentPosition /
         // playbackState）都要求在创建它的应用主线程上调用，否则抛
         // "Player is accessed on the wrong thread" IllegalStateException 直接闪退。
-        // 此前用 Dispatchers.Default 是为了“不阻塞主线程”，但 ExoPlayer 的 getter
+        // 旧实现用 Dispatchers.Default 是为了“不阻塞主线程”，但 ExoPlayer 的 getter
         // 本身就是非阻塞的瞬时读取，放主线程既正确也毫无开销。
         positionTickerJob = viewModelScope.launch(Dispatchers.Main) {
             while (isActive) {

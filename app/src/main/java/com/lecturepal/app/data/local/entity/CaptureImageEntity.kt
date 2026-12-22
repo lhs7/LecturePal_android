@@ -26,7 +26,7 @@ data class CaptureImageEntity(
     val correctedImagePath: String? = null,
     val orderIndex: Int = 0,
     val createTime: Long = System.currentTimeMillis(),
-    // 🔴 以下 3 列由 MIGRATION_5_6 / 6_7 以 NOT NULL DEFAULT 加入；@ColumnInfo(defaultValue)
+    // 以下 3 列由 MIGRATION_5_6 / 6_7 以 NOT NULL DEFAULT 加入；@ColumnInfo(defaultValue)
     // 必须与迁移 SQL 一致（MigrationTestHelper 对 defaultValue 严格比对）
     @ColumnInfo(defaultValue = "'PENDING'") val correctionStatus: String = "PENDING",
     @ColumnInfo(defaultValue = "''") val correctionMode: String = "",

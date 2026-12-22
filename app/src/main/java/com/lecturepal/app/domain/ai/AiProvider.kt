@@ -43,8 +43,8 @@ data class AiQA(
     /** 回答里引用的时间锚点，UI 可点击跳到视频那一刻。 */
     val citations: List<com.lecturepal.app.domain.agent.AgentCitation> = emptyList(),
     /**
-     * 失败气泡（"问答失败: …"）：只给用户看，**不参与多轮追问的上下文**。
-     * 原先靠答案文本前缀判断，一句「问答失败」进了模型上下文就是纯噪音。
+     * 失败气泡（"问答失败: …"）：只给用户看，不参与多轮追问的上下文。
+     * 原实现靠答案文本前缀判断，一句「问答失败」进了模型上下文就是纯噪音。
      */
     val isError: Boolean = false
 )
@@ -58,7 +58,7 @@ enum class AiProviderRegion(val label: String) {
 /**
  * AI 提供商类型枚举。
  *
- * **枚举顺序就是 UI 顺序与「多 Key 同时配置时的优先级」**（2026-12-22 调整）：
+ * 枚举顺序就是 UI 顺序与「多 Key 同时配置时的优先级」：
  * 国产在前、海外在后。想调顺序就调枚举，不要在 UI 或 UseCase 里另写排序表。
  *
  * 除 Claude / Gemini 外全部走 OpenAI 兼容协议，所以接一家的代码可复用到全部
@@ -71,7 +71,7 @@ enum class AiProviderType(
     val description: String = "",
     val defaultModel: String = "",
     val defaultBaseUrl: String = "",
-    /** 是否真正实现了 AiProvider；未实现的只保留枚举值，不在 UI 中提供选择（此前会在配置时被误映射到 OpenAI） */
+    /** 是否真正实现了 AiProvider；未实现的只保留枚举值，不在 UI 中提供选择（旧实现会在配置时被误映射到 OpenAI） */
     val isImplemented: Boolean = true,
     /** 是否 OpenAI 兼容协议：决定「问这节课」的 Agent 工具调用能否直接用，否则退回单轮问答 */
     val isOpenAiCompatible: Boolean = true

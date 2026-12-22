@@ -35,10 +35,10 @@ abstract class LectureDatabase : RoomDatabase() {
     companion object {
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                // 🔴 NOT NULL DEFAULT 是铁律：实体字段是非空类型，迁移加的列必须
+                // NOT NULL DEFAULT 是铁律：实体字段是非空类型，迁移加的列必须
                 // 同为 NOT NULL（带 DEFAULT 兼容存量行），否则 Room onOpen 校验
                 // 「期望非空 vs 实际可空」直接抛 IllegalStateException。
-                // 本文件历史上系统性地写成了可空带默认值，2026-12-15 由真机迁移测试揪出。
+                // 本文件历史上的迁移 SQL 系统性地写成了可空带默认值。
                 db.execSQL("ALTER TABLE lectures ADD COLUMN processingStatus TEXT NOT NULL DEFAULT 'PROCESSING_NONE'")
                 db.execSQL("ALTER TABLE lectures ADD COLUMN lastError TEXT NOT NULL DEFAULT ''")
             }
@@ -161,7 +161,7 @@ abstract class LectureDatabase : RoomDatabase() {
 
         private val MIGRATION_5_6 = object : Migration(5, 6) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                // v5→v6 同时给 capture_images 补上矫正状态列（原先漏迁移，
+                // v5→v6 同时给 capture_images 补上矫正状态列（原实现漏迁移，
                 // 会导致升级用户的表结构与 Room 期望不一致）
                 db.execSQL("ALTER TABLE capture_images ADD COLUMN correctionStatus TEXT NOT NULL DEFAULT 'PENDING'")
 
@@ -186,13 +186,13 @@ abstract class LectureDatabase : RoomDatabase() {
 
         private val MIGRATION_6_7 = object : Migration(6, 7) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                // capture_images 的矫正模式与相对时间戳（原先漏迁移）
+                // capture_images 的矫正模式与相对时间戳（原实现漏迁移）
                 db.execSQL("ALTER TABLE capture_images ADD COLUMN correctionMode TEXT NOT NULL DEFAULT ''")
                 db.execSQL("ALTER TABLE capture_images ADD COLUMN sessionRelativeMs INTEGER NOT NULL DEFAULT 0")
 
                 // 添加细粒度状态字段
-                // 🔴 全部 NOT NULL DEFAULT：此前写成可空带默认值，Room 校验
-                // 「期望非空 vs 实际可空」必炸（2026-12-15 真机迁移测试揪出）
+                // 全部 NOT NULL DEFAULT：旧实现写成可空带默认值，Room 校验
+                // 「期望非空 vs 实际可空」必炸
                 db.execSQL("ALTER TABLE lecture_sessions ADD COLUMN recordingState TEXT NOT NULL DEFAULT 'RECORDING_IDLE'")
                 db.execSQL("ALTER TABLE lecture_sessions ADD COLUMN pptState TEXT NOT NULL DEFAULT 'IDLE'")
                 db.execSQL("ALTER TABLE lecture_sessions ADD COLUMN transcriptionState TEXT NOT NULL DEFAULT 'IDLE'")
@@ -212,7 +212,7 @@ abstract class LectureDatabase : RoomDatabase() {
 
         private val MIGRATION_8_9 = object : Migration(8, 9) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                // 🔴 speakerLabel 是 v8 周期内漏升版本号的实体字段（实体注释标着
+                // speakerLabel 是 v8 周期内漏升版本号的实体字段（实体注释标着
                 // "v9 新增"但 @Database 一直没升 9），导致两种 v8 库并存：
                 //   - 新装/重建的 v8 库：subtitles 已含 speakerLabel
                 //   - 从 ≤v7 升级来的 v8 库：subtitles 没有 speakerLabel
@@ -245,7 +245,7 @@ abstract class LectureDatabase : RoomDatabase() {
         }
 
         // 迁移链必须与 Room 生成的 schema 逐列等价，否则 Room 在 onOpen 做完整性校验时会抛
-        // IllegalStateException。规则（2026-12-15 真机迁移测试固化）：
+        // IllegalStateException。规则：
         //   1. 可空性必须与实体一致：实体非空 → SQL 必须 NOT NULL DEFAULT（ALTER ADD COLUMN
         //      的 NOT NULL 必须带默认值，SQLite 限制；默认值同时兼容存量行）。
         //   2. defaultValue 必须三方一致：迁移 SQL 的 DEFAULT 字面量 = 实体

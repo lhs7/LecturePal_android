@@ -96,8 +96,8 @@ class LectureProcessingWorker @AssistedInject constructor(
         }
         setProgress(workDataOf("progress" to 0, "stage" to "WORKER_START"))
 
-        // 🔴 必须写成 PROCESSING_IN_PROGRESS（ProcessingStatus.IN_PROGRESS）。
-        // 此前写成裸字符串 "PROCESSING"，而恢复用的
+        // 必须写成 PROCESSING_IN_PROGRESS（ProcessingStatus.IN_PROGRESS）。
+        // 旧实现写成裸字符串 "PROCESSING"，而恢复用的
         // LectureSessionDao.getProcessingSessions()/getInterruptedSessions() 只匹配
         // 'PROCESSING_PENDING' / 'PROCESSING_IN_PROGRESS' / 'PROCESSING_FAILED'，
         // SQL IN() 是精确匹配不做前缀匹配 —— 于是 Worker 中途被杀时 session 停在
@@ -125,7 +125,7 @@ class LectureProcessingWorker @AssistedInject constructor(
             videoSuccess = videoValidation is VideoValidationResult.Valid
 
             // Step 1: 确定有效音频源
-            // 🔴 优先用原始录音（audioUriStr = session.audioPath），而不是从视频里
+            // 优先用原始录音（audioUriStr = session.audioPath），而不是从视频里
             // 再提取一遍音频。原因：
             //   1. 原始 .aac 是 MediaMuxer 写的合法 MP4 容器，MediaExtractor 可直接解析
             //      （实测 sampleRate=44100 mono，ASR 可正常处理），无需再提。
@@ -159,7 +159,7 @@ class LectureProcessingWorker @AssistedInject constructor(
             audioSuccess = effectiveAudioUri.isNotEmpty()
 
             if (effectiveAudioUri.isEmpty()) {
-                // 🔴 必须写终态 processingStatus。此前这里只写 transcriptionState/aiState，
+                // 必须写终态 processingStatus。旧实现这里只写 transcriptionState/aiState，
                 // 会话停在 Worker 开头写入的 PROCESSING_IN_PROGRESS —— 而
                 // LectureSessionDao.getInterruptedSessions() 会把它当成「被中断」，
                 // 于是每次冷启动都重新跑一遍这个 Worker，却永远到不了终态，
@@ -216,7 +216,7 @@ class LectureProcessingWorker @AssistedInject constructor(
                 else -> ProcessingStatus.PARTIAL_SUBTITLE_FAILED
             }
             // 注：aiSuccess=true 且 subtitleSuccess=false 时也归入 PARTIAL_SUBTITLE_FAILED，
-            // 字幕缺失是更严重的缺口；此前 else 分支写 COMPLETED 会把"无字幕"标成成功。
+            // 字幕缺失是更严重的缺口；旧实现 else 分支写 COMPLETED 会把"无字幕"标成成功。
             updateSessionState(lectureId,
                 processingStatus = overallProcessingStatus,
                 processingProgress = PROGRESS_DONE,
@@ -291,7 +291,7 @@ class LectureProcessingWorker @AssistedInject constructor(
      * 执行 ASR 语音识别
      *
      * transcriptionState 在本方法内部已通过 updateSessionState 落库，
-     * 因此返回值只需携带识别结果。此前返回 Pair 的第二个元素被调用方
+     * 因此返回值只需携带识别结果。旧实现返回 Pair 的第二个元素被调用方
      * 用 `val (records, _) =` 直接丢弃，是纯噪音。
      *
      * @return 识别出的字幕记录；模型不可用或识别为空时返回空列表
@@ -324,7 +324,7 @@ class LectureProcessingWorker @AssistedInject constructor(
             records
         } catch (e: SherpaSubtitleDataSource.ModelUnavailableException) {
             // Sherpa 模型缺失/损坏 → 预期内的降级，不算处理失败。
-            // 🔴 此前只靠字符串匹配判断，而 VoskSubtitleDataSource 模型缺失时
+            // 旧实现只靠字符串匹配判断，而 VoskSubtitleDataSource 模型缺失时
             // 静默返回空列表，导致这个分支实际不可达、降级策略形同虚设。
             LogTrack.lectureW(lectureId, "ASR_MODEL_UNAVAILABLE",
                 "Sherpa 模型不可用，跳过转写: ${e.message}")
@@ -364,9 +364,9 @@ class LectureProcessingWorker @AssistedInject constructor(
                 createTime = System.currentTimeMillis()
             )
         }
-        // 🔴 每轮都会生成全新 subtitleId，必须清理旧行，否则 Worker 重试会让同一场
+        // 每轮都会生成全新 subtitleId，必须清理旧行，否则 Worker 重试会让同一场
         // 讲座的字幕成倍重复入库。删+插放在同一个 Room 事务里并批量写入：
-        // 此前是先无条件 delete 再逐条 upsert，插入中途异常会留下半空字幕且旧数据已丢。
+        // 旧实现是先无条件 delete 再逐条 upsert，插入中途异常会留下半空字幕且旧数据已丢。
         subtitleRepo.replaceSubtitles(lectureId, subtitles)
 
         // 生成 SRT + VTT 文件
@@ -408,7 +408,7 @@ class LectureProcessingWorker @AssistedInject constructor(
     /**
      * 生成 SRT 字幕文件
      *
-     * 🔴 落点必须在会话目录（`files/lecture/{lectureId}/`）。此前写进共享的
+     * 落点必须在会话目录（`files/lecture/{lectureId}/`）。旧实现写进共享的
      * `files/subtitles/`，文件名只带 lectureId 前 8 位——删课清不掉、也不符合
      * 存储布局约定。固定文件名，重跑字幕与用户编辑都原地覆盖。
      */
@@ -455,7 +455,7 @@ class LectureProcessingWorker @AssistedInject constructor(
     /**
      * SRT 时间格式: HH:MM:SS,mmm
      *
-     * 🔴 必须显式 `Locale.US`：字幕文件是**数据格式**，播放器只认 ASCII 数字。
+     * 必须显式 `Locale.US`：字幕文件是数据格式，播放器只认 ASCII 数字。
      * 用默认 locale 时，阿拉伯语 / 波斯语等区域会输出本地数字（`٠٠:٠١`），
      * 字幕整份解析失败，而中文环境下永远看不出来。
      */
@@ -481,16 +481,16 @@ class LectureProcessingWorker @AssistedInject constructor(
     /**
      * 执行 AI 分析（真的调 Provider）。
      *
-     * 🔴 此前这里调的是 `LocalAiSummaryUseCase.generateSummary()` —— 它只是
-     * `subtitles.joinToString(" ")` 把整段字幕拼成一行文本，**不读 API Key、
-     * 不调任何 Provider**，而 Worker 随后照样写 `aiState=SUCCESS` +
+     * 旧实现这里调的是 `LocalAiSummaryUseCase.generateSummary()` —— 它只是
+     * `subtitles.joinToString(" ")` 把整段字幕拼成一行文本，不读 API Key、
+     * 不调任何 Provider，而 Worker 随后照样写 `aiState=SUCCESS` +
      * 「AI 分析完成」。结果：用户配好 OpenAI/Claude/Gemini，拿到的是"摘要"= 一堵字墙，
      * 真正的 `AiAnalysisUseCase.analyzeLecture` 只在「AI 分析」页被手动调用。
      *
      * @return 写入的 AI 子状态：SUCCESS / SKIPPED_NOT_CONFIGURED / FAILED
      */
     private suspend fun performAiSummary(lectureId: String): String {
-        // 未配置 Provider 是**可预期的跳过**，不是失败：不要用字幕冒充摘要。
+        // 未配置 Provider 是可预期的跳过，不是失败：不要用字幕冒充摘要。
         if (!aiAnalysisUseCase.isAnyProviderConfigured()) {
             LogTrack.lectureW(lectureId, "AI_SKIPPED_NOT_CONFIGURED", "no provider configured")
             updateSessionState(lectureId,
@@ -534,7 +534,7 @@ class LectureProcessingWorker @AssistedInject constructor(
     /**
      * 定向更新处理状态（单条原子 UPDATE）。
      *
-     * 🔴 此前是 getSessionById → copy → saveSession 的整行读-改-写：
+     * 旧实现是 getSessionById → copy → saveSession 的整行读-改-写：
      * RecordViewModel 的 WorkInfo 观察者会并发写 processingProgress/processingStage，
      * 整行写回会用 Worker 读到的旧值把对方刚写入的值冲掉（last-writer-wins）。
      * 现在只更新传入的非 null 字段，其余保持原值。
@@ -604,7 +604,7 @@ class LectureProcessingWorker @AssistedInject constructor(
                     if (sampleSize < 0) break
                     buffer.rewind(); buffer.limit(sampleSize)
                     // 音频没有关键帧概念，但 muxer 仍需要正确的 sync 标记。
-                    // 此前无条件标记 BUFFER_FLAG_KEY_FRAME，等于声明每个样本都是 sync，
+                    // 旧实现无条件标记 BUFFER_FLAG_KEY_FRAME，等于声明每个样本都是 sync，
                     // 语义错误；应从 extractor.sampleFlags 读取真实标记。
                     val syncFlag = if (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0)
                         MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
@@ -614,7 +614,7 @@ class LectureProcessingWorker @AssistedInject constructor(
                 }
                 muxer.stop()
                 val audioFileUri = saveToMediaStore(outputFile, lectureId)
-                // 🔴 只有真正成功写入 MediaStore 才能删除本地副本。
+                // 只有真正成功写入 MediaStore 才能删除本地副本。
                 // 一旦 insert/copy 失败，保留本地文件作为降级音频源，否则后续
                 // performAsr 会去读一个已不存在的音频文件。
                 if (!audioFileUri.startsWith("content://")) {
@@ -626,7 +626,7 @@ class LectureProcessingWorker @AssistedInject constructor(
             } finally {
                 try { extractor?.release() } catch (_: Exception) { }
                 try { muxer?.release() } catch (_: Exception) { }
-                // 异常路径下也必须清理临时文件：此前每次提取失败都会在 cacheDir
+                // 异常路径下也必须清理临时文件：旧实现每次提取失败都会在 cacheDir
                 // 残留一个 audio_<lectureId>_<ts>.m4a，永不回收。
                 if (!keepLocalCopy && outputFile.exists() && !outputFile.delete()) {
                     LogTrack.lectureW(lectureId, "TEMP_AUDIO_DELETE_FAILED",
@@ -690,8 +690,8 @@ class LectureProcessingWorker @AssistedInject constructor(
             val filePath = when (source) {
                 is MediaSource.ContentUri -> {
                     LogTrack.lectureI(lectureId, "WORKER_VIDEO_SOURCE_TYPE", "content_uri")
-                    // 🔴 content:// URI 不是文件系统路径，File("content://...").exists() 恒为 false。
-                    // 原先这里直接返回原始 URI 字符串，导致校验必失败 → 永远降级为纯音频。
+                    // content:// URI 不是文件系统路径，File("content://...").exists() 恒为 false。
+                    // 原实现这里直接返回原始 URI 字符串，导致校验必失败 → 永远降级为纯音频。
                     // 必须先通过 ContentResolver 复制到私有目录再校验。
                     FileUtils.uriToFile(applicationContext, source.uri)?.absolutePath
                         ?: return@withContext VideoValidationResult.Invalid(
@@ -823,9 +823,9 @@ class LectureProcessingWorker @AssistedInject constructor(
     /**
      * 处理完成后自动触发视频合成。
      *
-     * 🔴 Android 12+ 有「后台启动前台服务」限制，Worker 里直接
+     * Android 12+ 有「后台启动前台服务」限制，Worker 里直接
      * `startForegroundService` 可能抛 `ForegroundServiceStartNotAllowedException`。
-     * 所以这里只做**尽力而为**：失败只记日志，播放页打开时还有一次机会
+     * 所以这里只做尽力而为：失败只记日志，播放页打开时还有一次机会
      * （`PlaybackViewModel.loadSession()` 里会补一次，那时应用在前台）。
      *
      * `ComposeForegroundService` 标了 media3 的 `@UnstableApi`（它内部用 Transformer），

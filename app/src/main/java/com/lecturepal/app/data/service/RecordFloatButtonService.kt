@@ -43,7 +43,7 @@ import kotlin.math.min
  * 通过它停止录制 —— 这正是录制前台服务(RecordForegroundService)存在
  * 的意义:后台录制不能失去控制入口。
  *
- * ⚠️ 依赖 SYSTEM_ALERT_WINDOW 特殊权限,未授权时 addView 会抛异常,
+ * 依赖 SYSTEM_ALERT_WINDOW 特殊权限,未授权时 addView 会抛异常,
  * 故 onStartCommand 先检查 Settings.canDrawOverlays,未授权直接退出。
  */
 @AndroidEntryPoint
@@ -82,7 +82,7 @@ class RecordFloatButtonService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
-        // 🔴 没有悬浮窗权限时直接退出 —— 继续 addView 会抛 BadTokenException 崩溃
+        // 没有悬浮窗权限时直接退出 —— 继续 addView 会抛 BadTokenException 崩溃
         if (!Settings.canDrawOverlays(this)) {
             LogTrack.w("No SYSTEM_ALERT_WINDOW permission — overlay button disabled")
             stopSelf()
@@ -258,7 +258,7 @@ class RecordFloatButtonService : Service() {
      */
     private inner class StopButtonView(context: Context) : View(context) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        // 颜色只在构造时解析一次：onDraw 每次拖动都会重画，别每帧查资源表
+        // 颜色只在构造时解析一次：onDraw 每次拖动都会重画，不要每帧查资源表
         private val stopColor = ContextCompat.getColor(context, R.color.overlay_stop)
 
         override fun onDraw(canvas: Canvas) {

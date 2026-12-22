@@ -64,7 +64,7 @@ class AiAnalysisViewModel @Inject constructor(
     private var currentLectureId: String? = null
 
     fun loadAnalysis(lectureId: String) {
-        // 🔴 问答历史是「这节课」的上下文：换讲座必须清空内存再从磁盘读回来。
+        // 问答历史是「这节课」的上下文：换讲座必须清空内存再从磁盘读回来。
         // 多轮追问上线后，历史会作为上下文喂给模型——不清的话，同一 ViewModel 实例
         // 被复用时会把上一节课的问答当成这一节的证据（表现为「答案对，但引用的是别的课」）。
         val switched = lectureId != currentLectureId
@@ -74,7 +74,7 @@ class AiAnalysisViewModel @Inject constructor(
         }
         currentLectureId = lectureId
         _uiState.value = UiState.Loading
-        // 🔴 顶部的厂商胶囊默认是 OPEN_AI 枚举值，不刷新就会出现
+        // 顶部的厂商胶囊默认是 OPEN_AI 枚举值，不刷新就会出现
         // 「实际用商汤分析、界面上写着 OpenAI」——用户会以为 Key 配错了。
         _providerType.value = aiAnalysisUseCase.getActiveProviderType()
         viewModelScope.launch {
@@ -114,7 +114,7 @@ class AiAnalysisViewModel @Inject constructor(
         _testResult.value = null
         viewModelScope.launch {
             val result = aiAnalysisUseCase.analyzeLecture(lectureId)
-            // 🔴 不用 result.data!!：本项目的 Result 允许 isSuccess=true 而 data=null
+            // 不用 result.data!!：本项目的 Result 允许 isSuccess=true 而 data=null
             // （见 loadAnalysis 的判法），一旦 Provider 返回空摘要就是 NPE 崩溃。
             _uiState.value = when {
                 result.isSuccess && result.data != null -> UiState.Success(result.data)
@@ -155,7 +155,7 @@ class AiAnalysisViewModel @Inject constructor(
      * 「问这节课」走 Agent 运行时：模型自己决定检索什么、读哪一段，
      * UI 实时展示工具轨迹（"正在检索字幕：秩"），最后把轨迹与引用一起落进气泡。
      *
-     * 🔴 原先 else 分支把任何非 Success 状态（如重新分析期间的 Loading）直接清成
+     * 原实现 else 分支把任何非 Success 状态（如重新分析期间的 Loading）直接清成
      * Idle，会丢掉已经加载好的 summary/keyPoints/keywords。这里只翻转 QA 加载标记，
      * 不破坏既有状态。
      */
@@ -169,7 +169,7 @@ class AiAnalysisViewModel @Inject constructor(
         }
         _agentTrace.value = emptyList()
 
-        // 多轮追问：把本场此前**成功**的问答带进去（失败气泡不带，那是噪音）。
+        // 多轮追问：把本场旧实现成功的问答带进去（失败气泡不带，那是噪音）。
         // 轮数与字符预算的裁剪在 AgentHistory.trim 里做，这里只管收集。
         val history = _qaHistory.value
             .filterNot { it.isError }
@@ -179,7 +179,7 @@ class AiAnalysisViewModel @Inject constructor(
             val trace = mutableListOf<AgentTraceRow>()
             var settled = false
 
-            // 🔴 collect 里抛出的异常（网络、JSON 解析）会直接冒泡出协程：
+            // collect 里抛出的异常（网络、JSON 解析）会直接冒泡出协程：
             // 不接住的话 isLoadingQA 永远是 true，问答页卡在转圈。
             try {
                 agentQaUseCase.ask(lectureId, question, history).collect { event ->
@@ -267,7 +267,7 @@ class AiAnalysisViewModel @Inject constructor(
         viewModelScope.launch {
             val result = aiAnalysisUseCase.configureProvider(_providerType.value, apiKey)
             _showApiKeyDialog.value = false
-            // 🔴 保存后必须重算 uiState。此前只写 key + 关弹窗，而 AiAnalysisScreen 的
+            // 保存后必须重算 uiState。旧实现只写 key + 关弹窗，而 AiAnalysisScreen 的
             // LaunchedEffect(lectureId) 不会重跑 → 页面仍是「请先配置」，唯一按钮又是
             // 「去配置」→ 反复配也出不来，只能返回首页再进。
             if (!result.isSuccess) {
@@ -298,7 +298,7 @@ class AiAnalysisViewModel @Inject constructor(
      * 此时引用 chip 只展示时间、不可点击（与字幕行的降级规则一致）。
      */
     fun videoTarget(): Pair<String, String?>? {
-        // 🔴 用解析后的 videoSource，不用 session.videoPath：私有目录被清空后
+        // 用解析后的 videoSource，不用 session.videoPath：私有目录被清空后
         // 后者仍是非空字符串，点下去必然停在「视频文件无效」。
         val path = videoSource?.takeIf { it.isNotBlank() } ?: return null
         return path to _session.value?.subtitleVttPath?.takeIf { it.isNotBlank() }

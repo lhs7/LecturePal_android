@@ -77,7 +77,7 @@ class ControlPanelService : Service() {
     }
 
     private fun show() {
-        // 🔴 无悬浮窗权限直接退出,addView 会抛 BadTokenException
+        // 无悬浮窗权限直接退出,addView 会抛 BadTokenException
         if (!Settings.canDrawOverlays(this)) {
             LogTrack.w("No overlay permission — panel disabled")
             stopSelf()

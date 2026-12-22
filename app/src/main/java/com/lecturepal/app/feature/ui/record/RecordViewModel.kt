@@ -105,7 +105,7 @@ class RecordViewModel @Inject constructor(
     private var finalizedLectureId: String? = null
 
     init {
-        // 🔴 悬浮面板（ControlPanelService）直接调 LectureSessionManager.stopRecording()，
+        // 悬浮面板（ControlPanelService）直接调 LectureSessionManager.stopRecording()，
         // 完全绕过本 ViewModel —— 停止后 _uiState 永远停在 Recording：预览冻结、计时冻结、
         // 抓拍每次都失败；而 Compose 停止按钮又因 overlay 已授权被隐藏 → 用户卡死，
         // 只能退出页面重进。这是录制期唯一的正常停止入口，必现。
@@ -157,16 +157,16 @@ class RecordViewModel @Inject constructor(
      * CameraPreview 就绪后，通过 LectureSessionManager 启动完整录课流程
      */
     fun initializeCamera(lifecycleOwner: LifecycleOwner, previewView: PreviewView) {
-        // 🔴 幂等守卫：manager 已经不在 IDLE 时直接返回。
-        // 此前没有任何守卫，重复调用会走 manager 的「已在录制中」失败分支 →
+        // 幂等守卫：manager 已经不在 IDLE 时直接返回。
+        // 旧实现没有任何守卫，重复调用会走 manager 的「已在录制中」失败分支 →
         // uiState 变成 Failed → RecordScreen 退出录制界面 → onDispose/onCleared
-        // 释放相机 → **正在进行的录制被它自己的第二次调用打断**。
-        // 真机复现（21:34:30）：先 SESSION_START_FAILED: 已在录制中，紧接着
+        // 释放相机 → 正在进行的录制被它自己的第二次调用打断。
+        // 实机复现（21:34:30）：先 SESSION_START_FAILED: 已在录制中，紧接着
         // VIDEO_FINALIZE_ERROR error=4 (SOURCE_INACTIVE)，会话卡在
         // RECORDING_IN_PROGRESS，用户看到的就是「突然录不了了」。
         val managerState = lectureSessionManager.sessionState.value
         if (managerState != LectureSessionManager.SessionState.IDLE) {
-            // 已经在录了，不要再启一次会话 —— 但**必须**把预览重新绑到新的
+            // 已经在录了，不要再启一次会话 —— 但必须把预览重新绑到新的
             // PreviewView 上，否则旋转重建后画面全黑（见 CameraXDataSource
             // .rebindPreviewSurface 的注释）。
             android.util.Log.d("RecordViewModel",
@@ -196,12 +196,12 @@ class RecordViewModel @Inject constructor(
                     currentSession = result.data
                     android.util.Log.d("RecordViewModel", "SESSION_START_SUCCESS session=${result.data.lectureId}")
                     _uiState.value = UiState.Recording
-                    // 🔴 先把悬浮按钮服务拉起来,再刷新时长 —— 顺序不能反。
+                    // 先把悬浮按钮服务拉起来,再刷新时长 —— 顺序不能反。
                     // overlay 授权后 RecordScreen 会隐藏自己的 Compose 停止按钮,
                     // 悬浮小按钮(→控制面板)是录制期间唯一的停止入口。
                     startOverlayButtonService()
-                    // ⚠️ startDurationObserving() 是 while(录制中){delay(100)} 的循环,
-                    // 直到停止录制才返回。此前在这里直接调用,导致它后面的
+                    // startDurationObserving() 是 while(录制中){delay(100)} 的循环,
+                    // 直到停止录制才返回。旧实现在这里直接调用,导致它后面的
                     // startOverlayButtonService() 永远执行不到 —— 悬浮窗从未显示,
                     // 而 Compose 停止按钮又因 overlayGranted=true 被隐藏,
                     // 用户录制中完全无法停止。必须丢进独立协程。
@@ -273,9 +273,9 @@ class RecordViewModel @Inject constructor(
                 _lastPptCaptureResult.value = PptCaptureResult.CAPTURING
                 try {
                     var result = lectureSessionManager.capturePptImage(session.lectureId)
-                    // 🔴 周期自动拍照约 2s 一张，手动按下时若正在自动拍照，manager 层
+                    // 周期自动拍照约 2s 一张，手动按下时若正在自动拍照，manager 层
                     // currentCapture 守卫会拒绝（CAPTURE_ALREADY_IN_PROGRESS）。
-                    // 此前直接报"拍照失败，请重试"，用户以为坏了；实际等自动拍完再试即成功。
+                    // 旧实现直接报"拍照失败，请重试"，用户以为坏了；实际等自动拍完再试即成功。
                     // 忙等时延迟重试一次（拍照全程 ~500ms，800ms 后大概率已释放）。
                     if (!result.isSuccess && result.message == "CAPTURE_ALREADY_IN_PROGRESS") {
                         kotlinx.coroutines.delay(800)
@@ -347,10 +347,10 @@ class RecordViewModel @Inject constructor(
         _processingProgress.value = 10
         _processingStage.value = "正在生成讲座资料..."
 
-        // 🔴 调度门槛是「音频可用」而不是「视频成功」。
+        // 调度门槛是「音频可用」而不是「视频成功」。
         // Worker 的第一步就是用 session.audioPath 做 ASR（不从视频抽音轨），
-        // 视频失败只影响画面，字幕/AI 摘要都还能出。此前只对 SUCCESS 调度，
-        // 导致 VIDEO_STOP_FAILED 的会话永久停在「处理中」——真机 646c1c39
+        // 视频失败只影响画面，字幕/AI 摘要都还能出。旧实现只对 SUCCESS 调度，
+        // 导致 VIDEO_STOP_FAILED 的会话永久停在「处理中」——实机 646c1c39
         // 就是这样卡住的（视频路径为空但 13KB 音频完好）。
         val audioUsable = session.audioPath.isNotEmpty() &&
             File(session.audioPath).exists()

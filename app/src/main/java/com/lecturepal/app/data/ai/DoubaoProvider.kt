@@ -10,7 +10,7 @@ import javax.inject.Singleton
  *
  * - Base URL：`https://ark.cn-beijing.volces.com/api/v3`（华北北京）。
  * - 模型：可以填官方模型 ID（如 `doubao-seed-2.1-pro`），也可以填控制台创建的
- *   **推理接入点**（`ep-` 开头）。后者更稳——官方模型 ID 会随版本更新换名。
+ *   推理接入点（`ep-` 开头）。后者更稳——官方模型 ID 会随版本更新换名。
  */
 @Singleton
 class DoubaoProvider @Inject constructor(

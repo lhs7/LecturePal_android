@@ -13,7 +13,7 @@ import org.junit.rules.TemporaryFolder
  *
  * 真机事故（2026-12-17，vivo V2057A）：同一个会话目录里堆了三份
  * `slideshow_<ts>.mp4`（5.47MB × 3）。原因是清理逻辑只删 `final_` 前缀，
- * 而**没有字幕的讲座根本不跑 Pass 2**，`finalPath` 就是 Pass 1 的
+ * 而没有字幕的讲座根本不跑 Pass 2，`finalPath` 就是 Pass 1 的
  * `slideshow_*.mp4` —— 于是每重合一次就多留一份，谁也删不掉。
  */
 class CompositionOutputCleanupTest {

@@ -15,9 +15,9 @@ import java.util.UUID
 /**
  * 本地字幕/摘要相关的用例。
  *
- * 🔴 原先这里有一个 `generateSummary(lectureId)`：它只是
+ * 原实现这里有一个 `generateSummary(lectureId)`：它只是
  * `subtitles.joinToString(" ")` 把整段字幕拼成一行文本写进 summaryText，
- * **不读 API Key、不调任何 Provider**，但调用方（Worker / 播放页）随后都把它
+ * 不读 API Key、不调任何 Provider，但调用方（Worker / 播放页）随后都把它
  * 当成「AI 分析成功」。真正的摘要由 [AiAnalysisUseCase.analyzeLecture] 完成。
  * 该函数已删除——不要再以任何形式把「字幕拼接」冒充成 AI 摘要。
  */
@@ -64,7 +64,7 @@ class LocalAiSummaryUseCase @Inject constructor(
                     )
                 }
 
-                // 🔴 必须原子替换而非逐条插入：UI 的「重新生成字幕」会再走这条路，
+                // 必须原子替换而非逐条插入：UI 的「重新生成字幕」会再走这条路，
                 // saveSubtitle 逐条 upsert 不删旧行，每点一次整套字幕重复入库。
                 // （Worker 路径早已用 replaceSubtitles，此处曾是漏网之鱼。）
                 subtitleRepo.replaceSubtitles(lectureId, subtitles)

@@ -3,7 +3,7 @@ package com.lecturepal.app.domain.usecase
 /**
  * 长字幕的分块与检索。
  *
- * 为什么需要：一场两小时的课，字幕拼起来动辄三四万字，直接塞给模型会
+ * 分块的原因：一场两小时的课，字幕拼起来动辄三四万字，直接塞给模型会
  * ①超出上下文窗口 ②费用和延迟都随长度线性涨 ③中间段被"稀释"，摘要只反映开头。
  * 这是把「一次大请求」拆成「规划 → 分块 → 汇总」的最小实现（map-reduce），
  * 也是 LecturePal 走向 agent 式处理的第一步：先决定"看哪几段"，再让模型回答。
@@ -18,7 +18,7 @@ object TranscriptChunker {
     /**
      * 按句子边界把长文本切成不超过 [maxChars] 的块。
      *
-     * 🔴 ASR 出来的文本**经常没有标点**（本项目实测整场没有句号），所以
+     * ASR 出来的文本经常没有标点（本项目实测整场没有句号），所以
      * 除了标点还要认换行；如果连标点都没有，就退化成按长度硬切——
      * 硬切只会切在词中间，比"切不动直接超长"好。
      */
@@ -80,7 +80,7 @@ object TranscriptChunker {
         val hits = scored.filter { it.third > 0 }
             .sortedWith(compareByDescending<Triple<Int, String, Int>> { it.third }.thenBy { it.first })
             .take(topK)
-        // 一个都没命中时退回开头几段，至少别让模型拿到空上下文
+        // 一个都没命中时退回开头几段，避免模型拿到空上下文
         val picked = if (hits.isEmpty()) chunks.take(topK) else hits.map { it.second }
         return picked.joinToString("\n\n")
     }

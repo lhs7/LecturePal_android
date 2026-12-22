@@ -24,12 +24,11 @@ import androidx.core.view.WindowCompat
 /**
  * LecturePal 品牌色板 —— 「学院笔记本」。
  *
- * 此前用的是 Material 默认紫 #6200EE + 青 #03DAC6 —— 即 Android Studio
- * “New Project”模板原样未动的配色，视觉上一眼“生成感 / 模板感”。
- * 改为“学院笔记本”取向：暖纸底 + 深墨蓝主色 + 暖陶土副色 + 鼠尾草绿点缀，
- * 像一本好用的笔记本，而不是一个初创 demo。
+ * 不使用 Material 默认配色（#6200EE 紫 + #03DAC6 青，即 Android Studio
+ * New Project 模板原样）。取「学院笔记本」方向：暖纸底 + 深墨蓝主色 +
+ * 暖陶土副色 + 鼠尾草绿点缀。
  *
- * 2026-12-17 视觉精修（软著说明书截图用）：
+ * 视觉精修（软著说明书截图用）：
  * - 补齐 M3 的 surfaceContainer 色阶。以前全用 surfaceVariant 一种灰，
  *   卡片 / 输入框 / 胶囊挤在同一层级，整屏没有纵深；现在纸面由浅到深分五档，
  *   列表用 surface、输入区用 containerLow、分段控件底用 containerHigh，
@@ -165,7 +164,7 @@ private val LightColorScheme = lightColorScheme(
  * 但把标题加重、正文行高放宽、label 加字间距——这一点点调整就能把
  * “模板感”拉低，读起来更像有人排过版。
  *
- * 2026-12-17：补齐 display / headline / titleSmall / bodySmall / labelMedium，
+ * 补齐 display / headline / titleSmall / bodySmall / labelMedium，
  * 让页面能用“大标题 → 分区小标题 → 正文 → 辅助说明”四级落差建立层级。
  * 大字号统一收紧字距（-0.5sp 左右），小字号统一放宽（+0.4~0.8sp），
  * 这是编辑部排版的常规做法，也是大厂 App 和模板 App 最明显的观感差。

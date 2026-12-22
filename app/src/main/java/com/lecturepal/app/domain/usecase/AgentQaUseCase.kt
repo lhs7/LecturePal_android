@@ -23,7 +23,7 @@ import javax.inject.Singleton
  *
  * 与旧的 [AiAnalysisUseCase.askQuestion] 的区别：
  * 旧路径是「一次检索 + 一次生成」，模型看不到完整上下文、也不会自己决定查什么；
- * 这里把检索能力做成**工具**交给模型，由它决定检索什么词、要不要读整段、
+ * 这里把检索能力做成工具交给模型，由它决定检索什么词、要不要读整段、
  * 要不要再查一次。
  *
  * 降级策略：Claude / Gemini 走的是各自的原生协议（不是 OpenAI 兼容），
@@ -60,7 +60,7 @@ class AgentQaUseCase @Inject constructor(
         val type = aiAnalysisUseCase.getActiveProviderType()
         // 只有 OpenAI 兼容协议才走工具调用；Claude / Gemini 的原生协议适配器还没写。
         // 用枚举上的 isOpenAiCompatible 判断，新接的国产厂商自动获得 Agent 能力，
-        // 不必回来改这里（此前写死 OPEN_AI / SENSENOVA 两个值）。
+        // 不必回来改这里（旧实现写死 OPEN_AI / SENSENOVA 两个值）。
         if (!type.isOpenAiCompatible) {
             emitAll(fallbackSingleShot(lectureId, question, history))
             return@flow
@@ -80,7 +80,7 @@ class AgentQaUseCase @Inject constructor(
     /**
      * 非 OpenAI 兼容厂商的单轮降级：仍然用原来的「相关段落 + 一次生成」。
      *
-     * 注意这里**不**回灌工具错误——没有工具，失败就是失败。
+     * 注意这里不回灌工具错误——没有工具，失败就是失败。
      * 历史以纯文本前缀塞进 context：这几家走的是原生协议，没有消息数组可用。
      */
     private fun fallbackSingleShot(

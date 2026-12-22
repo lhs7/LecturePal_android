@@ -204,7 +204,7 @@ class LectureSessionManager @Inject constructor(
             try {
                 cameraXDataSource.initializeCamera(lifecycleOwner, previewView)
             } catch (e: Exception) {
-                // 🔴 相机初始化失败必须中止启动。此前异常被 catch 后直接落到下一条语句，
+                // 相机初始化失败必须中止启动。旧实现异常被 catch 后直接落到下一条语句，
                 // 函数最终仍返回 Result.success —— 会话已入库、录音也会照常开启，
                 // 但相机从未捕获画面，用户看到的是"录制成功却无视频"的假成功。
                 LogTrack.lectureE(lectureId, "CAMERA_INIT_FAILED", e.message ?: "", e)
@@ -262,9 +262,9 @@ class LectureSessionManager @Inject constructor(
     // ---- 停止录制 (幂等) ----
 
     suspend fun stopRecording(): LectureSession {
-        // 🔴 整个停止序列必须 NonCancellable。stopRecording 跑在 RecordViewModel 的
+        // 整个停止序列必须 NonCancellable。stopRecording 跑在 RecordViewModel 的
         // viewModelScope 里；点停止后 UI 导航离开录制页 → viewModelScope.cancel() →
-        // 会把还在收尾的协程一并取消。真机复现：音频停了(AUDIO_FINALIZED)后直接抛
+        // 会把还在收尾的协程一并取消。实机复现：音频停了(AUDIO_FINALIZED)后直接抛
         // JobCancellationException，VIDEO_STOP_REQUESTED 从未打印 → stopVideoRecording()
         // 不执行 → CameraX 录像以 ERROR_SOURCE_INACTIVE 收尾、视频 0 字节损坏。
         // NonCancellable 保证一旦开始停止就跑完(音频+视频+相机释放)，不受 scope 取消影响。
@@ -279,11 +279,11 @@ class LectureSessionManager @Inject constructor(
      * lambda 里，return 无法穿越 withContext 边界（编译报 "'return' is prohibited here"）。
      */
     private suspend fun stopRecordingLocked(): LectureSession {
-        // 🔴 已经正常停完的会话再来一次 stop，必须直接返回既有结果，不能重跑停止序列。
-        // 真机复现（session 13f92c14）：悬浮面板的停止按钮点了之后面板自动收起，
+        // 已经正常停完的会话再来一次 stop，必须直接返回既有结果，不能重跑停止序列。
+        // 实机复现（session 13f92c14）：悬浮面板的停止按钮点了之后面板自动收起，
         // 录制页的 Compose 停止按钮又露出来，用户再点一下 → 第二次 stop 进来时
         // activeRecording 已是 null → stopVideoRecording() 返回空串 → 判定
-        // VIDEO_STOP_FAILED，**把上一次 RECORDING_SUCCESS 的结果整个覆盖掉**，
+        // VIDEO_STOP_FAILED，把上一次 RECORDING_SUCCESS 的结果整个覆盖掉，
         // 连带 111MB 的原始录像被当成「没有视频」，合成退化成 PPT 图片幻灯片。
         if (!isRunning.get() && currentSession?.isCompleted == true) {
             LogTrack.lectureW(currentLectureId, "SESSION_STOP_IGNORED",
@@ -581,14 +581,14 @@ class LectureSessionManager @Inject constructor(
         sessionScope.launch {
             stopCaptureTimer(); stopCaptureProcessor(); stopDurationUpdate()
             try { cameraXDataSource.releaseCamera() } catch (_: Exception) { }
-            // 🔴 必须停音频。此前这里漏了 stopRecording()，导致用户录课中途退出后
+            // 必须停音频。旧实现这里漏了 stopRecording()，导致用户录课中途退出后
             // AudioRecord / MediaCodec / MediaMuxer 继续写盘，而前台通知已经消失。
             if (audioRecordRepo.isRecording()) {
                 try { audioRecordRepo.stopRecording() } catch (_: Exception) { }
             }
             try { stopForegroundService() } catch (_: Exception) { }
         }
-        // 只取消"当前正在等待的拍照请求"，**不要**取消 captureScope 本身：
+        // 只取消"当前正在等待的拍照请求"，不要取消 captureScope 本身：
         // captureScope 是 Singleton 持有的 SupervisorJob，一旦 cancel 整个 scope 永久失效，
         // 第二场录制的自动截帧会静默停摆且无任何日志。
         captureProcessorJob?.cancel()
@@ -719,7 +719,7 @@ class LectureSessionManager @Inject constructor(
         audioPath = audioPath, videoPath = videoPath,
         imageCount = _imageCount.value, summaryText = null,
         isCompleted = true, isVideoGenerated = false,
-        // 🔴 不能写 PROCESSING_COMPLETED。fallback 代表"录制结束但没拿到正常 session 对象"，
+        // 不能写 PROCESSING_COMPLETED。fallback 代表"录制结束但没拿到正常 session 对象"，
         // 音频/视频可能仍然存在且尚未后处理；标成 COMPLETED 会让它被所有 PENDING/IN_PROGRESS
         // 查询漏掉，成为永不恢复的孤儿会话。
         processingStatus = ProcessingStatus.PENDING, processingProgress = 0,

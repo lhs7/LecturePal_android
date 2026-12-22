@@ -25,7 +25,7 @@ import dagger.hilt.components.SingletonComponent
  * 把每个已实现的厂商汇总进 `Set<AiProvider>`，由 [com.lecturepal.app.data.ai.AiProviderRegistry]
  * 按 `AiProviderType` 枚举顺序消费。
  *
- * **新增厂商只改这里一行**，不要再去 UseCase 里补 when 分支——那正是旧代码
+ * 新增厂商只改这里一行，不要再去 UseCase 里补 when 分支——那正是旧代码
  * 接一家要改四处、漏改就「已配置却提示未配置」的原因。
  */
 @Module

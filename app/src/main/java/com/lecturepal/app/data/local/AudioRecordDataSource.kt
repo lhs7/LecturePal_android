@@ -152,8 +152,8 @@ class AudioRecordDataSource @Inject constructor(
                 encodeJob = encodeScope.launch { encodeAudio() }
                 audioFilePath
             } catch (e: Exception) {
-                // 🔴 资源创建中途失败必须把已分配的东西收掉并复位到 IDLE。
-                // 此前 AudioRecord / MediaCodec / MediaMuxer 三处创建都没有 try/catch：
+                // 资源创建中途失败必须把已分配的东西收掉并复位到 IDLE。
+                // 旧实现 AudioRecord / MediaCodec / MediaMuxer 三处创建都没有 try/catch：
                 // 一旦 MediaMuxer 创建失败（磁盘满、路径异常），异常冒到上层，
                 // 而 audioState 永远停在 INITIALIZING → 之后每次 startRecording 都在
                 // "Cannot start: audio state is INITIALIZING" 处被拒，直到杀进程。
@@ -290,8 +290,8 @@ class AudioRecordDataSource @Inject constructor(
                 if (bytesRead > 0) {
                     try {
                         // 分段入队，直到本次读出的 PCM 全部交给编码器。
-                        // 🔴 dequeueInputBuffer 超时返回 <0 时绝不能跳过——已读出的
-                        // PCM 静默丢弃会造成音频空洞（此前即如此）。超时说明编码器
+                        // dequeueInputBuffer 超时返回 <0 时绝不能跳过——已读出的
+                        // PCM 静默丢弃会造成音频空洞（旧实现即如此）。超时说明编码器
                         // 输入缓冲耗尽，先排空输出腾位置再重试；限重试防编码器卡死。
                         var offset = 0
                         var retries = 0
@@ -321,10 +321,10 @@ class AudioRecordDataSource @Inject constructor(
             }
 
             // Drain 残余输出。
-            // 🔴 ByteBuffer 输入的编码器必须用「空输入缓冲 + BUFFER_FLAG_END_OF_STREAM」
+            // ByteBuffer 输入的编码器必须用「空输入缓冲 + BUFFER_FLAG_END_OF_STREAM」
             // 标记流结束；signalEndOfInputStream() 只对 Surface 输入合法，用在这里必抛
             // IllegalStateException 并被静默吞掉 → drain 从未执行，录音末尾残留在
-            // 编码器里的 AAC 帧丢失（结尾被截）。勿回退。
+            // 编码器里的 AAC 帧丢失（结尾被截）。
             try {
                 val eosIndex = codec.dequeueInputBuffer(10000)
                 val eosQueued = eosIndex >= 0

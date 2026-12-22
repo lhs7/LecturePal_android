@@ -50,17 +50,17 @@ class PerspectiveCorrector {
         private const val MIN_ASPECT_RATIO = 0.25
         private const val MAX_ASPECT_RATIO = 4.0
         // 最小候选评分阈值
-        // 🔴 评分体系换过一次（见下方 orderPoints / contentPrior 的注释），旧的
+        // 评分体系换过一次（见下方 orderPoints / contentPrior 的注释），旧的
         // 7.5 / 8.5 是按「面积 2.5 + 矩形 1.5 + 角度 3.0 + 位置 0.8 + 宽高比 1.8 +
         // 边缘 0.8 + 透视 0.5 + 亮度 1.2」定的，满分约 12.1。现在亮度项换成了
         // 「内容双峰度」项（满分同样 3.0），满分升到 13.9。
-        // 真机 9 张（vivo V2057A，笔记本屏幕 y 0.40~0.76）实测：
+        // 实机 9 张（vivo V2057A，笔记本屏幕 y 0.40~0.76）实测：
         //   正确屏幕四边形 score = 12.05 ~ 13.07
         //   误检（画面上方那面亮墙）score = 10.9 ~ 11.0
         //   误检（屏幕上某个文字小块）score = 8.9
         // 取 11.5：低于此分回退原图，宁可不出矫正结果，也不产出错的。
         private const val MIN_SCORE = 11.5
-        // 🔴 早退阈值必须跟着 MIN_SCORE 一起抬。此前 8.5 在新评分体系下几乎每个
+        // 早退阈值必须跟着 MIN_SCORE 一起抬。旧实现 8.5 在新评分体系下几乎每个
         // 候选都能过，会在第一个尺度就 early-exit，直接错过后面更准的轮次。
         private const val EARLY_EXIT_SCORE = 12.5
         // 多尺度检测的缩放级别
@@ -68,8 +68,8 @@ class PerspectiveCorrector {
         // 形态学核大小
         private val KERNEL_SIZES = intArrayOf(5, 7)
         // 检测前给图像补一圈黑边（像素，按缩放后的尺寸算）。
-        // 🔴 这是「真机 9 张图一张都矫正不出来」的根因之一：用户手持手机拍
-        // 笔记本屏幕时，屏幕的**左边缘经常落在画面外**，于是 findContours
+        // 这是「实机 9 张图一张都矫正不出来」的根因之一：用户手持手机拍
+        // 笔记本屏幕时，屏幕的左边缘经常落在画面外，于是 findContours
         // 永远凑不出闭合四边形 —— 轮廓法本质上要求整个四边形都在画面里。
         // 补一圈与画面内容强对比的黑边后，贴边的那条轮廓会沿黑边闭合，
         // 得到「可见部分」的四边形；warp 后画面被拉正，丢失的边本来就是
@@ -91,7 +91,7 @@ class PerspectiveCorrector {
     )
 
     data class DetectionStats(
-        // 🔴 字段必须 var：检测过程中直接赋值收集统计。此前字段是 val，
+        // 字段必须 var：检测过程中直接赋值收集统计。旧实现字段是 val，
         // 代码里 stats.copy(...) 的返回值全被丢弃（copy 返回新对象而非原地修改），
         // 日志里 gray/edgeNonZero/contourCount 等永远打印默认值 0，
         // 看起来像整条检测管线没产出，实际是统计日志失真，误导排查。
@@ -490,9 +490,9 @@ class PerspectiveCorrector {
                         continue
                     }
 
-                    // 灰度类统计（内容双峰度）必须在**检测尺度 + 补边**的坐标系里采样，
+                    // 灰度类统计（内容双峰度）必须在检测尺度 + 补边的坐标系里采样，
                     // 因为 gray 是那张缩放后的图；几何类统计（位置/边缘/角度/宽高比）
-                    // 用原图坐标。此前两种坐标混用，0.5/0.75 尺度下采样点全落到左上角。
+                    // 用原图坐标。旧实现两种坐标混用，0.5/0.75 尺度下采样点全落到左上角。
                     val scaledPoints = mappedPoints.map {
                         Point(it.x * scale + PAD, it.y * scale + PAD)
                     }.toTypedArray()
@@ -795,9 +795,9 @@ class PerspectiveCorrector {
         score += positionScore * 0.8
 
         // 5. 宽高比得分
-        // 🔴 原来给 0.7~1.5（接近正方形）最高分，对「投影幕 / 笔记本屏」是反的：
+        // 原来给 0.7~1.5（接近正方形）最高分，对「投影幕 / 笔记本屏」是反的：
         // 屏幕普遍 16:9(1.78) / 16:10(1.6)，而黑板边框、纸张、键盘区这些干扰
-        // 项反而更接近正方形。真机日志里被选中的候选 aspectRatio=0.98（正方），
+        // 项反而更接近正方形。实机日志里被选中的候选 aspectRatio=0.98（正方），
         // 真正那块屏幕被压到 0.7 分。改为对 16:9/16:10 加权，同时保留竖屏
         // 屏幕（0.55~0.8）的合理分数。
         val sorted = orderPoints(points.map { Point(it.x, it.y) }.toTypedArray())
@@ -823,8 +823,8 @@ class PerspectiveCorrector {
         score += perspectiveScore * 0.5
 
         // 8. 内容先验（取代原来的「亮度先验」）
-        // 🔴 原来这里是「四边形内部比全图平均更亮 → 加分」。在真机场景里这条是
-        // **反的**：教室白墙灰度约 137，而笔记本屏幕上的 IDE / 幻灯片平均只有
+        // 原来这里是「四边形内部比全图平均更亮 → 加分」。在实机场景里这条是
+        // 反的：教室白墙灰度约 137，而笔记本屏幕上的 IDE / 幻灯片平均只有
         // 81~98 —— 墙比屏幕亮。结果墙稳定拿满亮度分，真屏幕被扣分，
         // 9 张图一张都没选中屏幕。
         // 换成「双峰度」：幻灯片 / IDE 是「亮纸 + 深色字」，灰度分布又宽又双峰；
@@ -847,7 +847,7 @@ class PerspectiveCorrector {
      * 而 49 个双线性采样点的统计量已经足够区分「幻灯片 / IDE」和「墙面 / 桌面」
      * （实测桌面端带掩膜的精确值与 49 点采样值差在 10% 以内，见 harness 对比）。
      *
-     * @param sorted 已按 TL→TR→BR→BL 排序的四个角点，**必须与 gray 同一坐标系**
+     * @param sorted 已按 TL→TR→BR→BL 排序的四个角点，必须与 gray 同一坐标系
      */
     private fun contentPrior(gray: Mat, sorted: Array<Point>): ContentStats {
         if (gray.empty() || sorted.size != 4) return ContentStats(0.0, 0.0, 0.0)
@@ -1019,7 +1019,7 @@ class PerspectiveCorrector {
     /**
      * CLAHE 提亮 + 轻锐化。
      *
-     * 🔴 `mat` 来自 `Utils.bitmapToMat`，是 **4 通道 RGBA**；而
+     * `mat` 来自 `Utils.bitmapToMat`，是 4 通道 RGBA；而
      * `COLOR_RGB2Lab` 只接受 3 通道，旧代码在这里必然抛异常、被 catch 吞掉，
      * 于是「对比度增强」这条线从来没生效过（日志里应该有 ENHANCE_FAILED，
      * 但平时没人看）。现在先转 3 通道再做 Lab，最后转回 RGBA 给 matToBitmap。
@@ -1069,12 +1069,12 @@ class PerspectiveCorrector {
     }
 
     /**
-     * 四角排序 → 固定返回 **TL, TR, BR, BL**（与 warpPerspective 的目标点顺序一致）。
+     * 四角排序 → 固定返回 TL, TR, BR, BL（与 warpPerspective 的目标点顺序一致）。
      *
-     * 🔴 旧实现是错的：用 `sortedBy { x - y }` 取中间两点，得到的是
-     * `[TL, BL, BR, TR]`。后果是任何一次「矫正成功」都会把图**转 90°**
+     * 旧实现是错的：用 `sortedBy { x - y }` 取中间两点，得到的是
+     * `[TL, BL, BR, TR]`。后果是任何一次「矫正成功」都会把图转 90°
      * ——TL 映射到 (0,0)、BL 映射到 (W,0)，左边成了上边。这也解释了
-     * 历史上为什么矫正产物总是怪怪的：检测成功率本来就低，偶尔成功的那几张
+     * 矫正产物长期异常的原因：检测成功率本来就低，偶尔成功的那几张
      * 方向还是错的。
      * 正确判据（PyImageSearch order_points）：`x+y` 最小 = 左上、最大 = 右下；
      * `y-x` 最小 = 右上、最大 = 左下。

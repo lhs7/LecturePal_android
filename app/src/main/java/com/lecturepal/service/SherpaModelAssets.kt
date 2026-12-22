@@ -79,17 +79,17 @@ object SherpaModelAssets {
      *  rule3: 最长 20s 强制切
      * 这套规则对"教师连续讲课、偶尔停顿"的课堂场景较为自然。
      *
-     * 解码方式（2026-12-19 从 greedy_search 改为 modified_beam_search）：
-     *  - 课堂录音是**录完之后离线批处理**，不追求实时，慢一点换准确率是划算的；
+     * 解码方式（modified_beam_search）：
+     *  - 课堂录音是录完之后离线批处理，不追求实时，慢一点换准确率是划算的；
      *  - beam search 保留 4 条候选路径（maxActivePaths），对同音字 / 术语的纠错率
      *    明显高于贪心解码；代价是解码耗时约为贪心的 2~3 倍（离线可接受）；
-     *  - **热词（hotwords）只有 modified_beam_search 才生效**，这也是必须切过来的原因。
+     *  - 热词（hotwords）只有 modified_beam_search 才生效，这也是必须切过来的原因。
      *
      * 热词走「每条 stream 自带」：调用方用 `recognizer.createStream(hotwordsText)` 传，
-     * 而不是 `hotwordsFile`。🔴 模型用 `newFromAsset` 从 AssetManager 加载，sherpa
+     * 而不是 `hotwordsFile`。模型用 `newFromAsset` 从 AssetManager 加载，sherpa
      * v2.0.4 校验 `hotwords_file` 时走 `FileExists(AAssetManager*, path)` —— 只查 APK
      * 资产、不回落文件系统，传 filesDir 下的路径会被判「文件不存在」→ 原生识别器
-     * 构造失败（`failed to create native OnlineRecognizer`）。2026-12-20 真机踩过。
+     * 构造失败（`failed to create native OnlineRecognizer`）。
      * 这里仍保留 [OnlineRecognizerConfig.hotwordsScore] 与 modelingUnit：前者给
      * stream 热词定默认权重，后者决定热词怎么切 token。
      */

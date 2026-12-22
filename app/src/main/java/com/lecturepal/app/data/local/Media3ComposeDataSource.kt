@@ -54,12 +54,12 @@ class Media3ComposeDataSource @Inject constructor(
     private var transformer: Transformer? = null
     private var progressJob: Job? = null
 
-    // 进度轮询共用的 scope。此前 startProgressPolling 每次新建 CoroutineScope，
+    // 进度轮询共用的 scope。旧实现 startProgressPolling 每次新建 CoroutineScope，
     // 只 cancel job 不 cancel scope，每趟合成泄漏一个 scope（#24）。
     private val pollingScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 
     // 单趟 Transformer 最长允许 15 分钟。讲座可能很长，两趟合成（幻灯片 + 字幕烧录）
-    // 各自占用一个 withTimeout 窗口；此前 5 分钟对长讲座偏紧。
+    // 各自占用一个 withTimeout 窗口；旧实现 5 分钟对长讲座偏紧。
     private val composeTimeoutMs = 900_000L
 
     // 合成输出的统一画布尺寸。序列内所有图片/片段都会被缩放适配到此尺寸，
@@ -71,12 +71,11 @@ class Media3ComposeDataSource @Inject constructor(
     /**
      * 按素材的真实朝向挑画布：横屏素材 → 1280x720，竖屏素材 → 720x1280。
      *
-     * 🔴 此前画布写死竖屏 720x1280，注释理由是「讲座 PPT 多为竖屏拍摄」。但抓拍
-     * 流本身是 16:9，透视矫正后的产物是**横屏**（真机实测 2176x1373、1990x1330…），
-     * 于是一张 1.586 的横图被塞进 1:1.78 的竖画布，只占画面中间 35% 的高度，
-     * 上下各 413px 全是黑边 —— 合成的成片看起来就是「竖屏里夹一条横条」。
+     * 画布尺寸不能写死：抓拍流是 16:9，透视矫正后的产物也是横屏
+     * （实测 2176x1373、1990x1330…），塞进 1:1.78 的竖画布只占中间 35% 的高度，
+     * 上下各 413px 全是黑边。
      *
-     * 取**中位数**而不是平均值：一张意外竖拍不会把整场画布拉歪。
+     * 取中位数而不是平均值：一张意外竖拍不会把整场画布拉歪。
      */
     private fun chooseCanvasSize(mediaInputs: List<MediaInput>): Pair<Int, Int> {
         val aspects = mediaInputs.filterIsInstance<MediaInput.Image>().mapNotNull { image ->
@@ -109,7 +108,7 @@ class Media3ComposeDataSource @Inject constructor(
     }
 
     /**
-     * 同步版取消，**必须在主线程调用**（Transformer 只允许在其创建线程操作）。
+     * 同步版取消，必须在主线程调用（Transformer 只允许在其创建线程操作）。
      * 供 ComposeForegroundService.onDestroy 兜底用——服务被系统销毁时没有协程
      * 可借，而 onDestroy 本身运行在主线程，恰好满足线程约束。
      */
@@ -142,7 +141,7 @@ class Media3ComposeDataSource @Inject constructor(
         android.util.Log.d(TAG, "lectureId=$lectureId inputs=${mediaInputs.size} bgMusic=$backgroundMusicUri subtitles=${subtitles?.size ?: 0}")
 
         return withContext(Dispatchers.Default) {
-            // 🔴 入口必须原子互斥（compareAndSet，不是 set）。ComposeForegroundService
+            // 入口必须原子互斥（compareAndSet，不是 set）。ComposeForegroundService
             // 的「是否已在合成」检查发生在启动协程之前（TOCTOU），快速双击「重新合成」
             // 能让两个协程同时进来，共用 transformer / progressJob / isCancelled 字段：
             // 第二个覆盖第一个的 transformer，第一个无人取消继续导出 → 两个产物文件，
@@ -193,7 +192,7 @@ class Media3ComposeDataSource @Inject constructor(
 
                 _stageFlow.value = "完成"
                 _progressFlow.value = 100
-                // 🔴 清掉上一轮遗留的成片。每次重合成都生成新的 final_<ts>.mp4，
+                // 清掉上一轮遗留的成片。每次重合成都生成新的 final_<ts>.mp4，
                 // 旧的不删 → 改两三次字幕就多出几百 MB（再叠加「删课不清文件」更糟）。
                 cleanupOldFinals(finalPath)
                 finalPath
@@ -218,11 +217,11 @@ class Media3ComposeDataSource @Inject constructor(
     /**
      * 删除会话目录里除 [keepPath] 之外的旧成片。
      *
-     * 🔴 必须同时匹配 `final_` 和 `slideshow_`：没有字幕时 Pass 2 不跑，
+     * 必须同时匹配 `final_` 和 `slideshow_`：没有字幕时 Pass 2 不跑，
      * `finalPath` 直接就是 Pass 1 的 `slideshow_<ts>.mp4`（见
      * [ScopedStorageDataSource.isStaleCompositionOutput]）。
-     * 此前这里只删 `final_`，于是「无字幕讲座重合一次多一个 5~50MB 的 slideshow」
-     * ——真机实测同一个会话目录里堆了三份（23:10 两份 + 23:21 一份）。
+     * 旧实现这里只删 `final_`，于是「无字幕讲座重合一次多一个 5~50MB 的 slideshow」
+     * ——实机实测同一个会话目录里堆了三份（23:10 两份 + 23:21 一份）。
      * 进到这里的时刻 Pass 2 已经结束、本次的 slideshow 也已按需删掉，
      * 再加上 [isComposing] 的全局互斥，不会误删在途的中间产物。
      */
@@ -266,7 +265,7 @@ class Media3ComposeDataSource @Inject constructor(
         val editedItem = EditedMediaItem.Builder(mediaItem)
             .setEffects(effects)
             .build()
-        // ⚠️ Media3 1.5+ 起 EditedMediaItemSequence(List) 构造器改为 private，
+        // Media3 1.5+ 起 EditedMediaItemSequence(List) 构造器改为 private，
         // 必须走 Builder（升级 1.4.1→1.9.4 时编译报错处）。
         val composition = Composition.Builder(
             listOf(newSequence(editedItem))
@@ -312,9 +311,9 @@ class Media3ComposeDataSource @Inject constructor(
     /**
      * 单 item 音视频序列。
      *
-     * 🔴 Media3 1.9 起 `EditedMediaItemSequence(List/vararg)` 构造器被弃用，改用
-     * `Builder(Set<TrackType>)` —— 参数是**要启用的轨道类型**，不是「要移除的效果」，
-     * 且空集直接 `checkState(!trackTypes.isEmpty())` 崩溃（真机首测即复现：
+     * Media3 1.9 起 `EditedMediaItemSequence(List/vararg)` 构造器被弃用，改用
+     * `Builder(Set<TrackType>)` —— 参数是要启用的轨道类型，不是「要移除的效果」，
+     * 且空集直接 `checkState(!trackTypes.isEmpty())` 崩溃（实机首测即复现：
      * EditedMediaItemSequence.java:108 IllegalStateException，合成 100% 失败）。
      * 单 item 场景直接用官方工厂方法最稳，避免再猜语义。
      */
@@ -324,7 +323,7 @@ class Media3ComposeDataSource @Inject constructor(
     private fun buildComposition(mediaInputs: List<MediaInput>, backgroundMusicUri: Uri?): Composition {
         android.util.Log.d(TAG, "Building composition with ${mediaInputs.size} media items")
 
-        // 🔴 序列里的矫正图尺寸各不相同（实测 2176x1373 / 1728x986 / 1990x1330…），
+        // 序列里的矫正图尺寸各不相同（实测 2176x1373 / 1728x986 / 1990x1330…），
         // 而 Media3 Transformer 要求一个 EditedMediaItemSequence 内每段画面的分辨率一致，
         // 否则 ExportException 或输出异常。给每个 item 挂 Presentation 缩放效果，
         // 统一缩放进固定画布（SCALE_TO_FIT 等比缩放 + 留黑边，不拉伸变形）。
@@ -344,10 +343,10 @@ class Media3ComposeDataSource @Inject constructor(
                 is MediaInput.Image -> {
                     val imagePath = input.uri.path ?: input.uri.toString()
                     val imageMimeType = getImageMimeType(imagePath)
-                    // 🔴 图片输入的时长必须设在 MediaItem 上(setImageDurationMs)，
+                    // 图片输入的时长必须设在 MediaItem 上(setImageDurationMs)，
                     // 只在 EditedMediaItem.setDurationUs 设是不够的——Media3 1.4.1 的
                     // ImageAssetLoader 构造时从 MediaItem 读 imageDurationMs，读不到会
-                    // checkState 失败抛 IllegalStateException（真机已复现：
+                    // checkState 失败抛 IllegalStateException（实机已复现：
                     // ImageAssetLoader.<init> → VIDEO_FINALIZE_ERROR error=4）。
                     // setImageDurationMs 要求毫秒且 > 0。
                     val imageItem = MediaItem.Builder()
@@ -357,11 +356,11 @@ class Media3ComposeDataSource @Inject constructor(
                         .build()
                     val editedImageItem = EditedMediaItem.Builder(imageItem)
                         .setDurationUs(input.durationUs)
-                        // 🔴 ImageAssetLoader 构造器有两个 checkState(1.4.1 源码)：
+                        // ImageAssetLoader 构造器有两个 checkState(1.4.1 源码)：
                         //   checkState(durationUs != TIME_UNSET)  ← 上次已修
                         //   checkState(frameRate != RATE_UNSET_INT) ← 这个漏了，第 106 行崩这里
                         // 图片输入必须显式设帧率，否则 frameRate==RATE_UNSET_INT 抛
-                        // IllegalStateException（真机复现：ImageAssetLoader.<init>:106）。
+                        // IllegalStateException（实机复现：ImageAssetLoader.<init>:106）。
                         .setFrameRate(30)
                         .setEffects(fitEffects)
                         .build()

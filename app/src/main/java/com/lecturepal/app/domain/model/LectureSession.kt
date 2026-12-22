@@ -32,12 +32,12 @@ data class LectureSession(
     /**
      * 是否已产出"合成视频"（幻灯片画面 + 音频，字幕有则已烧进去）。
      *
-     * ⚠️ 不能用 isVideoGenerated 判断——它在录制成功后即为 true（原始摄像头录像
+     * 不能用 isVideoGenerated 判断——它在录制成功后即为 true（原始摄像头录像
      * 已存在），此时还没合成。判据是 videoPath 的文件名前缀。
      *
-     * 🔴 前缀有两个，必须都认（2026-12-21 修）：有字幕时 Pass 2 产出
-     * `final_<ts>.mp4`；**没有字幕时 Pass 2 根本不跑**，`finalPath = slideshowPath`，
-     * 成品就是 Pass 1 的 `slideshow_<ts>.mp4`。此前只认 `final_`，于是无字幕讲座
+     * 前缀有两个，必须都认：有字幕时 Pass 2 产出
+     * `final_<ts>.mp4`；没有字幕时 Pass 2 根本不跑，`finalPath = slideshowPath`，
+     * 成品就是 Pass 1 的 `slideshow_<ts>.mp4`。旧实现只认 `final_`，于是无字幕讲座
      * 合成完详情页仍写「视频 待合成」、按钮写「播放原始录像」、还挂着「合成视频」，
      * 旁边却是「音频 已生成」——用户看到的状态互相打架，还会被诱导重复合成。
      *
@@ -102,7 +102,7 @@ data class LectureSession(
      * 状态流：NONE → PENDING（停止录制、等待 Worker）→ IN_PROGRESS → COMPLETED
      *                                                  ↘ PARTIAL_* / FAILED
      *
-     * ⚠️ 注意：LectureSessionDao 里的 @Query 是硬编码 SQL 字面量，
+     * 注意：LectureSessionDao 里的 @Query 是硬编码 SQL 字面量，
      * 修改这里的常量值时必须同步更新 DAO 中的字符串，否则读写会脱节。
      */
     object ProcessingStatus {
