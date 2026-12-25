@@ -10,12 +10,20 @@ import com.lecturepal.app.data.local.entity.LectureSessionEntity
 import com.lecturepal.app.domain.model.LectureSession
 import com.lecturepal.app.domain.repository.ILectureRepo
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
 
+/**
+ * LectureSession 仓储实现。
+ *
+ * 取消语义：所有挂起方法的 CancellationException 一律透传。取消只表示调用方
+ * 不再需要这次读写（页面退出、Worker 被停），不是数据库错误；包装成
+ * Result.failure 会让上层把「被取消」显示成「查询失败 / 保存失败」。
+ */
 class LectureRepoImpl @Inject constructor(
     private val database: LectureDatabase,
     private val dispatcherProvider: DispatcherProvider,
@@ -36,6 +44,8 @@ class LectureRepoImpl @Inject constructor(
                     Result.success(it.toDomain(), "查询成功")
                 } ?: Result.failure(404, "会话不存在")
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             LogTrack.e("getSessionById error: ${e.message}", e)
             Result.failure(500, "数据库查询失败: ${e.message}")
@@ -55,6 +65,8 @@ class LectureRepoImpl @Inject constructor(
                 database.lectureSessionDao().upsertSession(session.toEntity())
                 Result.success()
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             LogTrack.e("saveSession error: ${e.message}", e)
             Result.failure(500, "保存失败: ${e.message}")
@@ -81,6 +93,8 @@ class LectureRepoImpl @Inject constructor(
                     Result.success(entity.toDomain(), "更新成功")
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             LogTrack.e("updateTitle error: ${e.message}", e)
             Result.failure(500, "更新失败: ${e.message}")
@@ -102,6 +116,8 @@ class LectureRepoImpl @Inject constructor(
                 }
                 Result.success(affected)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             LogTrack.e("healPartialAiStatus error: ${e.message}", e)
             Result.failure(500, "状态自愈失败: ${e.message}")
@@ -126,6 +142,10 @@ class LectureRepoImpl @Inject constructor(
                 database.lectureSessionDao().deleteSessionById(id)
                 Result.success()
             }
+        } catch (e: CancellationException) {
+            // 取消不包装成删除失败。已删掉的文件不回滚，DB 行仍在，
+            // 用户可再删一次；「行在、文件没了」由 MediaFiles.isMediaFileMissing 兜住
+            throw e
         } catch (e: Exception) {
             LogTrack.e("deleteSessionWithFiles error: ${e.message}", e)
             Result.failure(500, "删除失败: ${e.message}")
@@ -167,6 +187,8 @@ class LectureRepoImpl @Inject constructor(
                 database.lectureSessionDao().updateVideoPath(id, videoPath)
                 Result.success()
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             LogTrack.e("updateVideoPath error: ${e.message}", e)
             Result.failure(500, "更新失败: ${e.message}")
@@ -179,6 +201,8 @@ class LectureRepoImpl @Inject constructor(
                 database.lectureSessionDao().updateSummary(id, summaryText)
                 Result.success()
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             LogTrack.e("updateSummary error: ${e.message}", e)
             Result.failure(500, "更新失败: ${e.message}")
@@ -191,6 +215,8 @@ class LectureRepoImpl @Inject constructor(
                 database.lectureSessionDao().updateProcessingProgress(id, progress, stage, detail)
                 Result.success()
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             LogTrack.e("updateProcessingProgress error: ${e.message}", e)
             Result.failure(500, "更新失败: ${e.message}")
@@ -213,6 +239,8 @@ class LectureRepoImpl @Inject constructor(
                 )
                 Result.success()
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             LogTrack.e("updateProcessingState error: ${e.message}", e)
             Result.failure(500, "更新失败: ${e.message}")
@@ -230,6 +258,8 @@ class LectureRepoImpl @Inject constructor(
                 database.lectureSessionDao().updateSubtitleFiles(id, srtPath, vttPath, cueCount)
                 Result.success()
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             LogTrack.e("updateSubtitleFiles error: ${e.message}", e)
             Result.failure(500, "更新失败: ${e.message}")
@@ -242,6 +272,8 @@ class LectureRepoImpl @Inject constructor(
                 val sessions = database.lectureSessionDao().getProcessingSessions().map { it.toDomain() }
                 Result.success(sessions, "查询成功")
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             LogTrack.e("getProcessingSessions error: ${e.message}", e)
             Result.failure(500, "查询失败: ${e.message}")
@@ -254,6 +286,8 @@ class LectureRepoImpl @Inject constructor(
                 val sessions = database.lectureSessionDao().getFailedSessions().map { it.toDomain() }
                 Result.success(sessions, "查询成功")
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             LogTrack.e("getFailedSessions error: ${e.message}", e)
             Result.failure(500, "查询失败: ${e.message}")
@@ -266,6 +300,8 @@ class LectureRepoImpl @Inject constructor(
                 val sessions = database.lectureSessionDao().getInterruptedSessions().map { it.toDomain() }
                 Result.success(sessions, "查询成功")
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             LogTrack.e("getInterruptedSessions error: ${e.message}", e)
             Result.failure(500, "查询失败: ${e.message}")

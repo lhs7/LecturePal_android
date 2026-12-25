@@ -14,11 +14,19 @@ import com.lecturepal.app.domain.model.LectureSession
 import com.lecturepal.app.domain.repository.IAiResultRepo
 import com.lecturepal.app.domain.repository.ILectureRepo
 import com.lecturepal.app.domain.repository.ISubtitleRepo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/**
+ * AI 分析、问答与厂商配置的统一入口。
+ *
+ * 取消语义：所有挂起方法必须原样抛出 CancellationException，不得写 aiState=FAILED、
+ * 不得返回 Result.failure。取消只说明这次请求被中断（用户退出、Worker 被停），
+ * 与「分析失败」是两件事，写成失败会覆盖掉上一次成功的结果。
+ */
 @Singleton
 class AiAnalysisUseCase @Inject constructor(
     private val subtitleRepo: ISubtitleRepo,
@@ -56,6 +64,9 @@ class AiAnalysisUseCase @Inject constructor(
             }
 
             return@withContext executeAnalysis(lectureId, provider)
+        } catch (e: CancellationException) {
+            // 取消不是失败：不写 aiState=FAILED，不覆盖上一次成功的分析结果
+            throw e
         } catch (e: Exception) {
             LogTrack.lectureE(lectureId, LectureSession.AiAnalysisState.AI_ANALYSIS_FAILED,
                 "error=${e.message}", e)
@@ -86,6 +97,9 @@ class AiAnalysisUseCase @Inject constructor(
             }
 
             return@withContext executeAnalysis(lectureId, provider)
+        } catch (e: CancellationException) {
+            // 取消不是失败：重新分析被中断时已有结果保持原样
+            throw e
         } catch (e: Exception) {
             LogTrack.lectureE(lectureId, LectureSession.AiAnalysisState.AI_ANALYSIS_FAILED,
                 "error=${e.message}", e)
@@ -209,6 +223,9 @@ class AiAnalysisUseCase @Inject constructor(
 
             val answer = provider.askQuestion(fullContext, question)
             Result.success(answer)
+        } catch (e: CancellationException) {
+            // 取消不是失败：问答页退出时被取消，不该给用户留一条「问答失败」
+            throw e
         } catch (e: Exception) {
             android.util.Log.e(TAG, "AI question failed: ${e.message}", e)
             Result.failure(500, e.message ?: "AI 问答失败")
@@ -223,13 +240,18 @@ class AiAnalysisUseCase @Inject constructor(
         lectureRepo.getSessionById(lectureId)
     }
 
-    suspend fun getAnalysisResult(lectureId: String): Result<AiAnalysisResult?> = withContext(Dispatchers.IO) {        try {
-            val result = aiResultRepo.getLatestAnalysis(lectureId)
-            Result.success(result)
-        } catch (e: Exception) {
-            Result.failure(500, e.message ?: "获取分析结果失败")
+    suspend fun getAnalysisResult(lectureId: String): Result<AiAnalysisResult?> =
+        withContext(Dispatchers.IO) {
+            try {
+                val result = aiResultRepo.getLatestAnalysis(lectureId)
+                Result.success(result)
+            } catch (e: CancellationException) {
+                // 取消不是查询失败
+                throw e
+            } catch (e: Exception) {
+                Result.failure(500, e.message ?: "获取分析结果失败")
+            }
         }
-    }
 
     /**
      * 测试连接：向指定 Provider 发送简单请求以验证 API Key 和网络连通性
@@ -244,6 +266,9 @@ class AiAnalysisUseCase @Inject constructor(
             // 发送简短的测试请求
             provider.generateSummary("Hello", 10)
             Result.success("连接成功")
+        } catch (e: CancellationException) {
+            // 用户切走设置页时请求被取消，不能显示成「连接失败」
+            throw e
         } catch (e: Exception) {
             // 这里只给「原因」，不加「连接失败」前缀：两个调用方（设置页 /
             // 分析页）各自负责前缀。旧实现两边都加，分析页于是显示成
@@ -276,6 +301,10 @@ class AiAnalysisUseCase @Inject constructor(
                 // 不记录 API Key 内容
                 android.util.Log.d(TAG, "API_KEY_CONFIGURED provider=${providerType.displayName}")
                 Result.success(Unit)
+            } catch (e: CancellationException) {
+                // 保存本身是同步的，取消只可能来自外层作用域；这里透传，
+                // 避免将来把保存改成挂起调用后又退回「取消当配置失败」
+                throw e
             } catch (e: Exception) {
                 Result.failure(500, e.message ?: "配置失败")
             }
