@@ -12,6 +12,7 @@ import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.lecturepal.app.core.LogTrack
 import com.lecturepal.app.core.Result
+import com.lecturepal.app.core.rethrowIfCancellation
 import com.lecturepal.app.data.local.CameraXDataSource
 import com.lecturepal.app.data.local.TimelineManager
 import com.lecturepal.app.data.service.RecordForegroundService
@@ -20,6 +21,9 @@ import com.lecturepal.app.domain.model.DefaultLectureTitle
 import com.lecturepal.app.domain.model.LectureSession
 import com.lecturepal.app.domain.model.LectureSession.ProcessingStatus
 import com.lecturepal.app.domain.model.LectureTimelineItem
+import com.lecturepal.app.domain.model.RecordingRollbackStep
+import com.lecturepal.app.domain.model.RecordingStartupPhase
+import com.lecturepal.app.domain.model.rollbackSteps
 import com.lecturepal.app.domain.repository.IAudioRecordRepo
 import com.lecturepal.app.domain.repository.ICaptureImageRepo
 import com.lecturepal.app.domain.repository.ILectureRepo
@@ -108,6 +112,11 @@ class LectureSessionManager @Inject constructor(
     private val _imageCount = MutableStateFlow(0)
     val imageCount: StateFlow<Int> = _imageCount
 
+    // 录制期的降级提示（例如视频录制未启动）。null 表示一切正常。
+    // 单独一路而不是塞进 SessionState：状态机只表达生命周期，提示不改变状态。
+    private val _recordingWarning = MutableStateFlow<String?>(null)
+    val recordingWarning: StateFlow<String?> = _recordingWarning
+
     // 已处理的 captureId 集合，防止重复计数（拍照去重保护）
     private val processedCaptureIds = ConcurrentHashMap.newKeySet<String>()
 
@@ -172,6 +181,7 @@ class LectureSessionManager @Inject constructor(
             sessionGeneration++
             captureGeneration++
             _imageCount.value = 0  // 新 session 重置拍照计数
+            _recordingWarning.value = null
             processedCaptureIds.clear()  // 新 session 清空去重集合
             currentCapture.set(null)  // 新 session 重置拍照守卫
 
@@ -194,68 +204,179 @@ class LectureSessionManager @Inject constructor(
                 lastError = "", errorCode = 0, createTime = System.currentTimeMillis(),
                 recordingState = LectureSession.RecordingState.RECORDING
             )
-            lectureRepo.saveSession(session)
+            val created = lectureRepo.saveSession(session)
+            if (!created.isSuccess) {
+                // 会话行没落库就继续录，收尾时所有定向更新都会静默落空，
+                // 用户录完的讲座在列表里根本不存在。
+                LogTrack.lectureE(lectureId, "SESSION_CREATE_FAILED", created.message)
+                _sessionState.value = SessionState.FAILED
+                return Result.failure(500, "会话创建失败: ${created.message}")
+            }
             currentSession = session
 
-            // Camera
-            _sessionState.value = SessionState.STARTING_CAMERA
-            LogTrack.lectureI(lectureId, "LIFECYCLE", "oldState=PREPARING newState=STARTING_CAMERA sessionId=$lectureId generation=$sessionGeneration")
-            cameraXDataSource.setGeneration(sessionGeneration)
+            // phase 表示「可能已经建好的最后一个资源」，因此要在调用前推进：
+            // 某一步失败时它自己也可能只完成了一半，回滚必须把它包含进来。
+            var phase = RecordingStartupPhase.SESSION_CREATED
             try {
-                cameraXDataSource.initializeCamera(lifecycleOwner, previewView)
-            } catch (e: Exception) {
+                // ---- 阶段 2：相机 ----
+                _sessionState.value = SessionState.STARTING_CAMERA
+                LogTrack.lectureI(lectureId, "LIFECYCLE", "oldState=PREPARING newState=STARTING_CAMERA sessionId=$lectureId generation=$sessionGeneration")
+                cameraXDataSource.setGeneration(sessionGeneration)
+                phase = RecordingStartupPhase.CAMERA_READY
                 // 相机初始化失败必须中止启动。旧实现异常被 catch 后直接落到下一条语句，
                 // 函数最终仍返回 Result.success —— 会话已入库、录音也会照常开启，
                 // 但相机从未捕获画面，用户看到的是"录制成功却无视频"的假成功。
-                LogTrack.lectureE(lectureId, "CAMERA_INIT_FAILED", e.message ?: "", e)
-                try { cameraXDataSource.releaseCamera() } catch (_: Exception) { }
-                // 此时音频/视频都尚未启动，只需把会话标成失败并复位状态机。
-                // processingStatus 保持 NONE —— 什么都没产出，本来就没进入处理流程，
-                // 也不要写成 PROCESSING_FAILED：那会被 getInterruptedSessions() 匹配上，
-                // 对一个无音频无视频的会话做无意义恢复。
-                lectureRepo.saveSession(
-                    session.copy(
-                        isCompleted = true,
-                        endTime = System.currentTimeMillis(),
-                        recordingState = LectureSession.RecordingState.FAILED,
-                        processingStatus = ProcessingStatus.NONE,
-                        processingStageDetail = "相机初始化失败: ${e.message}"
-                    )
-                )
-                _sessionState.value = SessionState.FAILED
-                return Result.failure(500, "相机初始化失败: ${e.message}")
-            }
+                cameraXDataSource.initializeCamera(lifecycleOwner, previewView)
 
-            // Audio + Video
-            _sessionState.value = SessionState.STARTING_RECORDING
-            LogTrack.lectureI(lectureId, "SESSION_STATE", "old=STARTING_CAMERA new=STARTING_RECORDING")
-            try {
+                // ---- 阶段 3：录音 ----
+                _sessionState.value = SessionState.STARTING_RECORDING
+                LogTrack.lectureI(lectureId, "SESSION_STATE", "old=STARTING_CAMERA new=STARTING_RECORDING")
                 LogTrack.lectureI(lectureId, "AUDIO_START")
+                phase = RecordingStartupPhase.AUDIO_READY
                 val audioPath = audioRecordRepo.startRecording(lectureId)
                 val updatedSession = session.copy(audioPath = audioPath)
-                lectureRepo.saveSession(updatedSession)
                 currentSession = updatedSession
+                val audioSaved = lectureRepo.saveSession(updatedSession)
+                if (!audioSaved.isSuccess) {
+                    // 录音已经在写盘，不能因为这一列没写成就中止：停止时会整行重写一次。
+                    LogTrack.lectureW(lectureId, "AUDIO_PATH_SAVE_FAILED", audioSaved.message)
+                }
+
+                // ---- 阶段 4：前台服务 ----
+                // 前台服务是录制期唯一的进程保活手段：没有它，切后台或锁屏后进程被回收，
+                // 录音直接断掉。旧实现吞掉启动异常继续录制，用户以为在录、实际什么都没保住。
+                phase = RecordingStartupPhase.FOREGROUND_READY
+                if (!startForegroundService(lectureId)) {
+                    // 主动中止：由下面的 catch 统一回滚，不在 try 内直接调回滚函数，
+                    // 否则回滚里的取消异常会再落进同一个 catch，把回滚跑两遍。
+                    throw IllegalStateException("后台录制服务启动失败")
+                }
+
+                timelineManager.initialize(lectureId, session.startTime)
+                timelineManager.recordEvent(lectureId, LectureTimelineItem.TYPE_SESSION_START, "讲座开始")
+
+                // ---- 阶段 5：视频录制 ----
+                // 失败不回滚：音频已经可用，整体回滚会把用户的录音一起丢掉。
+                // 但要明确告知「本次只有音频」，不能让用户录完才发现没有画面。
+                phase = RecordingStartupPhase.VIDEO_READY
+                cameraXDataSource.startVideoRecording(lectureId)
+                if (!cameraXDataSource.isVideoRecording()) {
+                    videoRecordingFailed = true
+                    _recordingWarning.value = "视频未在录制，本次仅保存音频"
+                    LogTrack.lectureW(lectureId, "VIDEO_START_DEGRADED",
+                        "audioOnly=true videoRecording=false")
+                    try {
+                        lectureRepo.updateProcessingState(
+                            lectureId,
+                            stage = "VIDEO_START_FAILED",
+                            stageDetail = "视频录制启动失败，本次仅保存音频"
+                        )
+                    } catch (e: Exception) {
+                        // 状态写失败不能让已经开始的录制陪葬；取消仍要继续传播。
+                        e.rethrowIfCancellation()
+                        LogTrack.lectureE(lectureId, "VIDEO_START_STATE_SAVE_FAILED",
+                            e.message ?: "", e)
+                    }
+                }
+
+                isRunning.set(true)
+                _sessionState.value = SessionState.RECORDING
+                LogTrack.lectureI(lectureId, "SESSION_STATE", "old=STARTING_RECORDING new=RECORDING")
+                startCaptureTimer()
+                startCaptureProcessor()
+                startDurationUpdate()
+
+                // 必须返回带 audioPath 的会话：调用方用它显示与收尾，
+                // 返回创建时的原始 session 会丢掉刚写入的录音路径。
+                Result.success(updatedSession)
             } catch (e: Exception) {
-                LogTrack.lectureE(lectureId, "AUDIO_START_FAILED", e.message ?: "", e)
-                _sessionState.value = SessionState.FAILED
-                return Result.failure(500, "录音启动失败: ${e.message}")
+                LogTrack.lectureE(lectureId, "STARTUP_FAILED",
+                    "phase=$phase reason=${e.message}", e)
+                return rollbackStartup(lectureId, phase, startupFailureMessage(phase, e), e, session)
             }
+        }
+    }
 
-            startForegroundService(lectureId)
-            timelineManager.initialize(lectureId, session.startTime)
-            timelineManager.recordEvent(lectureId, LectureTimelineItem.TYPE_SESSION_START, "讲座开始")
+    /** 启动失败时展示给用户的提示，按失败阶段区分；异常信息只作补充。 */
+    private fun startupFailureMessage(phase: RecordingStartupPhase, cause: Throwable): String {
+        val detail = cause.message?.takeIf { it.isNotBlank() }
+        return when (phase) {
+            RecordingStartupPhase.SESSION_CREATED -> "会话创建失败"
+            RecordingStartupPhase.CAMERA_READY ->
+                detail?.let { "相机初始化失败: $it" } ?: "相机初始化失败"
+            RecordingStartupPhase.AUDIO_READY ->
+                detail?.let { "录音启动失败: $it" } ?: "录音启动失败"
+            RecordingStartupPhase.FOREGROUND_READY -> "后台录制服务启动失败，录制已取消"
+            RecordingStartupPhase.VIDEO_READY -> "录制启动失败"
+        }
+    }
 
-            try { cameraXDataSource.startVideoRecording(lectureId) }
-            catch (e: Exception) { videoRecordingFailed = true }
+    /**
+     * 启动失败回滚：按 [rollbackSteps] 逆序释放已建立的资源，并终结会话行。
+     *
+     * 必须跑在 NonCancellable 里：启动被取消（用户退出录制页）时同样要释放相机、
+     * 停掉已开的录音，否则下一场录制拿不到硬件，DB 里还会留下 RECORDING_IN_PROGRESS
+     * 的孤儿会话。资源释放完毕后把取消异常重新抛出，取消不能变成「启动失败」。
+     *
+     * 单步失败只记日志不中断：回滚要尽力把剩下的资源也释放掉。
+     */
+    private suspend fun rollbackStartup(
+        lectureId: String,
+        failedAt: RecordingStartupPhase,
+        reason: String,
+        cause: Throwable?,
+        session: LectureSession
+    ): Result<LectureSession> = withContext(NonCancellable) {
+        LogTrack.lectureE(lectureId, "STARTUP_ROLLBACK", "failedAt=$failedAt reason=$reason", cause)
+        // 视频阶段默认按「仅录音」降级，只有取消这类主动中止才需要连视频一起停。
+        val alsoStopVideo = failedAt == RecordingStartupPhase.VIDEO_READY
+        rollbackSteps(failedAt, alsoStopVideo).forEach { step ->
+            try {
+                when (step) {
+                    RecordingRollbackStep.STOP_VIDEO ->
+                        if (cameraXDataSource.isVideoRecording()) cameraXDataSource.stopVideoRecording()
+                    RecordingRollbackStep.STOP_FOREGROUND -> stopForegroundService()
+                    RecordingRollbackStep.STOP_AUDIO ->
+                        if (audioRecordRepo.isRecording()) audioRecordRepo.stopRecording()
+                    RecordingRollbackStep.RELEASE_CAMERA -> cameraXDataSource.releaseCamera()
+                    RecordingRollbackStep.FINALIZE_SESSION -> finalizeFailedStartup(session, reason)
+                }
+            } catch (e: Exception) {
+                LogTrack.lectureE(lectureId, "STARTUP_ROLLBACK_STEP_FAILED",
+                    "step=$step reason=${e.message}", e)
+            }
+        }
+        isRunning.set(false)
+        isStopping.set(false)
+        _sessionState.value = SessionState.FAILED
+        cause?.rethrowIfCancellation()
+        Result.failure(500, reason)
+    }
 
-            isRunning.set(true)
-            _sessionState.value = SessionState.RECORDING
-            LogTrack.lectureI(lectureId, "SESSION_STATE", "old=STARTING_RECORDING new=RECORDING")
-            startCaptureTimer()
-            startCaptureProcessor()
-            startDurationUpdate()
-
-            Result.success(session)
+    /**
+     * 终结一条启动失败的会话行。
+     *
+     * processingStatus 保持 NONE：什么都没产出，本来就没进入处理流程；写成
+     * PROCESSING_FAILED 会被 getInterruptedSessions() 匹配上，对一场没有音频也没有
+     * 视频的会话做无意义恢复。
+     */
+    private suspend fun finalizeFailedStartup(fallback: LectureSession, reason: String) {
+        // currentSession 是启动过程中最新的快照（可能已带 audioPath），优先用它。
+        val base = currentSession ?: fallback
+        val failed = base.copy(
+            isCompleted = true,
+            endTime = System.currentTimeMillis(),
+            recordingState = LectureSession.RecordingState.FAILED,
+            processingStatus = ProcessingStatus.NONE,
+            processingProgress = 0,
+            processingStage = "STARTUP_FAILED",
+            processingStageDetail = reason,
+            lastError = reason
+        )
+        val saved = lectureRepo.saveSession(failed)
+        currentSession = failed
+        if (!saved.isSuccess) {
+            LogTrack.lectureE(failed.lectureId, "STARTUP_FINALIZE_SAVE_FAILED", saved.message)
         }
     }
 
@@ -426,6 +547,7 @@ class LectureSessionManager @Inject constructor(
             _sessionState.value = SessionState.IDLE
             isRunning.set(false)
             isStopping.set(false)
+            _recordingWarning.value = null
             LogTrack.lectureI(currentLectureId, "LIFECYCLE", "oldState=FINALIZING_MEDIA newState=IDLE sessionId=$currentLectureId generation=$sessionGeneration")
             LogTrack.lectureI(currentLectureId, "SESSION_READY_FOR_NEXT", "sessionId=$currentLectureId generation=$sessionGeneration")
             return session
@@ -578,6 +700,7 @@ class LectureSessionManager @Inject constructor(
         if (isStopping.get() && isRunning.get()) return
         isStopping.set(true)
         isRunning.set(false)
+        _recordingWarning.value = null
         sessionScope.launch {
             stopCaptureTimer(); stopCaptureProcessor(); stopDurationUpdate()
             try { cameraXDataSource.releaseCamera() } catch (_: Exception) { }
@@ -688,23 +811,35 @@ class LectureSessionManager @Inject constructor(
         }
     }
 
-    private fun startForegroundService(lectureId: String) {
-        try {
+    /**
+     * 启动录制前台服务。
+     *
+     * @return false 表示服务没起来。调用方必须中止录制：没有前台服务就没有进程保活，
+     *   切后台后录音会被系统回收，而用户完全看不出来。
+     */
+    private fun startForegroundService(lectureId: String): Boolean {
+        return try {
             val intent = Intent(context, RecordForegroundService::class.java).apply {
                 putExtra(RecordForegroundService.EXTRA_LECTURE_ID, lectureId)
             }
             context.startForegroundService(intent)
+            true
         } catch (e: Exception) {
             LogTrack.lectureE(lectureId, "FOREGROUND_SERVICE_START_FAILED", e.message ?: "", e)
+            false
         }
     }
 
+    /**
+     * 停止录制前台服务。
+     *
+     * 用 stopService 而不是再发一次 startForegroundService：停止流程与启动回滚都可能
+     * 发生在应用退到后台之后，此时启动前台服务会被 Android 12+ 拒绝
+     * （ForegroundServiceStartNotAllowedException），服务永远停不掉。
+     */
     private fun stopForegroundService() {
         try {
-            val intent = Intent(context, RecordForegroundService::class.java).apply {
-                action = RecordForegroundService.ACTION_STOP_RECORDING
-            }
-            context.startForegroundService(intent)
+            context.stopService(Intent(context, RecordForegroundService::class.java))
         } catch (e: Exception) {
             LogTrack.lectureE(currentLectureId, "FOREGROUND_SERVICE_STOP_FAILED", e.message ?: "", e)
         }

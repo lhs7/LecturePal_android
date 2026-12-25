@@ -53,7 +53,6 @@ class RecordForegroundService : BaseForegroundService() {
 
     companion object {
         const val EXTRA_LECTURE_ID = "lecture_id"
-        const val ACTION_STOP_RECORDING = "stop_recording"
         const val ACTION_CAPTURE_IMAGE = "capture_image"
 
         // WakeLock 超时兜底（3 小时）：旧实现 acquire() 无 timeout，异常路径
@@ -84,7 +83,6 @@ class RecordForegroundService : BaseForegroundService() {
 
         intent?.let {
             when (it.action) {
-                ACTION_STOP_RECORDING -> stopService()
                 ACTION_CAPTURE_IMAGE -> captureImage()
                 else -> {
                     val lectureId = it.getStringExtra(EXTRA_LECTURE_ID)
@@ -98,11 +96,6 @@ class RecordForegroundService : BaseForegroundService() {
         }
 
         return START_STICKY
-    }
-
-    private fun stopService() {
-        LogTrack.d("Stopping foreground service", currentLectureId, "FOREGROUND_STOP")
-        stopSelf()
     }
 
     private fun captureImage() {

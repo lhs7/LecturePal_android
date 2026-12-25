@@ -6,6 +6,7 @@ import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.lecturepal.app.core.LogTrack
+import com.lecturepal.app.core.rethrowIfCancellation
 import com.lecturepal.app.data.local.CorrectedImageGallerySaver
 import com.lecturepal.app.data.local.PerspectiveCorrector
 import com.lecturepal.app.data.local.PptCorrectionProcessor
@@ -149,6 +150,9 @@ class PptCorrectionWorker @AssistedInject constructor(
 
             Result.success()
         } catch (e: Exception) {
+            // 取消不是矫正失败：WorkManager 停掉任务时不得把 capture 标成 FAILED，
+            // 也不得返回 success 让状态看起来「跑过了」。
+            e.rethrowIfCancellation()
             updateStatus(captureId, CaptureImage.CorrectionStatus.FAILED)
             LogTrack.lectureFail(lectureId, "PPT_CORRECTION_OPENCV_FAILED", "OPENCV", e.message ?: "unknown", false)
             Result.success()

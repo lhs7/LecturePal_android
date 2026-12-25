@@ -19,6 +19,7 @@ import com.lecturepal.app.data.service.RecordFloatButtonService
 import com.lecturepal.app.domain.model.DefaultLectureTitle
 import com.lecturepal.app.domain.model.LectureSession
 import com.lecturepal.app.core.LogTrack
+import com.lecturepal.app.core.rethrowIfCancellation
 import com.lecturepal.worker.LectureProcessingWorker
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -84,6 +85,9 @@ class RecordViewModel @Inject constructor(
 
     // 拍照计数统一由 LectureSessionManager 管理，ViewModel 只做透传
     val imageCount: StateFlow<Int> = lectureSessionManager.imageCount
+
+    /** 录制期降级提示（如视频未启动）。由 manager 维护，这里只做透传。 */
+    val recordingWarning: StateFlow<String?> = lectureSessionManager.recordingWarning
 
     // 处理阶段进度
     private val _processingProgress = MutableStateFlow(0)
@@ -211,6 +215,8 @@ class RecordViewModel @Inject constructor(
                     _uiState.value = UiState.Failed("录制启动失败: ${result.message}")
                 }
             } catch (e: Exception) {
+                // 页面退出导致的取消不是「启动失败」，不能显示错误页。
+                e.rethrowIfCancellation()
                 android.util.Log.e("RecordViewModel", "SESSION_START_EXCEPTION: ${e.message}", e)
                 _uiState.value = UiState.Failed("录制启动失败: ${e.message}")
             }

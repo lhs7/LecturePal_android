@@ -110,6 +110,7 @@ fun RecordScreen(
     val processingStage = viewModel.processingStage.collectAsState()
     val isCapturingPpt = viewModel.isCapturingPpt.collectAsState()
     val lastPptCaptureResult = viewModel.lastPptCaptureResult.collectAsState()
+    val recordingWarning = viewModel.recordingWarning.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
 
     // 使用 remember 持有 PreviewView 实例，跨状态变化保持不重建。
@@ -334,6 +335,7 @@ fun RecordScreen(
                                 imageCount = imageCount.value,
                                 isCapturingPpt = isCapturingPpt.value,
                                 lastCaptureFailed = lastPptCaptureResult.value == PptCaptureResult.FAILED,
+                                warning = recordingWarning.value,
                                 floatButtonShown = floatButtonShown,
                                 onCapture = { viewModel.captureImage() },
                                 onStop = { viewModel.stopRecording() }
@@ -580,6 +582,7 @@ private fun RecordingControlPanel(
     imageCount: Int,
     isCapturingPpt: Boolean,
     lastCaptureFailed: Boolean,
+    warning: String?,
     floatButtonShown: Boolean,
     onCapture: () -> Unit,
     onStop: () -> Unit
@@ -626,6 +629,17 @@ private fun RecordingControlPanel(
                 else -> ChipTone.Success
             }
         )
+
+        // 降级提示（例如视频未启动，本次只有音频）。必须留在录制页上，
+        // 否则用户要等录完进详情页才发现没有画面。
+        if (warning != null) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = warning,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
 
         // 上下各留一个等权重的弹性空隙，让「抓拍键」落在剩余空间的正中。
         // 旧实现只在抓拍键上方放了一个 weight(1f)：预览卡固定 300dp 后，
