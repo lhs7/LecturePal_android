@@ -9,6 +9,7 @@ import androidx.work.OneTimeWorkRequest
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.lecturepal.app.core.CrashHandler
+import com.lecturepal.app.data.manager.ProcessingRecoveryPolicy
 import com.lecturepal.app.domain.model.LectureSession
 import com.lecturepal.app.domain.model.LectureSession.ProcessingStatus
 import com.lecturepal.app.data.local.LegacyCorrectedDirMigration
@@ -20,10 +21,12 @@ import com.lecturepal.worker.LectureProcessingWorker
 import dagger.hilt.android.HiltAndroidApp
 import org.opencv.android.OpenCVLoader
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -85,13 +88,13 @@ class LectureApplication : Application(), Configuration.Provider {
     /**
      * 启动时恢复被中断的后台处理。
      *
-     * 旧实现这个恢复路径完全不存在：getInterruptedSessions() 从 DAO 一路透出到
-     * ILectureRepo，但全仓没有任何调用方。后果是 Worker 中途被杀（进程回收、OOM、
-     * 设备重启）后，会话停在 PROCESSING_IN_PROGRESS 永不重试、永不恢复、也不显示进度。
-     *
      * 只恢复 PENDING / IN_PROGRESS（真正被中断的）；FAILED 保持原样 ——
      * 否则每次冷启动都会给失败会话加一次新尝试，变成无限重试。
-     * 用 unique work name + REPLACE 避免与已入队的同名任务重复。
+     *
+     * 是否重新入队由 [ProcessingRecoveryPolicy] 决定：先查同名 unique work 的 WorkInfo，
+     * 已经有任务在排队或在跑就交给它自己跑完。旧实现对每个会话无条件
+     * `ExistingWorkPolicy.REPLACE`，冷启动时会取消一个正在跑的处理任务，
+     * 取消后会话又停在 PROCESSING_IN_PROGRESS，下一次启动再取消一次。
      */
     private fun recoverInterruptedSessions() {
         applicationScope.launch {
@@ -124,28 +127,50 @@ class LectureApplication : Application(), Configuration.Provider {
             if (interrupted.isEmpty()) return@launch
 
             Log.d(TAG, "RECOVERY: 发现 ${interrupted.size} 个被中断的会话")
+            val workManager = WorkManager.getInstance(this@LectureApplication)
             for (session in interrupted) {
-                Log.d(
-                    TAG,
-                    "RECOVERY_ENQUEUE lectureId=${session.lectureId} " +
-                        "status=${session.processingStatus}"
-                )
-                val inputData = workDataOf(
-                    LectureProcessingWorker.KEY_LECTURE_ID to session.lectureId,
-                    LectureProcessingWorker.KEY_VIDEO_URI to (session.videoPath ?: ""),
-                    LectureProcessingWorker.KEY_AUDIO_URI to session.audioPath
-                )
-                val request = OneTimeWorkRequest.Builder(LectureProcessingWorker::class.java)
-                    .setInputData(inputData)
-                    .addTag("lecture_processing_${session.lectureId}")
-                    .build()
-                WorkManager.getInstance(this@LectureApplication).enqueueUniqueWork(
-                    "lecture_processing_${session.lectureId}",
-                    ExistingWorkPolicy.REPLACE,
-                    request
-                )
+                val workName = "lecture_processing_${session.lectureId}"
+                // 用 Flow 而不是 ListenableFuture.get()：阻塞等待不可取消，
+                // 应用退到后台时恢复协程被取消也要能立刻退出
+                val states = try {
+                    workManager.getWorkInfosForUniqueWorkFlow(workName).first().map { it.state }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // 查询失败不能当成「没有任务」：宁可这次不恢复，也不制造重复任务
+                    Log.e(TAG, "RECOVERY_QUERY_FAILED lectureId=${session.lectureId}", e)
+                    continue
+                }
+                val action = ProcessingRecoveryPolicy.decide(session.processingStatus, states)
+                if (action == ProcessingRecoveryPolicy.Action.ENQUEUE) {
+                    Log.d(TAG, "RECOVERY_ENQUEUE lectureId=${session.lectureId} " +
+                        "status=${session.processingStatus} workStates=$states")
+                    enqueueProcessing(workManager, session)
+                } else {
+                    Log.d(TAG, "RECOVERY_SKIP lectureId=${session.lectureId} " +
+                        "action=$action status=${session.processingStatus} workStates=$states")
+                }
             }
         }
+    }
+
+    private fun enqueueProcessing(workManager: WorkManager, session: LectureSession) {
+        val inputData = workDataOf(
+            LectureProcessingWorker.KEY_LECTURE_ID to session.lectureId,
+            LectureProcessingWorker.KEY_VIDEO_URI to (session.videoPath ?: ""),
+            LectureProcessingWorker.KEY_AUDIO_URI to session.audioPath
+        )
+        val request = OneTimeWorkRequest.Builder(LectureProcessingWorker::class.java)
+            .setInputData(inputData)
+            .addTag("lecture_processing_${session.lectureId}")
+            .build()
+        // KEEP 而不是 REPLACE：上面已经确认没有排队中的任务，KEEP 只防「查询与入队之间
+        // 别的路径刚好入队」的竞态；REPLACE 会取消正在跑的任务，正是要修的问题
+        workManager.enqueueUniqueWork(
+            "lecture_processing_${session.lectureId}",
+            ExistingWorkPolicy.KEEP,
+            request
+        )
     }
 
     private fun initOpenCV() {
