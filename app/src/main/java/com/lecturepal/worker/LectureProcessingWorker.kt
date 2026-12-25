@@ -31,6 +31,7 @@ import dagger.assisted.AssistedInject
 import java.io.File
 import java.nio.ByteBuffer
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -50,6 +51,10 @@ import kotlinx.coroutines.withContext
  *   - ASR 返回空结果 → transcriptionState = EMPTY
  *   - AI 未配置 → aiState = SKIPPED_NOT_CONFIGURED
  *   - 处理失败不影响录制成功状态
+ *
+ * 取消语义：协程取消（WorkManager 停止任务、用户取消）必须原样抛出，不得写成
+ * FAILED。会话保持 PROCESSING_IN_PROGRESS，由冷启动恢复流程重新入队；
+ * 已完成的 ASR / 字幕 / AI 子任务状态保持原值。
  */
 @HiltWorker
 class LectureProcessingWorker @AssistedInject constructor(
@@ -274,6 +279,12 @@ class LectureProcessingWorker @AssistedInject constructor(
 
             return partialSuccess(lectureId, videoSuccess, audioSuccess, subtitleSuccess, aiSuccess, subtitleCount)
 
+        } catch (e: CancellationException) {
+            // 取消不是失败：不写终态、不返回 failure，原样抛给 WorkManager。
+            // 会话保持 PROCESSING_IN_PROGRESS，由冷启动的 getInterruptedSessions()
+            // 重新入队；已完成的子任务状态（ASR / 字幕 / AI）一律保持原值。
+            LogTrack.lectureWorker(lectureId, "WORKER_PROCESS_CANCELLED", id.toString())
+            throw e
         } catch (e: Exception) {
             LogTrack.lectureFail(lectureId, "WORKER_PROCESS_FAILED", "WORKER", e.message ?: "unknown", true)
             updateSessionState(lectureId,
@@ -334,6 +345,9 @@ class LectureProcessingWorker @AssistedInject constructor(
                 processingStageDetail = "Sherpa 模型不可用"
             )
             emptyList<SherpaSubtitleDataSource.SubtitleResult>()
+        } catch (e: CancellationException) {
+            // 取消不写 transcriptionState=FAILED：识别被中断不代表识别出错。
+            throw e
         } catch (e: Exception) {
             android.util.Log.e(TAG, "ASR_FAILED: ${e.message}", e)
             updateSessionState(lectureId,
@@ -520,6 +534,9 @@ class LectureProcessingWorker @AssistedInject constructor(
                 )
                 LectureSession.ProcessingSubState.FAILED
             }
+        } catch (e: CancellationException) {
+            // 取消不写 aiState=FAILED：请求被中断不代表分析出错。
+            throw e
         } catch (e: Exception) {
             android.util.Log.e(TAG, "AI_EXCEPTION lectureId=$lectureId: ${e.message}", e)
             updateSessionState(lectureId,
@@ -777,6 +794,9 @@ class LectureProcessingWorker @AssistedInject constructor(
             LogTrack.lectureI(lectureId, "VIDEO_INTEGRITY_SUCCESS",
                 "size=$fileSize tracks=$trackCount")
             VideoValidationResult.Valid(filePath, fileSize)
+        } catch (e: CancellationException) {
+            // 取消不判「视频无效」：中断不是文件损坏。
+            throw e
         } catch (e: Exception) {
             LogTrack.lectureE(lectureId, "VIDEO_INTEGRITY_FAILED",
                 "validation exception: ${e.message}", e)
