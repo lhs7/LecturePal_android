@@ -12,6 +12,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- 后处理 Worker（LectureProcessingWorker）以 dataSync 类型提升为前台任务：
+         普通 Worker 有 10 分钟执行上限，一场两小时讲座的 ASR 跑不完。
+         Android 14+ 起前台服务类型必须同时有清单声明和对应权限，缺一个就抛
+         SecurityException / MissingForegroundServiceTypeException。 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- 录制悬浮「停止」按钮 / 控制面板。特殊权限(非运行时对话框),需引导用户
@@ -84,6 +89,14 @@
         <service
             android:name="com.lecturepal.app.data.service.ControlPanelService"
             android:exported="false" />
+
+        <!-- WorkManager 承载前台通知的服务，库自带声明里没有 foregroundServiceType。
+             Android 14+ 要求启动前台服务时类型已声明，这里按 dataSync 合并覆盖；
+             类型必须与 Worker 里 ForegroundInfo 传入的类型一致。 -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
 
         <!-- 禁用默认 WorkManagerInitializer，改为在 LectureApplication.onCreate() 中手动初始化 -->
         <!-- 因为 WorkManagerInitializer 作为 ContentProvider 在 Application.onCreate() 之前运行， -->

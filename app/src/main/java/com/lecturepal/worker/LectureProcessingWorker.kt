@@ -3,6 +3,7 @@ package com.lecturepal.worker
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -14,10 +15,12 @@ import androidx.core.content.ContextCompat
 import androidx.hilt.work.HiltWorker
 import androidx.media3.common.util.UnstableApi
 import androidx.work.CoroutineWorker
+import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.lecturepal.app.core.FileUtils
 import com.lecturepal.app.core.LogTrack
+import com.lecturepal.app.core.ProcessingNotificationFactory
 import com.lecturepal.app.data.local.ScopedStorageDataSource
 import com.lecturepal.app.data.local.SherpaSubtitleDataSource
 import com.lecturepal.app.data.service.ComposeForegroundService
@@ -55,6 +58,9 @@ import kotlinx.coroutines.withContext
  * 取消语义：协程取消（WorkManager 停止任务、用户取消）必须原样抛出，不得写成
  * FAILED。会话保持 PROCESSING_IN_PROGRESS，由冷启动恢复流程重新入队；
  * 已完成的 ASR / 字幕 / AI 子任务状态保持原值。
+ *
+ * 长任务：普通 Worker 有 10 分钟执行上限，两小时讲座的 ASR 远超该上限，
+ * 因此处理开始前必须提升为前台任务（dataSync），见 [promoteToForeground]。
  */
 @HiltWorker
 class LectureProcessingWorker @AssistedInject constructor(
@@ -64,7 +70,8 @@ class LectureProcessingWorker @AssistedInject constructor(
     private val subtitleRepo: ISubtitleRepo,
     private val sherpaSubtitleDataSource: SherpaSubtitleDataSource,
     private val aiAnalysisUseCase: AiAnalysisUseCase,
-    private val scopedStorageDataSource: ScopedStorageDataSource
+    private val scopedStorageDataSource: ScopedStorageDataSource,
+    private val notificationFactory: ProcessingNotificationFactory
 ) : CoroutineWorker(appContext, workerParams) {
 
     companion object {
@@ -99,19 +106,6 @@ class LectureProcessingWorker @AssistedInject constructor(
         if (!videoUriStr.isNullOrEmpty()) {
             LogTrack.lectureI(lectureId, "VIDEO_SOURCE_WORKER", "path=$videoUriStr")
         }
-        setProgress(workDataOf("progress" to 0, "stage" to "WORKER_START"))
-
-        // 必须写成 PROCESSING_IN_PROGRESS（ProcessingStatus.IN_PROGRESS）。
-        // 旧实现写成裸字符串 "PROCESSING"，而恢复用的
-        // LectureSessionDao.getProcessingSessions()/getInterruptedSessions() 只匹配
-        // 'PROCESSING_PENDING' / 'PROCESSING_IN_PROGRESS' / 'PROCESSING_FAILED'，
-        // SQL IN() 是精确匹配不做前缀匹配 —— 于是 Worker 中途被杀时 session 停在
-        // "PROCESSING"，不匹配任何恢复查询，整条会话永久孤儿化：不重试、不恢复、不显示。
-        updateSessionState(
-            lectureId,
-            processingStatus = ProcessingStatus.IN_PROGRESS,
-            processingStage = "WORKER_START"
-        )
 
         // 分组件追踪
         var videoSuccess = false
@@ -119,8 +113,52 @@ class LectureProcessingWorker @AssistedInject constructor(
         var subtitleSuccess = false
         var aiSuccess = false
         var subtitleCount = 0
+        // 讲座标题缓存给前台通知用，读不到时为空串
+        var foregroundTitle = ""
 
         try {
+            // 初始化阶段（进度上报 + 首次写库）也在 try 内：两步都是挂起点，
+            // 取消必须走与主流程相同的处理，不能抛在外面连一条诊断日志都不留。
+            setProgress(workDataOf("progress" to 0, "stage" to "WORKER_START"))
+
+            // 必须写成 PROCESSING_IN_PROGRESS（ProcessingStatus.IN_PROGRESS）。
+            // 旧实现写成裸字符串 "PROCESSING"，而恢复用的
+            // LectureSessionDao.getProcessingSessions()/getInterruptedSessions() 只匹配
+            // 'PROCESSING_PENDING' / 'PROCESSING_IN_PROGRESS' / 'PROCESSING_FAILED'，
+            // SQL IN() 是精确匹配不做前缀匹配 —— 于是 Worker 中途被杀时 session 停在
+            // "PROCESSING"，不匹配任何恢复查询，整条会话永久孤儿化：不重试、不恢复、不显示。
+            updateSessionState(
+                lectureId,
+                processingStatus = ProcessingStatus.IN_PROGRESS,
+                processingStage = "WORKER_START"
+            )
+
+            // 讲座标题只用于前台通知，取不到就退回通用文案，不影响处理本身
+            foregroundTitle = lectureRepo.getSessionById(lectureId).data?.title.orEmpty()
+            val promotion = promoteToForeground(foregroundTitle)
+            if (promotion is ForegroundPromotion.Denied) {
+                // 权限或配置错误不是「外部条件」，继续跑只会被系统在 10 分钟处停掉，
+                // 与其让用户看到一场「处理中」永远不动，不如明确失败并留下原因。
+                LogTrack.lectureFail(lectureId, "WORKER_FOREGROUND_DENIED", "WORKER",
+                    promotion.reason, true)
+                updateSessionState(lectureId,
+                    processingStatus = ProcessingStatus.FAILED,
+                    processingProgress = PROGRESS_DONE,
+                    processingStage = "FOREGROUND_DENIED",
+                    processingStageDetail = "无法启动前台处理服务: ${promotion.reason}"
+                )
+                setProgress(workDataOf("progress" to PROGRESS_DONE, "stage" to "FOREGROUND_DENIED"))
+                return Result.failure(workDataOf(KEY_RESULT to "foreground_denied: ${promotion.reason}"))
+            }
+            if (promotion is ForegroundPromotion.Degraded) {
+                // 系统限制（如后台启动前台服务受限）不是缺陷：降级继续，但必须留下痕迹，
+                // 不能让任务在失去前台保护后悄悄退化成普通 Worker。
+                LogTrack.lectureW(lectureId, "WORKER_FOREGROUND_DEGRADED", promotion.reason)
+                updateSessionState(lectureId,
+                    processingStageDetail = "前台任务提升失败，处理可能被系统中途停止: ${promotion.reason}"
+                )
+            }
+
             // Step 0: 解析并验证视频源
             val videoValidation = if (!videoUriStr.isNullOrEmpty()) {
                 validateVideoSource(videoUriStr, lectureId)
@@ -197,6 +235,7 @@ class LectureProcessingWorker @AssistedInject constructor(
                 "audio=$effectiveAudioUri")
             LogTrack.lectureI(lectureId, LectureSession.SubtitleState.SUBTITLE_ASR_RUNNING, "start")
 
+            refreshForeground(lectureId, foregroundTitle, "语音识别中…")
             val asrRecords = performAsr(effectiveAudioUri, lectureId)
 
             LogTrack.lectureI(lectureId, LectureSession.SubtitleState.SUBTITLE_GENERATING,
@@ -207,6 +246,7 @@ class LectureProcessingWorker @AssistedInject constructor(
             setProgress(workDataOf("progress" to PROGRESS_SUBTITLE, "stage" to "SUBTITLE_GENERATED"))
 
             // Step 3: AI 分析（未配置 Provider → 跳过，不算失败）
+            refreshForeground(lectureId, foregroundTitle, "AI 分析中…")
             val aiState = performAiSummary(lectureId)
             aiSuccess = aiState == LectureSession.ProcessingSubState.SUCCESS
             val aiSkipped = aiState == LectureSession.ProcessingSubState.SKIPPED_NOT_CONFIGURED
@@ -576,6 +616,62 @@ class LectureProcessingWorker @AssistedInject constructor(
         )
     }
 
+    /**
+     * 把 Worker 提升为前台任务（dataSync）。
+     *
+     * 普通 Worker 执行超过 10 分钟会被 WorkManager 停止，而一场两小时讲座的
+     * ASR 远超这个上限，不提升就只能反复「跑十分钟、被停、再跑十分钟」。
+     * 失败按原因分流：权限或配置错误（SecurityException）明确失败；
+     * 系统限制（后台启动前台服务受限等）降级继续，由调用方记录到会话状态里。
+     */
+    private suspend fun promoteToForeground(lectureTitle: String): ForegroundPromotion {
+        return try {
+            setForeground(foregroundInfoFor(lectureTitle, "准备处理"))
+            ForegroundPromotion.Granted
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SecurityException) {
+            ForegroundPromotion.Denied(e.message ?: "前台服务权限缺失")
+        } catch (e: Exception) {
+            ForegroundPromotion.Degraded(e.message ?: "前台提升失败")
+        }
+    }
+
+    /**
+     * 刷新前台通知文案，顺带重试一次提升。
+     *
+     * 首次提升失败可能只是应用当时在后台；进入新阶段再试一次，成功后恢复长任务保护。
+     * 这里失败只记日志，不改变处理流程 —— 处理本身不依赖前台通知。
+     */
+    private suspend fun refreshForeground(
+        lectureId: String,
+        lectureTitle: String,
+        stageText: String
+    ) {
+        try {
+            setForeground(foregroundInfoFor(lectureTitle, stageText))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LogTrack.lectureW(lectureId, "WORKER_FOREGROUND_REFRESH_FAILED", e.message ?: "")
+        }
+    }
+
+    private fun foregroundInfoFor(lectureTitle: String, stageText: String): ForegroundInfo {
+        return ForegroundInfo(
+            notificationFactory.notificationIdFor(id),
+            notificationFactory.build(lectureTitle, stageText),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        )
+    }
+
+    /** 前台提升结果。Denied 是缺陷，Degraded 是外部条件，两者的处理不同。 */
+    private sealed class ForegroundPromotion {
+        object Granted : ForegroundPromotion()
+        data class Degraded(val reason: String) : ForegroundPromotion()
+        data class Denied(val reason: String) : ForegroundPromotion()
+    }
+
     private suspend fun extractAudioFromVideo(videoUriStr: String, lectureId: String): String {
         return withContext(Dispatchers.IO) {
             // 统一处理三种输入：content:// Uri、file:// Uri、绝对路径
@@ -739,34 +835,39 @@ class LectureProcessingWorker @AssistedInject constructor(
 
             // 4. MediaExtractor 可打开检查
             val extractor = MediaExtractor()
-            try {
-                extractor.setDataSource(filePath)
-            } catch (e: Exception) {
-                return@withContext VideoValidationResult.Invalid("CANNOT_OPEN: ${e.message}")
-            }
-
-            // 5. track 检查
+            // trackCount 在 finally 之后还要写日志，声明必须放在 try 外面
             var trackCount = 0
-            var hasVideoTrack = false
-            var hasAudioTrack = false
-            for (i in 0 until extractor.trackCount) {
-                trackCount++
-                val format = extractor.getTrackFormat(i)
-                val mime = format.getString(MediaFormat.KEY_MIME) ?: ""
-                if (mime.startsWith("video/")) hasVideoTrack = true
-                if (mime.startsWith("audio/")) hasAudioTrack = true
-            }
-            extractor.release()
+            try {
+                try {
+                    extractor.setDataSource(filePath)
+                } catch (e: Exception) {
+                    return@withContext VideoValidationResult.Invalid("CANNOT_OPEN: ${e.message}")
+                }
 
-            LogTrack.lectureI(lectureId, "VIDEO_TRACK_COUNT",
-                "$trackCount video=$hasVideoTrack audio=$hasAudioTrack")
+                // 5. track 检查
+                var hasVideoTrack = false
+                var hasAudioTrack = false
+                for (i in 0 until extractor.trackCount) {
+                    trackCount++
+                    val format = extractor.getTrackFormat(i)
+                    val mime = format.getString(MediaFormat.KEY_MIME) ?: ""
+                    if (mime.startsWith("video/")) hasVideoTrack = true
+                    if (mime.startsWith("audio/")) hasAudioTrack = true
+                }
 
-            if (!hasVideoTrack && !hasAudioTrack) {
-                return@withContext VideoValidationResult.Invalid("NO_TRACKS: trackCount=0")
-            }
+                LogTrack.lectureI(lectureId, "VIDEO_TRACK_COUNT",
+                    "$trackCount video=$hasVideoTrack audio=$hasAudioTrack")
 
-            if (!hasVideoTrack) {
-                return@withContext VideoValidationResult.Invalid("NO_VIDEO_TRACK: only audio tracks")
+                if (!hasVideoTrack && !hasAudioTrack) {
+                    return@withContext VideoValidationResult.Invalid("NO_TRACKS: trackCount=0")
+                }
+
+                if (!hasVideoTrack) {
+                    return@withContext VideoValidationResult.Invalid("NO_VIDEO_TRACK: only audio tracks")
+                }
+            } finally {
+                // 提前返回与异常路径都必须释放，原生资源不会随 GC 立即回收
+                try { extractor.release() } catch (_: Exception) { }
             }
 
             // 额外：MediaMetadataRetriever 验证

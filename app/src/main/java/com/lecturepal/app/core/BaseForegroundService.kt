@@ -15,6 +15,7 @@ abstract class BaseForegroundService : Service() {
     companion object {
         const val CHANNEL_ID_RECORD = "lecturepal_record"
         const val CHANNEL_ID_COMPOSE = "lecturepal_compose"
+        const val CHANNEL_ID_PROCESSING = "lecturepal_processing"
         const val NOTIFICATION_ID_RECORD = 1001
         const val NOTIFICATION_ID_COMPOSE = 1002
     }
